@@ -1,0 +1,28 @@
+# vexelray-runtime
+
+The VexelRay runtime model, for any jar or native-image binary: parts built once in an inferred order, components on
+lanes, jobs, sources and destinations, **daemons** (the runtime's basic unit) with **lifecycle hooks**, a watchdog
+and an orderly close. `vexelray-framework` is to become its GUI profile.
+
+The plan is [docs/plans/clean-slate.md](docs/plans/clean-slate.md). It is a clean-slate implementation that will be
+refactored into `vexelray-framework`, so it is written in the framework's shapes: what was copied, and every place it
+departs, is in [docs/copied.md](docs/copied.md).
+
+## Modules
+
+| Module | What |
+|---|---|
+| `vexelray-runtime-api` | The vocabulary: `@Daemon`, `@Hook` and the built-in hooks, `@VexelRuntime`, and the framework's generic annotations. JDK-only. |
+| `vexelray-runtime-core` | `Host` (the generic half of `Shell`), `Wiring`, `Lifecycle`, `Daemons`, and the framework's lanes, tick, jobs, sources, destinations and watchdog. JDK + atchung. |
+| `vexelray-runtime-spi` | `Profile`: what a kind of executable contributes to the processor. JDK-only, processor path. |
+| `vexelray-runtime-processor` | The profile loader and the built-in headless profile. No annotation processing yet (R3). |
+| `vexelray-runtime-host` | `Headless`: runs a wiring, gives the main thread to a main-thread daemon, closes in order on a signal, and fires extra stages at named points. |
+| `vexelray-runtime-architecture` | Constant-pool guards and the headless profile's table test. Test scope only. |
+
+## Build
+
+```bash
+mvn install
+```
+
+Needs JDK 25 and `atchung` 1.5-SNAPSHOT in the local repository.

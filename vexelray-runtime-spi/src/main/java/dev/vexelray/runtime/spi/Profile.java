@@ -1,0 +1,76 @@
+package dev.vexelray.runtime.spi;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * One kind of executable a runtime can be: its lifecycle, what its host hands out, and its own rules (clean-slate plan
+ * §2.1, §2.2, §2.8, §2.9).
+ *
+ * <p><b>On the processor path, never the runtime path.</b> A profile is compile-time code, like the processor, loaded
+ * with {@code ServiceLoader} from javac's path; the binary never sees it, so nothing about it reaches native-image.
+ * Its run-time half is its host, a {@code dev.vexelray.runtime.core.Host} subclass, which it names by string
+ * ({@link #hostType()}), as vexelray-framework's processor names {@code Shell}: so the graphics stack, or anything else
+ * a host links, stays off the processor path. A profile and its host are a pair, and the profile's table test holds
+ * the strings here against the real classes.
+ *
+ * <p><b>What a profile can't do</b>: lift a refusal the runtime makes for every profile (the raw bus, {@code Senders},
+ * {@code Lanes}, executors, the {@code Disposer}, the portability rules). It can only add refusals ({@link #refused()}).
+ *
+ * <p>The headless profile is built into {@code vexelray-runtime-processor}; the GUI profile will be
+ * {@code vexelray-framework-profile}, today's {@code Framework} table written as one of these.
+ */
+public interface Profile {
+
+    /** Canonical name of the entry annotation that selects this profile ({@code dev.vexelray.runtime.api.VexelRuntime}). */
+    String entry();
+
+    /** The construction phases, in order: a part is built in the latest phase of anything it takes. */
+    List<String> phases();
+
+    /** The generated wiring's base class, by canonical name. */
+    String wiringBase();
+
+    /** The method of {@link #wiringBase()} that a phase's construction goes in. */
+    String phaseMethod(String phase);
+
+    /** The host type the wiring's phase methods take, by canonical name: {@code Host} or a subclass. */
+    String hostType();
+
+    /** What the host owns and hands out. Today's {@code Framework.ROOTS}. */
+    List<Root> roots();
+
+    /** What a part can hand back to replace the host's own. Today's {@code Framework.HAND_BACKS}. */
+    List<HandBack> handBacks();
+
+    /** Types a part may not take in this profile, each with its reason, added to the runtime's own refusals. */
+    Map<String, String> refused();
+
+    /** Whether application code may own the main thread (plan §2.3): the GUI's says no, the headless one yes. */
+    boolean mainThreadForApplication();
+
+    /** Where {@code @Setting} values come from. */
+    SettingSource settings();
+
+    /** How a {@code @View} is driven. */
+    ViewBinding views();
+
+    /** Value types accepted as shareable on their own contract, as {@code Feed} and {@code Paint} are. Local by nature. */
+    Set<String> trustedValues();
+
+    /** Annotations only this profile understands ({@code @Draw}); met under another profile, each is a compile error. */
+    Set<String> annotations();
+
+    /** The checks this profile adds, run over the same model the runtime's checks see. */
+    List<Check> checks();
+
+    /** The run modes this profile knows, for {@code @OnMode} and {@code @Default}'s per-mode question (plan §3.3). */
+    List<String> modes();
+
+    /**
+     * The lifecycle stages this profile's host fires, besides the runtime's three ({@link Stage#BUILT_IN}), each with
+     * the hook annotation that hooks it (plan §2.9). A hook for a stage not here is a compile error at the hook.
+     */
+    List<Stage> stages();
+}

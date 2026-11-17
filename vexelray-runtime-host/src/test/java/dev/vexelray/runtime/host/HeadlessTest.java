@@ -1,0 +1,206 @@
+package dev.vexelray.runtime.host;
+
+import dev.vexelray.runtime.core.Daemons;
+import dev.vexelray.runtime.core.Host;
+import dev.vexelray.runtime.core.Lifecycle;
+import dev.vexelray.runtime.core.RuntimeInfo;
+import dev.vexelray.runtime.core.Wiring;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import sibarum.atchung.Sender;
+import sibarum.atchung.Topic;
+
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * A headless runtime from a hand-written wiring: the calls the processor will generate, made by hand, which
+ * {@code Wiring}'s javadoc allows. Shows the plan's §2.8 and §2.9 working for a kind of executable that does not
+ * exist yet: a library's abstract daemon whose hooks a project's daemon inherits and overrides, and a made-up stage
+ * fired at a named point.
+ */
+final class HeadlessTest {
+
+    record Put(String line) {
+        static final Topic<Put> TOPIC = Topic.edge(Put.class);
+    }
+
+    record Stored(String line) {
+        static final Topic<Stored> TOPIC = Topic.edge(Stored.class);
+    }
+
+    /** A library's abstract daemon: a log it opens when started and flushes while stopping. */
+    abstract static class LogDaemon {
+        final Path file;
+        final List<String> said;
+        BufferedWriter out;
+
+        LogDaemon(Path file, List<String> said) {
+            this.file = file;
+            this.said = said;
+        }
+
+        /** {@code @Started}: opens the log, on the daemon's own thread. */
+        void open() {
+            try {
+                out = Files.newBufferedWriter(file);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            said.add("opened on " + Thread.currentThread().getName());
+        }
+
+        /** {@code @Stopping}: flushes and closes the log. */
+        void flush() {
+            try {
+                out.close();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            said.add("flushed on " + Thread.currentThread().getName());
+        }
+
+        void write(String line) {
+            try {
+                out.write(line);
+                out.newLine();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+    }
+
+    /** A project's {@code @Daemon}: extends the library's, overrides its {@code @Stopping} and calls super. */
+    static final class Store extends LogDaemon {
+        private final Sender<Stored> stored;
+
+        Store(Path file, List<String> said, Sender<Stored> stored) {
+            super(file, said);
+            this.stored = stored;
+        }
+
+        /** {@code @Subscribe} */
+        void put(Put put) {
+            write(put.line());
+            stored.send(new Stored(put.line()));
+        }
+
+        /** {@code @Stopping}, overriding the library's: says goodbye in the log, then the library flushes. */
+        @Override
+        void flush() {
+            write("bye");
+            super.flush();
+        }
+    }
+
+    /** What the processor would generate for a {@code @VexelRuntime(name = "store")} with the parts above. */
+    static final class StoreWiring extends Wiring {
+        final Path file;
+        final List<String> said;
+        final CompletableFuture<HeadlessHost> host = new CompletableFuture<>();
+        final CountDownLatch stored = new CountDownLatch(2);
+
+        StoreWiring(Path file, List<String> said) {
+            this.file = file;
+            this.said = said;
+        }
+
+        @Override
+        public RuntimeInfo info() {
+            return new RuntimeInfo("store", Set.of("store.greeting"));
+        }
+
+        /** A part built in config (it takes only a setting) can hook a stage fired before run, as a built-in one. */
+        @Override
+        public void config(Host host) {
+            host.lifecycle().on("args-parsed", "app.Greeter",
+                    () -> said.add("greeting " + host.setting("store.greeting", "hello")));
+        }
+
+        @Override
+        public void run(Host host) {
+            Daemons daemons = host.daemons();
+            Lifecycle lifecycle = host.lifecycle();
+
+            Daemons.Daemon storeDaemon = daemons.daemon("store");
+            Store store = new Store(file, said, daemons.sender(storeDaemon, Stored.TOPIC));
+            daemons.mailbox(storeDaemon, "Store#put", Put.TOPIC, (put, superseded) -> store.put(put), Daemons.CAPACITY);
+            daemons.hook(lifecycle, storeDaemon, "started", store::open);
+            daemons.hook(lifecycle, storeDaemon, "stopping", store::flush);   // virtual: the override runs
+
+            Daemons.Daemon auditDaemon = daemons.daemon("audit");
+            daemons.mailbox(auditDaemon, "Audit#stored", Stored.TOPIC, (s, superseded) -> stored.countDown(), 64);
+
+            this.host.complete((HeadlessHost) host);
+        }
+    }
+
+    @Test
+    void aHeadlessRuntimeStartsItsDaemonsAndClosesThemInOrder(@TempDir Path dir) throws Exception {
+        List<String> said = Collections.synchronizedList(new ArrayList<>());
+        Path file = dir.resolve("store.log");
+        StoreWiring wiring = new StoreWiring(file, said);
+        Headless headless = Headless.host()
+                .stage(new Lifecycle.Stage("args-parsed", Lifecycle.Order.FORWARD, Lifecycle.Failure.HALT),
+                        Headless.Point.CONFIGURED)
+                .halter(status -> { });
+
+        CompletableFuture<Integer> exit = new CompletableFuture<>();
+        Thread main = Thread.ofPlatform().name("main-for-test").start(
+                () -> exit.complete(headless.launch(wiring, new String[]{"--store.greeting=hi"})));
+
+        HeadlessHost host = wiring.host.get(5, TimeUnit.SECONDS);
+        host.bus().publish(Put.TOPIC, new Put("one"));
+        host.bus().publish(Put.TOPIC, new Put("two"));
+        assertTrue(wiring.stored.await(5, TimeUnit.SECONDS));
+        host.stop();
+
+        assertEquals(0, exit.get(10, TimeUnit.SECONDS));
+        main.join();
+        assertEquals(List.of("greeting hi", "opened on vexel-daemon-store", "flushed on vexel-daemon-store"), said);
+        assertEquals(List.of("one", "two", "bye"), Files.readAllLines(file));
+    }
+
+    @Test
+    void aStartedHookThatFailsEndsTheStartWithItsStatus(@TempDir Path dir) {
+        Wiring wiring = new Wiring() {
+            @Override
+            public RuntimeInfo info() {
+                return new RuntimeInfo("broken");
+            }
+
+            @Override
+            public void run(Host host) {
+                Daemons.Daemon d = host.daemons().daemon("broken");
+                host.daemons().hook(host.lifecycle(), d, "started", () -> {
+                    throw new IllegalStateException("no disk at " + dir);
+                });
+            }
+        };
+        assertEquals(Headless.START_FAILED, Headless.host().halter(s -> { }).launch(wiring, new String[0]));
+    }
+
+    @Test
+    void aMistakeOnTheCommandLineIsUsage() {
+        Wiring wiring = new Wiring() {
+            @Override
+            public RuntimeInfo info() {
+                return new RuntimeInfo("tool");
+            }
+        };
+        assertEquals(Headless.USAGE, Headless.host().launch(wiring, new String[]{"--verbse"}));
+    }
+}

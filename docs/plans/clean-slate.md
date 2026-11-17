@@ -1,7 +1,8 @@
 # `vexelray-runtime`: the runtime model, clean slate
 
-Status: **plan**. No code has moved. The author chose the repository name and ruled on `@Daemon` and the
-runtime model, and chose a clean-slate design over an in-place extraction, on 2026-11-17.
+Status: **R0 and most of R1 built; parts of R2–R4's runtime half drafted** (2026-11-17, §4.0 has the detail). The
+author chose the repository name and ruled on `@Daemon` and the runtime model, and chose a clean-slate design over an
+in-place extraction, on 2026-11-17. Nothing in `vexelray-framework` has changed.
 
 The compile-time wiring in `vexelray-framework`, the `-api` vocabulary and the `-processor` that reads it, was written for a
 desktop application with a window. Most of it isn't about windows. It describes how *any* VexelRay process is put
@@ -21,6 +22,27 @@ shell's values and the GUI-only checks.
 alone while that happens. Moving the framework and its applications onto the runtime is a later plan of its own,
 written once the runtime's API has settled (§4.2). This document is the first half. §1 is a map of what can be
 copied, what needs redesign, and what the GUI keeps. §2–§3 describe the runtime. §4 builds it.
+
+**Clean slate, but close to what exists, because it goes back** (the author, 2026-11-17): this is a clean-slate
+implementation, *and* it will be refactored into `vexelray-framework` at some point, so it should stay very close to
+the existing implementations. The two don't conflict once "clean slate" is read as *a clean desk*, not *a
+different design*: the runtime is written without having to keep the framework building, but it is written in the
+framework's shapes. In practice:
+
+- **Same names, same shapes, by default.** A class copied in keeps its name, its public methods and its javadoc's
+  reasoning. `Shell` and `Wiring` keep their roles (a `Host` is the generic half of `Shell`, with the same accessor
+  names: `bus()`, `timer()`, `senders()`, `disposer()`, `setting(k, def)`, `inbox(...)`, `jobLane()`), and
+  `Inboxes`, `Jobs`, `Sources` and `Destinations` keep their static-door signatures with `Shell` replaced by `Host`.
+  When the framework migrates, `Shell` becomes a `Host` subclass and those call sites change by one type name.
+- **A deviation is a decision, written down.** Where the runtime departs from the framework's name or shape (a GUI
+  detail cut out, an enum opened into strings, a class split), `docs/copied.md` says so on that file's line, with
+  the reason. A departure nobody wrote down is a bug in the copy.
+- **The package mirrors the module.** `dev.vexelray.framework.api` → `dev.vexelray.runtime.api`,
+  `…framework.core` → `…runtime.core`, and the generic half of `…framework.shell` → `…runtime.core` too (it has no
+  GUI imports to keep it apart). The migration is then mostly an import rewrite.
+- **R2 still designs fresh where the old shape is wrong** (`@View.window()`, `RunMode`, `@MainThread`'s refusal),
+  but "it existed" is a good enough reason for a name, and "it would be nicer" is not a good enough reason to change
+  one.
 
 **The scope is the runtime model, not just a DI library** (the author, 2026-11-17): *"It's the implementation of
 my runtime model that would apply to any jar or native-image binary."* So the concurrency model, `@MainThread` and
@@ -326,6 +348,79 @@ explicit code at startup (a generated or hand-written registry)"* is `All<IndexP
 the registry is generated, not hand-written. The engine needs no profile of its own unless it wants roots the
 headless host doesn't have, and none is in sight.
 
+### 2.8 How runtime instances extend the model
+
+A windowed application, a headless server, a CLI tool that runs once and exits, a test harness and an embedded
+engine are all runtimes. They differ in what the host owns and in what happens around the daemons, not in how
+parts are built or how they talk. So every extension point is one of four layers, each with one place it lives,
+and none of them is a runtime lookup:
+
+| Layer | Who writes it | Where it lives | What it can add | What it can't do |
+|---|---|---|---|---|
+| **Profile** (compile time) | A kind of executable: the GUI, headless, later perhaps CLI or test | Processor path, `ServiceLoader` (§2.1) | Phases, roots, hand-backs, refusals, settings source, view binding, run modes, its own annotations and checks, **its own lifecycle stages** (§2.9) | Lift a runtime refusal or a portability rule (§2.2) |
+| **Host** (run time) | The same kind of executable | Runtime path: a subclass of `dev.vexelray.runtime.core.Host` | The values its roots name (`Shell` adds the `Gui`, the window, …), what the main thread does, **when each of its stages fires** | Build parts (the wiring does) or reorder daemons (construction order does) |
+| **Starter** (compile time, shipped as code) | A library | A `@Configuration` listed in the entry's `starters` | Providers, components, jobs, sources, daemons, `All<T>` contributions | Be found without being listed |
+| **Abstract daemon** (run time, shipped as code) | A library | A class a project's `@Daemon` extends | Hook methods (§2.9) and `@Subscribe` methods with the common behaviour: a log that opens and flushes, a listener that binds and stops accepting | Be a daemon by itself (only a concrete class with `@Daemon` is one) |
+
+The rules that keep them composable:
+
+- **A profile and its host are a pair.** The profile names the host's type as its roots' owner, and its
+  `wiringBase()` is a `Wiring` subclass whose phase methods take that host. `FrameworkTableTest` already checks
+  the GUI's table against the real `Shell`, and `-testing` makes that check a base class every profile reuses.
+- **Hosts extend `Host`, not each other's internals.** The generic `Host` owns the bus, the lanes, the timer, the
+  watchdog, the disposer, the settings, the logic lane, the daemons and the lifecycle. A profile's host adds its
+  own values and the main thread's loop, and fires its own stages. Nothing generic is reimplemented, so a fix in the
+  runtime reaches every kind of executable.
+- **Several profiles never mix in one compilation** (§2.1): one entry, one profile. A library meant for several
+  executables is compiled with no entry and shipped as starters (Q9).
+- **An executable kind that only needs different stages, not different roots, needs no host of its own.** The
+  headless host takes a list of extra stages to fire at named points (for example a CLI's `args-parsed`), so a
+  small kind of executable is a profile plus a few lines, not a fork.
+
+### 2.9 Lifecycle hooks, for any kind of executable
+
+§2.4 gives a daemon *started* and *stopping*. The author's ask is wider: the same pattern for any kind of
+executable, so a GUI can offer *window opened*, a server *listening*, a CLI *arguments parsed*, and a project can
+hook any of them the same way it hooks *started*. The design:
+
+- **A stage is a name the profile declares**, as phases already are (§2.2): `Profile.stages()` is a list of
+  `Stage(name, order, thread)`. The runtime declares the stages every executable has, and a profile can only add
+  to them:
+
+  | Stage | Fired | Order across parts | Runs on |
+  |---|---|---|---|
+  | `started` | after every part is built and every daemon's thread is running, before its first delivery | construction order | the part's own thread (a daemon's thread; the host's for anything else until the processor can marshal onto the logic lane) |
+  | `stopping` | when the orderly close begins, before the bounded wait | reverse construction order | the part's own thread |
+  | `stopped` | after the last tick and every daemon has ended, before parts are closed | reverse construction order | the host's closing thread |
+
+  `order` is forward or reverse, and `thread` is *own* (marshalled onto the part's daemon, so a hook keeps the
+  part's confinement rule) or *host* (the thread that fired it).
+- **A hook is an annotation meta-annotated `@Hook`.** `-api` declares `@Hook(String stage)` for annotation
+  types, and `@Started`, `@Stopping` and `@Stopped` are its first three uses. A profile ships its own,
+  `@WindowOpened` is `@Hook("window-opened")`, and the processor recognises any annotation carrying `@Hook`, so a
+  new stage needs no change to the processor. A hook method has no parameters, returns `void`, declares no checked
+  exception, and there is at most one per stage per class.
+- **Who may have hooks.** Daemons, components, sources and destinations, and provided values that implement the
+  runtime's `Lifecycle.Aware` (for code the project doesn't own). A view's hooks are its binding's call. A `@Job`
+  has none: it holds no state to open or flush.
+- **Inheritance is how libraries extend.** Hook methods are found on the class and its superclasses, so an
+  abstract daemon in a library carries its hooks into every subclass. A subclass that declares a hook for the
+  same stage *overrides* the inherited one, as a Java method would, and calls `super` if it wants both. The
+  processor reports the override as a note, so a hook dropped by accident shows at the build.
+- **Generated, not reflected.** The wiring registers each hook as a direct method reference with the host's
+  `Lifecycle`, in construction order: `host.lifecycle().on("started", "app.Store", store::open)`, or
+  `Daemons.hook(...)` for a daemon so it runs on the daemon's thread. The host fires a stage by name:
+  `lifecycle().fire("window-opened")`. A stage the profile didn't declare is a compile error at the hook, and a
+  stage the host never fires is caught by the profile's table test.
+- **A failing hook is a fault**, as a throwing `@Subscribe` is: it halts, except during `stopping` and `stopped`,
+  where the close continues, says what failed, and ends with a non-zero exit, so one daemon's bad flush doesn't
+  keep the others' data from reaching disk.
+
+`Lifecycle` (stages, registration, firing with order and thread) is plain runtime code, so it is built and tested
+before the processor writes a line of it, with hand-written wirings, which `Wiring`'s javadoc already allows. The
+headless host's extra-stages hook (§2.8) is tested with a made-up stage, so the pattern is shown to work for a kind
+of executable that doesn't exist yet.
+
 ---
 
 ## 3. The new repository
@@ -378,6 +473,18 @@ error*) still holds. The GUI profile's `modes()` is `WINDOWED, FRAMES`.
 ---
 
 ## 4. Milestones
+
+### 4.0 Where it stands (2026-11-17)
+
+`mvn install` is green: 119 tests across six modules. What exists, against the milestones below:
+
+| Milestone | Done | Not done |
+|---|---|---|
+| **R0** | Parent POM and modules `-api`, `-core`, `-spi`, `-processor`, `-host`, `-architecture`; the no-LWJGL enforcer rule; the guards, each shown red on a planted violation (`GuardsTest`) | `-link`, `-testing`, `-acceptance` modules; `vexelray-build` stamping; the `vexelray-bom` entry and `bootstrap.sh`; the native build |
+| **R1** | `-core`'s copies with their tests (81 copied tests pass on `Host`); `docs/copied.md` | The processor's generic classes and their tests |
+| **R2** (drafts for ruling) | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)` | The design document and the author's ruling; `@MainThread`'s text; Q15, Q16 |
+| **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module | The annotation processor itself; the portability rules |
+| **R4** | `Daemons` (threads, mailboxes, senders, hooks on the daemon's thread, supersession at close, a main-thread daemon, ordered bounded close), `Lifecycle` (§2.9), all from hand-written wirings | atchung's ordered pump and per-key question; named job lanes in `Lanes`; the processor's daemon checks; the SIGTERM/Ctrl+C test in a real process; native |
 
 ### 4.1 Building `vexelray-runtime`
 
@@ -437,8 +544,9 @@ throughout, so they keep building at every step by construction.
   Each annotation's page states what it promises and whether the processor checks it, as `-api`'s package-info
   does today.
 - **Acceptance:** the author's ruling, recorded in the design document. The declarations compile, and the
-  `@Stability` level of each is stated. No compatibility with `dev.vexelray.framework.api` is a requirement.
-  Where a name or shape carries over, it is because it is right, not because it existed.
+  `@Stability` level of each is stated. Source compatibility with `dev.vexelray.framework.api` is not required,
+  but closeness is the default (see the top of this document): a name or shape that carries over needs no
+  reason, and one that changes has its reason in the design document and in `docs/copied.md`.
 
 #### R3: The processor, the profile SPI, the headless runtime
 
@@ -552,10 +660,11 @@ the migration is designed against a finished API and not alongside one. What tha
   (the unit). Its name and shape are open. One option is an annotation of its own in `-runtime-api`. Another is
   for the entry to be the `@Configuration` that lists the runtime's daemons, with the identity members added there.
   The author's call.
-- **Q11: Daemon lifecycle hooks.** §2.4 proposes *started* and *stopping* hooks (for example `@Started` and
-  `@Stopping` methods). Still open: their names, whether a daemon may extend an abstract daemon from a library and
-  keep its hooks, and whether start order by construction is enough, or a daemon may wait for another's *started*
-  message before its first delivery.
+- **Q11: Lifecycle hooks.** §2.9 proposes stages declared by the profile, hooks as annotations meta-annotated
+  `@Hook`, inheritance from abstract daemons with override-by-stage, and three built-in stages (`started`,
+  `stopping`, `stopped`). Still open: the names, whether a stage may carry a payload (a `window-opened` hook taking
+  the window's key), and whether start order by construction is enough, or a daemon may wait for another's
+  *started* message before its first delivery.
 - **Q12: How a runtime is spawned.** In the same JVM (in-VM transport, shared heap, cheap, fails together), as a
   child process (`uds`/`tcp`, isolated, can be restarted), or both, chosen at the spawn? Both is the natural
   reading of *"directly integrate with it via ElektroQ"*, but it doubles R5.

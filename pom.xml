@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>dev.vexelray.runtime</groupId>
+    <artifactId>vexelray-runtime</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+
+    <name>vexelray-runtime</name>
+    <description>
+        The VexelRay runtime model, for any jar or native-image binary: parts built once in an inferred order,
+        components on lanes, jobs, sources and destinations, daemons with lifecycle hooks, a watchdog and an
+        orderly close. vexelray-framework is to become its GUI profile. See docs/plans/clean-slate.md.
+    </description>
+
+    <issueManagement>
+        <system>GitHub</system>
+        <url>https://github.com/sibarum/vexelray-runtime/issues</url>
+    </issueManagement>
+
+    <modules>
+        <!-- The vocabulary: JDK-only, as vexelray-framework-api is, so the processor can read it. -->
+        <module>vexelray-runtime-api</module>
+        <!-- What a generated wiring calls into: the generic Host, lanes, the tick, jobs, sources, destinations,
+             daemons, the lifecycle and the watchdog. JDK + atchung, as vexelray-framework-core. -->
+        <module>vexelray-runtime-core</module>
+        <!-- The profile SPI: what a kind of executable contributes to the processor. JDK only. -->
+        <module>vexelray-runtime-spi</module>
+        <!-- The processor path: the profile loader and the built-in headless profile. Never on a runtime path. -->
+        <module>vexelray-runtime-processor</module>
+        <!-- The headless host: runs a wiring, owns the main thread, turns a signal into an orderly close. -->
+        <module>vexelray-runtime-host</module>
+        <!-- Guards by constant pool: no GUI, engine or framework name anywhere in the runtime. Test scope only. -->
+        <module>vexelray-runtime-architecture</module>
+    </modules>
+
+    <profiles>
+        <!-- As vexelray-framework: a Linux VM building the same checkout keeps its own output beside Windows'. -->
+        <profile>
+            <id>linux-build-output</id>
+            <activation>
+                <os>
+                    <family>unix</family>
+                    <name>linux</name>
+                </os>
+            </activation>
+            <build>
+                <directory>${project.basedir}/target-linux</directory>
+            </build>
+        </profile>
+    </profiles>
+
+    <properties>
+        <maven.compiler.release>25</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <atchung.version>1.5-SNAPSHOT</atchung.version>
+        <junit.version>5.11.4</junit.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>dev.vexelray.runtime</groupId>
+                <artifactId>vexelray-runtime-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.vexelray.runtime</groupId>
+                <artifactId>vexelray-runtime-core</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.vexelray.runtime</groupId>
+                <artifactId>vexelray-runtime-spi</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.vexelray.runtime</groupId>
+                <artifactId>vexelray-runtime-processor</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.vexelray.runtime</groupId>
+                <artifactId>vexelray-runtime-host</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>sibarum.atchung</groupId>
+                <artifactId>atchung-core</artifactId>
+                <version>${atchung.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>sibarum.atchung</groupId>
+                <artifactId>atchung-probe</artifactId>
+                <version>${atchung.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.junit</groupId>
+                <artifactId>junit-bom</artifactId>
+                <version>${junit.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>3.13.0</version>
+                    <configuration>
+                        <target>${maven.compiler.release}</target>
+                        <release>${maven.compiler.release}</release>
+                        <compilerArgs>
+                            <!-- As vexelray-framework: a {@link} to something gone is the one javadoc defect a
+                                 machine can find. -->
+                            <arg>-Xdoclint:reference,syntax</arg>
+                        </compilerArgs>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>3.5.2</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>3.5.0</version>
+                <executions>
+                    <execution>
+                        <id>no-lwjgl</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <excludes>
+                                        <exclude>org.lwjgl</exclude>
+                                    </excludes>
+                                    <message>LWJGL is not part of the VexelRay stack.</message>
+                                </bannedDependencies>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

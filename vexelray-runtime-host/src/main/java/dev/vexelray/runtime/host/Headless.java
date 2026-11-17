@@ -1,0 +1,206 @@
+package dev.vexelray.runtime.host;
+
+import dev.vexelray.runtime.api.Stability;
+import dev.vexelray.runtime.core.Faults;
+import dev.vexelray.runtime.core.Launch;
+import dev.vexelray.runtime.core.Lifecycle;
+import dev.vexelray.runtime.core.RuntimeInfo;
+import dev.vexelray.runtime.core.Wiring;
+import sibarum.probe.Log;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.IntConsumer;
+
+/**
+ * Runs a headless runtime: what {@code VexelApplication.run} is to a windowed one (clean-slate plan §2.3, §3.1).
+ *
+ * <pre>{@code
+ * public static void main(String[] args) {
+ *     Headless.run(new ShardWiring(), args);
+ * }
+ * }</pre>
+ *
+ * <h2>The run</h2>
+ *
+ * <ol>
+ *   <li>The command line is parsed against the runtime's {@code @Setting} keys; a mistake prints the usage and exits
+ *       with {@link #USAGE}.</li>
+ *   <li>The fault policy is installed, before anything can publish.</li>
+ *   <li>The wiring's {@code config} and {@code run} phases build every part, daemon and hook.</li>
+ *   <li>{@code Host.start}: the logic lane, the daemons' threads, {@code started}, the daemons' mailboxes. The
+ *       watchdog starts watching the lanes.</li>
+ *   <li><b>The main thread</b> runs the main-thread daemon's loop, if the runtime has one, or waits.</li>
+ *   <li>A stop ({@link HeadlessHost#stop()}, or SIGTERM, or Ctrl+C) closes in order: {@code stopping}, the daemons
+ *       ended, {@code stopped}, the parts in reverse. The exit status is {@code 0}, or {@link #CLOSE_FAILED} when a
+ *       hook failed while closing.</li>
+ * </ol>
+ *
+ * <h2>Extending it: stages at named points</h2>
+ *
+ * <p>A kind of executable that needs different stages, but not different roots, needs no host of its own (plan §2.8):
+ * it hands {@link #stage} its stages, each at a {@link Point}, and its parts hook them as they hook {@code started}.
+ *
+ * <pre>{@code
+ * Headless.host()
+ *         .stage(new Lifecycle.Stage("args-parsed", FORWARD, HALT), Point.LAUNCHED)
+ *         .launch(new ToolWiring(), args);
+ * }</pre>
+ */
+@Stability(Stability.Level.EXPERIMENTAL)
+public final class Headless {
+
+    private static final Log LOG = Log.of("runtime.headless");
+
+    /** The exit status of a command line the runtime could not read: 2, as a shell's builtins use. */
+    public static final int USAGE = 2;
+
+    /** The exit status of a runtime whose {@code started} hook failed: 70, atchung's fatal fault status. */
+    public static final int START_FAILED = 70;
+
+    /** The exit status of an orderly close in which a {@code stopping} or {@code stopped} hook failed. */
+    public static final int CLOSE_FAILED = 1;
+
+    /** How long the lanes may go without progress before the watchdog reports a stall. */
+    public static final Duration STALL_THRESHOLD = Duration.ofSeconds(10);
+
+    /** The points of a headless run at which extra stages fire, in the order they come. */
+    public enum Point {
+        /** The command line is parsed and the fault policy installed; nothing is built. */
+        LAUNCHED,
+        /** The {@code config} phase has run. */
+        CONFIGURED,
+        /** The {@code run} phase has run: every part exists, nothing has started. */
+        BUILT,
+        /** {@code started} has fired and the daemons are delivering. */
+        RUNNING
+    }
+
+    private final Map<Point, List<Lifecycle.Stage>> extra = new EnumMap<>(Point.class);
+    private IntConsumer halter;
+
+    private Headless() {
+        for (Point p : Point.values()) {
+            extra.put(p, new ArrayList<>());
+        }
+    }
+
+    /** A headless host with nothing extra, to add stages to. */
+    public static Headless host() {
+        return new Headless();
+    }
+
+    /** Fire {@code stage} at {@code point}; its hooks are registered by the wiring as any stage's are. */
+    public Headless stage(Lifecycle.Stage stage, Point at) {
+        extra.get(at).add(stage);
+        return this;
+    }
+
+    /** With the watchdog's halt supplied: what a test cannot let happen. */
+    Headless halter(IntConsumer halter) {
+        this.halter = halter;
+        return this;
+    }
+
+    /** Run {@code wiring} with {@code args} until it is stopped, then exit the process with its status. */
+    public static void run(Wiring wiring, String[] args) {
+        host().runAndExit(wiring, args);
+    }
+
+    /** {@link #run}, with this host's stages. */
+    public void runAndExit(Wiring wiring, String[] args) {
+        int status = launch(wiring, args);
+        // A close begun by a signal is inside the JVM's shutdown, which exiting again would wait on forever.
+        if (!shuttingDown) {
+            System.exit(status);
+        }
+    }
+
+    private volatile boolean shuttingDown;
+
+    /**
+     * Run {@code wiring} with {@code args} on this thread, the main one, until it is stopped and closed, and return the
+     * exit status. Does not exit the process.
+     */
+    public int launch(Wiring wiring, String[] args) {
+        RuntimeInfo info = wiring.info();
+        Launch launch;
+        try {
+            launch = Launch.parse(args, info.name(), info.settingKeys());
+        } catch (IllegalArgumentException e) {
+            System.err.println(e.getMessage());
+            System.err.println(Launch.usage(info.name(), info.settingKeys()));
+            return USAGE;
+        }
+        Faults.install(info);
+        List<Lifecycle.Stage> all = new ArrayList<>();
+        extra.values().forEach(all::addAll);
+        HeadlessHost host = new HeadlessHost(launch, info, all, halter);
+        Thread hook = new Thread(() -> {
+            shuttingDown = true;
+            host.stop();
+            Thread closing = host.stopping();
+            if (closing != null) {
+                try {
+                    closing.join(host.closeBound().toMillis());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }, "vexel-signal");
+        Runtime.getRuntime().addShutdownHook(hook);
+        try {
+            fire(host, Point.LAUNCHED);
+            wiring.config(host);
+            fire(host, Point.CONFIGURED);
+            wiring.run(host);
+            fire(host, Point.BUILT);
+            host.start();
+            host.watchdog().start(STALL_THRESHOLD.toNanos());
+            fire(host, Point.RUNNING);
+        } catch (Lifecycle.HaltedStage e) {
+            LOG.error("{} could not start: {}", info.name(), e.getMessage());
+            host.close();
+            removeHook(hook);
+            return START_FAILED;
+        } catch (RuntimeException | Error e) {
+            // A wiring that threw while building: close what it built, in order, and let the caller see why.
+            host.close();
+            removeHook(hook);
+            throw e;
+        }
+        try {
+            host.daemons().runOnMain();
+            host.awaitClosed();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        removeHook(hook);
+        if (!host.closeFailures().isEmpty()) {
+            LOG.error("{} closed, but {} hook(s) failed: {}", info.name(), host.closeFailures().size(),
+                    host.closeFailures());
+            return CLOSE_FAILED;
+        }
+        return 0;
+    }
+
+    private void fire(HeadlessHost host, Point at) {
+        for (Lifecycle.Stage s : extra.get(at)) {
+            host.fireExtra(s.name());   // a HALT stage that fails throws HaltedStage, which ends the start
+        }
+    }
+
+    private void removeHook(Thread hook) {
+        if (shuttingDown) {
+            return;
+        }
+        try {
+            Runtime.getRuntime().removeShutdownHook(hook);
+        } catch (IllegalStateException alreadyShuttingDown) {
+            // The JVM is on its way out; the hook will find the host closed.
+        }
+    }
+}
