@@ -263,7 +263,7 @@ and they all stand: the ordered `Pump`, supersession by a newer state value or a
 with a fault that names the fix, an ordered shutdown with a bounded wait, the watchdog not watching it, its sends
 recorded for replay as arriving from outside, and `@Source`/`@Destination` as optimised cases (one class is one
 kind). One addition (Q20, direction set by the author): by default a daemon drains its mailbox at most once per
-frame, so a message that arrives mid-batch waits for the next frame, and a daemon that needs more says so on its
+frame (30 Hz headless, the display's 60 Hz under the GUI), so a message that arrives mid-batch waits for the next frame, and a daemon that needs more says so on its
 `@Daemon`. What changes on 2026-11-17 is its standing. It isn't a fourth kind of framework component beside
 `@Component`, `@Job` and `@Source`. It is what a runtime is built from, and it is defined in `vexelray-runtime`.
 
@@ -822,8 +822,7 @@ the migration is designed against a finished API and not alongside one. What tha
     - **What a frame is without a window.** A headless runtime has no display to take it from, so it is a
       per-runtime setting, and a `@MainThread` daemon under the GUI profile uses the real frame (60 Hz by
       default). The author, 2026-11-17: *"It's hard to justify 60Hz for headless. Headless, I think, would be
-      more like 30 or even 15."* So the headless default is lower than the GUI's: **30 Hz or 15 Hz, to choose.**
-      What the choice sets: the cap only paces back-to-back drains, so it is also a throughput ceiling for a
+      more like 30 or even 15."* **Ruled: 30 Hz** (33.3 ms), the author, 2026-11-17. What the rate sets: the cap only paces back-to-back drains, so it is also a throughput ceiling for a
       daemon that never catches up. With 64 per edge mailbox, an edge carries at most 64 × the rate a second
       before it overflows: 1,920 at 30 Hz, 960 at 15 Hz. A knowledge-engine replica under write load is such a
       daemon, so it would declare a higher rate (or a deeper mailbox) on its `@Daemon`, which is the intent of
