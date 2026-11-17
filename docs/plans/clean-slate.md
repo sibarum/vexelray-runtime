@@ -819,9 +819,15 @@ the migration is designed against a finished API and not alongside one. What tha
     together: at one drain a frame an edge takes at most 64 messages a frame, and a producer faster than that
     meets the overflow fault, which names the fix. Either way the developer chooses the rate on purpose.
   - **Open:**
-    - **What a frame is without a window.** A headless runtime has no display to take it from. Proposed: a
-      per-runtime setting, defaulting to 60 Hz (16.7 ms) so headless and GUI daemons behave alike, and a
-      `@MainThread` daemon under the GUI profile uses the real frame.
+    - **What a frame is without a window.** A headless runtime has no display to take it from, so it is a
+      per-runtime setting, and a `@MainThread` daemon under the GUI profile uses the real frame (60 Hz by
+      default). The author, 2026-11-17: *"It's hard to justify 60Hz for headless. Headless, I think, would be
+      more like 30 or even 15."* So the headless default is lower than the GUI's: **30 Hz or 15 Hz, to choose.**
+      What the choice sets: the cap only paces back-to-back drains, so it is also a throughput ceiling for a
+      daemon that never catches up. With 64 per edge mailbox, an edge carries at most 64 × the rate a second
+      before it overflows: 1,920 at 30 Hz, 960 at 15 Hz. A knowledge-engine replica under write load is such a
+      daemon, so it would declare a higher rate (or a deeper mailbox) on its `@Daemon`, which is the intent of
+      Q20: the fast daemons are the ones that say so.
     - **Relative or aligned.** Whether the next drain is one frame after the last drain started (each daemon on
       its own clock) or at the next tick of a frame clock the runtime shares (daemons drain in step). Relative is
       simpler and needs no shared clock. Aligned matches the GUI and lets a cycle of daemons settle in one frame
