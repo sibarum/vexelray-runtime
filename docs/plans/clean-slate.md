@@ -135,7 +135,7 @@ GUI coupling is spread through the processor as string constants, not imports.
 |---|---|---|---|
 | `Graph` | 803 | R | Whole-program resolution, `@Default`/`@OnMode`/`@ConditionalOnType`/`All`/`Optional`, the colour rules (T2.2/T2.3/T3.7) and executors refused. It reads `View`, `MainThread`, `Hears` and `Subscribe` too, but each is runtime vocabulary once §1.1 holds. Main-thread-ness comes from `Framework.Root.onMain`, which becomes a profile root's flag. The portable/local rule (§2.5) lands here. |
 | `Declarations` | 1066 | R | Shape checks (one constructor, `@Provides` in a configuration, `@Setting` types, …). It checks `@View` shapes, which are generic by §1.1. |
-| `Generator` | 1331 | R/split | Phase inference (*"the latest phase of anything a part takes"*), mode narrowing, `if`s per mode and reverse close are generic. GUI parts: `Phase` constants, the floor at `Phase.TREE` for a `@View` (line 659), `Framework.method(phase)` naming `Wiring`'s six methods, `shell.setting(...)`, the frame-stage array, `@VexelApp`'s window facts and the hand-backs. All of those become profile data (§2.2). |
+| `Generator` | 1331 | R/split | Phase inference (*"the latest phase of anything a part takes"*), mode narrowing, `if`s per mode and reverse close are generic. GUI parts: `Phase` constants, the floor at `Phase.TREE` for a `@View` (line 659), `Framework.method(phase)` naming `Wiring`'s six methods, `shell.setting(...)`, the frame-stage array, `@VexelApp`'s window facts and the hand-backs. All of those become profile data (§2.2). The runtime's generator is rewritten against the wiring model, not `Element`s (§2.10). |
 | `Channels` | 775 | R | The message graph and T4.1/T2.4 on payloads. Atchung is part of the runtime model. `GUI_PACKAGE = "dev.vexelray.gui."` (widget messages heard by a view aren't crossings) becomes a profile hook. `TIMER` moves with `Timer`. The wire rules for daemon payloads (§2.5) land here. |
 | `Topics` | 171 | R | `Topic.edge`/`Topic.state` by payload. Atchung only. |
 | `StepCheck` | 1332 | R/split | Ledger steps (captures, statics, locks, effects, `@Publishes`) and deliveries that block (T5.8) are generic. `@Draw` bodies (no allocation, no log, no bus), display functions handed to a widget, `Gui.hear/mailbox/batch` and the widget-package constants are GUI. The reader and the effect table are shared, and the GUI rules plug in as a contributed check (§2.2). |
@@ -232,8 +232,9 @@ Notes on the shape:
 - **Roots stay strings.** That is the existing discipline (`Framework`'s javadoc: *"named by string, because the
   processor cannot depend on -shell"*), and `FrameworkTableTest` already checks the table against the real
   `Shell`. Each profile ships the same test, and the runtime provides it as a reusable base (`-testing`).
-- **`Check` gets the model, not javac.** A check sees the resolved graph (bindings, channels, roots) plus the
-  `Trees` reader `StepCheck` already uses, so `@Draw`'s rules move out as a check without a second tree walk.
+- **`Check` gets the model, not javac** (§2.10, ruled 2026-11-17). A model check sees the resolved graph
+  (bindings, channels, roots) and runs for every front end. Rules that read Java bodies, such as `@Draw`'s rules
+  over the `Trees` reader `StepCheck` already uses, are a separate javac-front-end check.
 - **The runtime's own refusals are not the profile's to lift.** The raw bus, `Senders`, `Lanes`, executors and
   `Disposer` are refused by the runtime for every profile, and so are the portability rules (§2.5). A profile can
   only add refusals.
@@ -421,6 +422,75 @@ before the processor writes a line of it, with hand-written wirings, which `Wiri
 headless host's extra-stages hook (§2.8) is tested with a made-up stage, so the pattern is shown to work for a kind
 of executable that doesn't exist yet.
 
+### 2.10 One wiring model, several front ends
+
+**Ruled 2026-11-17**, when the author decided Pontif runs on the runtime (*"I think Pontif would be refactored (or
+gain an additional build target) to use vexelray-runtime"*). Given the choice between Pontif emitting annotated
+Java for this processor, and the generator taking a model that javac annotations are only one way of building, the
+author ruled for the second: *"I agree, b"*.
+
+**The generator takes a model, not javac `Element`s.** The model is plain Java data: the runtime's parts
+(providers, components, jobs, sources, destinations, daemons, views), the values each takes, the topics each
+hears and sends with their kinds, `All<T>` sets, modes, construction order, and the lifecycle hooks of §2.9.
+Every decision that is about the program, and not about how it was written, is made on the model:
+
+- phase inference and construction order;
+- one provider per type per mode, `@Default` back-off, `All<T>`;
+- the colour rules (T2.2, T2.3, T3.7), and main-thread values (§2.3);
+- the channel rules (T4.1), and the portability rules of §2.5;
+- the profile's model-level checks;
+- the generated wiring.
+
+**Front ends build the model.**
+
+| Front end | Builds the model from | Status |
+|---|---|---|
+| The annotation processor (`-processor`) | Java declarations with the R2 annotations, read through `javax.lang.model` | R3 |
+| Pontif's compiler (`pontif-compiler`) | A Pontif program's static conductor topology. Seating comes from the entry-point manifest (Pontif's `docs/orchestration.md`, *Seating*), so it is fixed at compile time | Pontif's work, after R3 |
+| A hand-written wiring | The same model, written as Java by a person or a test. `Wiring`'s javadoc already allows hand-written wirings, and §2.9's `Lifecycle` is first tested that way | Exists today as hand-written `Wiring` subclasses. Building them through the model is R3's test front end |
+
+Pontif's compiler is a Java/Maven project, so it builds the model in-process by calling `-model`'s API. There is
+no serialized model format to design or version.
+
+**What stays in a front end** is what is about how the program was written:
+
+- reading Java bodies, which is `StepCheck`'s ledger, delivery and draw rules, and `TechniqueCalls`;
+- the shape of an annotation's use;
+- how a source location is reported.
+
+The model carries an opaque location per element, so a refusal names the Java element or the Pontif source line it
+came from. Pontif has body rules of its own (its conservation and receipt checks), which are its front end's
+business. **So a Pontif program gets the same refusals as a Java one** for everything on the model: the portability
+rules, the colour rules, a profile's model checks. It does not get the Java-body checks, which have no meaning for
+it.
+
+**What this changes in what exists** (as of `6cfa75e`):
+
+- `dev.vexelray.runtime.spi.Check` takes javac's `ProcessingEnvironment`, `RoundEnvironment` and `Element`. It
+  splits in two: a check over the model, which every front end runs, and a javac-front-end check for Java bodies.
+  `-spi` then needs the model module, not `java.compiler`, for everything but the second.
+- `Generator`, rewritten in R3 anyway, is written against the model first. The annotation processor is then its
+  first front end, not its only caller.
+
+### 2.11 How Pontif maps onto the runtime
+
+As the author ruled it (2026-11-17): *"Conductors should be more like daemons, widgets are more like
+components."*
+
+| Pontif | Runtime | Notes |
+|---|---|---|
+| A **conductor** (single-owner state, an inbox, `emit`/`apply` actions; `docs/orchestration.md`, *The conductor graph*) | a `@Daemon` | One thread per conductor (Q17). Pontif's "graph is fixed at compile time" and "no runtime conductor spawns" are the runtime's "daemons are fixed at compile time" (§2.4). An `emit` is a send on the payload's topic, and arrival order (the ordered pump) replaces the tick's rounds. |
+| `main`, *"the one conductor pinned to the main thread"* (orchestration.md, *Seating*) | a `@MainThread` daemon on the headless host (§2.3) | Under the GUI profile, the main thread is the window's, as Pontif's *Hosted on VexelRay 0.2* ruling 1 already says. |
+| Tick-shaped GUI pieces: widgets, and the per-frame `.current`/`.next` cell fold (`docs/reactive-gui.md`; `Cell[T]`, orchestration.md) | components in the tick | They want the round boundary: a frame reads one consistent `.current`. |
+| `expr on Thread` / `… on Gpu` (placed one-shot work, orchestration.md, *Seating*) | a job on a named lane (`@Job(lane = ...)`, R4) | `on Gpu` is a lane whose job dispatches to the device. |
+| `spawn Conductor over process` / `over host` | runtimes spawning runtimes (§2.6) | Each seat across a process or machine boundary is a runtime of its own, linked by elektro-Q. |
+| `[Result \| Unreachable]` on a remote or process seat (orchestration.md, *The tier matrix*) | the deadline rule of §2.5 | Every ask across a link has a deadline, and `Unreachable` is what a missed deadline or a dead link becomes. |
+| The journal as the wire format (orchestration.md, *The journal is the wire format*) | intrabuf payloads (§2.5) | To be reconciled by Pontif's front end. Pontif's journal entries become intrabuf records, or are carried inside one. |
+
+This supersedes Pontif's *Hosted on VexelRay 0.2* rulings 2 and 3 (orchestration.md), which put every conductor on
+the framework's logic tick. Under the runtime, a conductor is a daemon off the tick, and only the tick-shaped GUI
+pieces stay in it. Those rulings are Pontif's to update, in Pontif's docs.
+
 ---
 
 ## 3. The new repository
@@ -433,8 +503,9 @@ of executable that doesn't exist yet.
 |---|---|---|---|
 | `vexelray-runtime-api` | `dev.vexelray.runtime.api` | The vocabulary in §1.1's R rows: `@Daemon`, `Superseded`, the lifecycle hooks, the headless entry (Q10), and the portability markers (Q16) | JDK only |
 | `vexelray-runtime-core` | `dev.vexelray.runtime.core` | `Daemons`, `Lanes` (with named job lanes), the tick (`Logic`, `Crew`, `Inboxes`), `Jobs`, `Sources`, `Destinations`, `Senders`, `Watchdog`, `MainThreadBeat`, `Timer`, `Disposer`, `Launch`, `Absences`, `Faults`, the `Wiring` base | `-api`, `atchung-core`, `atchung-probe` |
-| `vexelray-runtime-spi` | `dev.vexelray.runtime.spi` | `Profile`, `Root`, `HandBack`, `Check`, `ViewBinding`, … | JDK + `java.compiler` |
-| `vexelray-runtime-processor` | `dev.vexelray.runtime.processor` | The generic processor (§1.4 R rows), the portability rules (§2.5), and the built-in headless profile. Loads other profiles with `ServiceLoader` | `-api`, `-spi` |
+| `vexelray-runtime-model` | `dev.vexelray.runtime.model` | The wiring model (§2.10), the checks that run on it (resolution, colour, channel and portability rules), and the generator. Front ends build the model and call it | JDK only |
+| `vexelray-runtime-spi` | `dev.vexelray.runtime.spi` | `Profile`, `Root`, `HandBack`, `Check` (over the model), `ViewBinding`, `Stage`, … The javac-only body check lives in `-processor` | `-model` |
+| `vexelray-runtime-processor` | `dev.vexelray.runtime.processor` | The annotation-processor front end: Java declarations → model, the Java-body checks (§1.4 R rows that read bodies), and the built-in headless profile. Loads other profiles with `ServiceLoader` | `-api`, `-spi`, `-model` |
 | `vexelray-runtime-host` | `dev.vexelray.runtime.host` | The headless host: runs a wiring, owns the main thread and hands it to a `@MainThread` daemon if there is one, signals → orderly close | `-core` |
 | `vexelray-runtime-link` | `dev.vexelray.runtime.link` | Spawning a runtime and linking its bus to the parent's over elektro-Q (in-VM, `uds`, `tcp`); a child's failure reported to its parent (Q14) | `-core`, `elektroq-*`, `atchung-elektroq`, `intrabuf-runtime` |
 | `vexelray-runtime-testing` | `dev.vexelray.runtime.testing` | Compile-a-source-and-read-the-diagnostics harness (today in `VexelProcessorTest`), a golden-wiring assertion and the root-table test base, for profile authors; a two-runtime harness over the in-VM transport for daemon authors | `-processor`, `-link`, JUnit |
@@ -483,7 +554,7 @@ error*) still holds. The GUI profile's `modes()` is `WINDOWED, FRAMES`.
 | **R0** | Parent POM and modules `-api`, `-core`, `-spi`, `-processor`, `-host`, `-architecture`; the no-LWJGL enforcer rule; the guards, each shown red on a planted violation (`GuardsTest`) | `-link`, `-testing`, `-acceptance` modules; `vexelray-build` stamping; the `vexelray-bom` entry and `bootstrap.sh`; the native build |
 | **R1** | `-core`'s copies with their tests (81 copied tests pass on `Host`); `docs/copied.md` | The processor's generic classes and their tests |
 | **R2** (drafts for ruling) | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)` | The design document and the author's ruling; `@MainThread`'s text; Q15, Q16 |
-| **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module | The annotation processor itself; the portability rules |
+| **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module | The wiring model and `-model` (§2.10, ruled after this status was taken); `Check` still takes javac types; the annotation processor itself; the portability rules |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), `Lifecycle` (§2.9), all from hand-written wirings | Committing the atchung change (uncommitted on its `develop` at the time of writing); named job lanes in `Lanes`; the processor's daemon checks; the SIGTERM/Ctrl+C test in a real process; native |
 
 ### 4.1 Building `vexelray-runtime`
@@ -550,13 +621,23 @@ throughout, so they keep building at every step by construction.
 
 #### R3: The processor, the profile SPI, the headless runtime
 
-- **Deliverable:** the profile SPI (§2.2) and the processor against R2's API. The copied checks are adapted to
-  the new vocabulary, and `Generator` is rewritten (it is where the old shape is most baked in). The built-in
-  headless profile, `-host`, and the portability rules (§2.5). `-testing`'s compile harness and golden-wiring
-  assertion.
-- **Acceptance:** the bar. A headless sample with providers, `@Setting`, `All<T>`, `@OnMode`, a component and a
-  job runs as a JVM program and as a native binary. Its generated wiring is checked in as a golden file. The
-  processor's tests refuse each portability violation of §2.5.
+- **Deliverable, model first** (§2.10):
+  - `-model`: the wiring model, its checks (the copied `Graph` and `Channels` logic, moved off `Element`s), the
+    portability rules (§2.5), and the generator. `Generator` is rewritten here (it is where the old shape is most
+    baked in) against the model, before any front end exists.
+  - `Check` split into a model check and a javac body check.
+  - Then the annotation processor as the first front end, against R2's API: declarations → model, plus the
+    Java-body checks.
+  - The built-in headless profile and `-host`.
+  - `-testing`'s compile harness, golden-wiring assertion and a model builder for tests.
+- **Acceptance:**
+  - **The sample runs.** A headless sample with providers, `@Setting`, `All<T>`, `@OnMode`, a component and a job
+    runs as a JVM program and as a native binary. Its generated wiring is checked in as a golden file.
+  - **The model is the contract.** The same sample built through a hand-written model, with no annotations and no
+    javac, generates the identical golden wiring.
+  - **Refusals live on the model.** Each portability violation of §2.5 is refused on a hand-built model, so the
+    refusal is the model's and not the annotation reader's. The annotation processor's tests show it surfaces
+    each one at the right Java element.
 
 #### R4: Daemons
 
@@ -681,6 +762,20 @@ the migration is designed against a finished API and not alongside one. What tha
 - **Q16: Spelling the portability rules.** How a payload carries its deadline and its idempotency key (a typed
   record component the runtime defines, or an annotation on a component), and how a provided value is marked
   local to its runtime (an annotation on the provider, on the type, or a root's flag only).
+- **Q17: Programs with many daemons.** One thread per daemon (components.md §14, question 2) means a Pontif
+  program with many conductors has that many platform threads. Is that acceptable as it stands? Or does the
+  model need a ruling for large daemon counts, for example daemons that share a carrier thread while keeping
+  one-at-a-time delivery and confinement? The thread-per-daemon ruling was taken with a handful of daemons in mind.
+- **Q18: Quiescence and well-clocked cycles over daemons.** Pontif's drive-to-quiescence and its *well-clocked*
+  cycles across conductors (`docs/mvcc-state.md` §5–§6, `docs/orchestration.md`) were defined over a tick: a round
+  boundary says when everything has settled. Daemons with arrival-ordered mailboxes have no round. These need
+  re-expressing as a protocol over messages, likely watermark-style: each daemon reports the highest input it has
+  fully applied, and quiescence is every watermark caught up. Is that a runtime service, or Pontif's to build on
+  plain daemons?
+- **Q19: Cross-conductor MVCC snapshot reads.** Pontif's reads across conductors as a query over a snapshot
+  (`docs/mvcc-state.md` §3) have no counterpart in the runtime, which is messages only. They belong either in a
+  library above the runtime or backed by the knowledge engine, which is an MVCC store. Which one, and does either
+  need anything from the runtime beyond daemons and links?
 
 ---
 
