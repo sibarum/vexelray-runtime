@@ -476,7 +476,7 @@ error*) still holds. The GUI profile's `modes()` is `WINDOWED, FRAMES`.
 
 ### 4.0 Where it stands (2026-11-17)
 
-`mvn install` is green: 119 tests across six modules. What exists, against the milestones below:
+`mvn install` is green: 124 tests across six modules. What exists, against the milestones below:
 
 | Milestone | Done | Not done |
 |---|---|---|
@@ -484,7 +484,7 @@ error*) still holds. The GUI profile's `modes()` is `WINDOWED, FRAMES`.
 | **R1** | `-core`'s copies with their tests (81 copied tests pass on `Host`); `docs/copied.md` | The processor's generic classes and their tests |
 | **R2** (drafts for ruling) | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)` | The design document and the author's ruling; `@MainThread`'s text; Q15, Q16 |
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module | The annotation processor itself; the portability rules |
-| **R4** | `Daemons` (threads, mailboxes, senders, hooks on the daemon's thread, supersession at close, a main-thread daemon, ordered bounded close), `Lifecycle` (§2.9), all from hand-written wirings | atchung's ordered pump and per-key question; named job lanes in `Lanes`; the processor's daemon checks; the SIGTERM/Ctrl+C test in a real process; native |
+| **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), `Lifecycle` (§2.9), all from hand-written wirings | Committing the atchung change (uncommitted on its `develop` at the time of writing); named job lanes in `Lanes`; the processor's daemon checks; the SIGTERM/Ctrl+C test in a real process; native |
 
 ### 4.1 Building `vexelray-runtime`
 

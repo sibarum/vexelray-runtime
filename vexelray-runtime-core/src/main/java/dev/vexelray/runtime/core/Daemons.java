@@ -3,8 +3,11 @@ package dev.vexelray.runtime.core;
 import dev.vexelray.runtime.api.Stability;
 import dev.vexelray.runtime.api.Superseded;
 import sibarum.atchung.Atchung;
+import sibarum.atchung.Backpressure;
 import sibarum.atchung.Pump;
 import sibarum.atchung.Sender;
+import sibarum.atchung.Subscriber;
+import sibarum.atchung.Subscription;
 import sibarum.atchung.Topic;
 import sibarum.probe.Cause;
 import sibarum.probe.Log;
@@ -12,7 +15,9 @@ import sibarum.probe.Log;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -46,9 +51,22 @@ import java.util.regex.Pattern;
  * <p><b>A {@code @MainThread} daemon</b> ({@link #daemon(String, boolean)}) has no thread of its own: the host runs its
  * loop on the main thread ({@link #runOnMain}) and returns when it ends. At most one per runtime (plan §2.3).
  *
- * <p><b>Not yet as ruled</b> (R4, both additive in atchung): the ordered pump, so a daemon hears its messages in
- * arrival order across topics, and the per-key question, so a newer state message or a declared stop supersedes a
- * delivery. Today a plain {@code Pump} drains mailbox by mailbox, and only the close supersedes.
+ * <h2>Order and supersession</h2>
+ *
+ * <p><b>In arrival order, across topics</b> (section 14, question 3): a daemon's mailbox is atchung's ordered pump
+ * ({@code Atchung.orderedPump()}), so a {@code SetPalette} sent before a {@code Render} is heard first whatever order the
+ * two mailboxes were subscribed in, as a component's are (T5.6).
+ *
+ * <p><b>Superseded by message</b> (section 14, question 1). A delivery's {@link Superseded#now()} answers true when
+ * <ul>
+ *   <li>a newer message waits on its own topic for the same key, and that topic is a state topic: a state mailbox is
+ *       folded by key, so the newer write also replaces any older one still queued;</li>
+ *   <li>the stop its subscription names waits: for the delivery's key when the stop topic is keyed, any stop when it
+ *       is not ({@link #mailbox(Daemon, String, Topic, Delivery, int, Topic)});</li>
+ *   <li>or the close has begun.</li>
+ * </ul>
+ * An edge never supersedes its own topic's delivery: each edge is work of its own, and waits behind the one running.
+ * Each ask is a lock or two on the pump and no allocation (atchung's {@code Pump.hasQueued}).
  */
 @Stability(Stability.Level.EXPERIMENTAL)
 public final class Daemons implements AutoCloseable {
@@ -117,7 +135,7 @@ public final class Daemons implements AutoCloseable {
             throw new IllegalStateException("daemons " + onMain.name + " and " + name + " both want the main thread,"
                     + " and a runtime has one");
         }
-        Daemon d = new Daemon(name, bus.pump(), mainThread);
+        Daemon d = new Daemon(name, bus.orderedPump(), mainThread);
         daemons.add(d);
         if (mainThread) {
             onMain = d;
@@ -129,15 +147,43 @@ public final class Daemons implements AutoCloseable {
      * A mailbox on {@code daemon}: {@code topic} delivered to {@code delivery} on its thread, at most {@code capacity}
      * edges queued. {@code mailbox} is its name in the bus graph, {@code class#method}.
      *
+     * <p>A state topic's mailbox is folded by key, and its delivery is superseded by a newer message for the same key.
+     *
      * <p>A delivery that throws is a fault, as a component's is: the process-wide policy halts. Except once the daemon
      * is superseded for the close, when it is said once and dropped.
      */
     public <T> void mailbox(Daemon daemon, String mailbox, Topic<T> topic, Delivery<T> delivery, int capacity) {
+        mailbox(daemon, mailbox, topic, delivery, capacity, null);
+    }
+
+    /**
+     * As {@link #mailbox(Daemon, String, Topic, Delivery, int)}, with the stop its {@code @Subscribe(stop = ...)} names:
+     * a delivery is also superseded while a {@code stop} waits, for the delivery's key when {@code stop} is keyed.
+     * The daemon hears the stop itself, as a mailbox of its own, shared by every mailbox naming the same stop; a stop
+     * that arrives with nothing running supersedes nothing, and is dropped.
+     *
+     * @throws IllegalArgumentException when {@code stop} is keyed and {@code topic} is not, so there is no key to match
+     */
+    public <T, S> void mailbox(Daemon daemon, String mailbox, Topic<T> topic, Delivery<T> delivery, int capacity,
+                               Topic<S> stop) {
         Objects.requireNonNull(delivery, "delivery");
+        if (stop != null && stop.keyed() && !topic.keyed()) {
+            throw new IllegalArgumentException("daemon " + daemon.name + "'s " + mailbox + " is stopped by "
+                    + stop.name() + ", which is keyed, but " + topic.name() + " has no key to stop it by");
+        }
         String received = topic.name() + " to daemon " + daemon.name;
-        daemon.pump.subscribe(mailbox, topic, message -> {
+        boolean state = topic.kind() == Topic.Kind.STATE;
+        Subscription stops = stop == null ? null : daemon.stop(stop);
+        boolean stopKeyed = stop != null && stop.keyed();
+        Subscription[] own = new Subscription[1];
+        Subscriber<T> deliver = message -> {
+            Object key = state || stopKeyed ? topic.keyFor(message) : null;
+            Superseded superseded = () -> daemon.now()
+                    || (state && daemon.pump.hasQueued(own[0], key))
+                    || (stops != null && (stopKeyed ? daemon.pump.hasQueued(stops, key)
+                    : daemon.pump.hasQueued(stops)));
             try {
-                delivery.deliver(message, daemon);
+                delivery.deliver(message, superseded);
             } catch (RuntimeException | Error e) {
                 if (daemon.superseding) {
                     Diagnostics.dropped("daemon " + daemon.name, "a delivery while stopping", e.toString());
@@ -147,7 +193,10 @@ public final class Daemons implements AutoCloseable {
                         + topic.name() + ", and nothing declared the failure: " + e, e));
                 throw e;
             }
-        }, capacity);
+        };
+        own[0] = state
+                ? daemon.pump.subscribe(mailbox, topic, deliver, capacity, Backpressure.FAIL, topic::keyFor)
+                : daemon.pump.subscribe(mailbox, topic, deliver, capacity);
         LOG.debug("{} subscribed", received);
     }
 
@@ -284,6 +333,19 @@ public final class Daemons implements AutoCloseable {
             this.pump = pump;
             this.mainThread = mainThread;
             this.cause = Cause.source("daemon " + name, Cause.Kind.OTHER);
+        }
+
+        /** The stop topics its mailboxes name, each heard once, by topic name. */
+        private final Map<String, Subscription> stops = new HashMap<>();
+
+        /**
+         * The mailbox for {@code stop}, made the first time a mailbox names it: folded by key when the stop is keyed, so
+         * {@code hasQueued(sub, key)} can ask for one key. A stop delivered is dropped: what it did, it did by waiting.
+         */
+        private synchronized <S> Subscription stop(Topic<S> stop) {
+            return stops.computeIfAbsent(stop.name(), n -> stop.keyed()
+                    ? pump.subscribe(name + "#stop:" + n, stop, s -> { }, CAPACITY, Backpressure.FAIL, stop::keyFor)
+                    : pump.subscribe(name + "#stop:" + n, stop, s -> { }, CAPACITY));
         }
 
         /** Its name: {@code vexel-daemon-<name>}'s. */
