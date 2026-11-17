@@ -479,7 +479,7 @@ components."*
 
 | Pontif | Runtime | Notes |
 |---|---|---|
-| A **conductor** (single-owner state, an inbox, `emit`/`apply` actions; `docs/orchestration.md`, *The conductor graph*) | a `@Daemon` | One thread per conductor (Q17). Pontif's "graph is fixed at compile time" and "no runtime conductor spawns" are the runtime's "daemons are fixed at compile time" (§2.4). An `emit` is a send on the payload's topic, and arrival order (the ordered pump) replaces the tick's rounds. |
+| A **conductor** (single-owner state, an inbox, `emit`/`apply` actions; `docs/orchestration.md`, *The conductor graph*) | a `@Daemon` | One thread per conductor, at any count: parked until a message arrives (Q17, closed). Pontif's "graph is fixed at compile time" and "no runtime conductor spawns" are the runtime's "daemons are fixed at compile time" (§2.4). An `emit` is a send on the payload's topic, and arrival order (the ordered pump) replaces the tick's rounds. |
 | `main`, *"the one conductor pinned to the main thread"* (orchestration.md, *Seating*) | a `@MainThread` daemon on the headless host (§2.3) | Under the GUI profile, the main thread is the window's, as Pontif's *Hosted on VexelRay 0.2* ruling 1 already says. |
 | Tick-shaped GUI pieces: widgets, and the per-frame `.current`/`.next` cell fold (`docs/reactive-gui.md`; `Cell[T]`, orchestration.md) | components in the tick | They want the round boundary: a frame reads one consistent `.current`. |
 | `expr on Thread` / `… on Gpu` (placed one-shot work, orchestration.md, *Seating*) | a job on a named lane (`@Job(lane = ...)`, R4) | `on Gpu` is a lane whose job dispatches to the device. |
@@ -762,10 +762,21 @@ the migration is designed against a finished API and not alongside one. What tha
 - **Q16: Spelling the portability rules.** How a payload carries its deadline and its idempotency key (a typed
   record component the runtime defines, or an annotation on a component), and how a provided value is marked
   local to its runtime (an annotation on the provider, on the type, or a root's flag only).
-- **Q17: Programs with many daemons.** One thread per daemon (components.md §14, question 2) means a Pontif
-  program with many conductors has that many platform threads. Is that acceptable as it stands? Or does the
-  model need a ruling for large daemon counts, for example daemons that share a carrier thread while keeping
-  one-at-a-time delivery and confinement? The thread-per-daemon ruling was taken with a handful of daemons in mind.
+- **Q17: Programs with many daemons. Closed** (the author, 2026-11-17): *"Correct, and we don't gatekeep this
+  either: you can have hundreds of threads in a runtime, that's not a problem. They don't need to be polling on a
+  tick - we have widgets in vexelray that park then react immediately on receiving a message. We did this to avoid
+  the accumulating "visible next frame" latencies in the GUI."*
+  - **The ruling.** One thread per daemon stands at any count. A runtime may hold hundreds of daemon threads, and
+    a Pontif program with hundreds of conductors is fine. There is no cap, no warning and no pooled fallback.
+  - **The reason.** An idle daemon is parked on its mailbox and costs nothing but its stack. It wakes as soon as a
+    message arrives, and nothing polls.
+  - **The precedent.** The stack already works this way.
+    [threading.md](../../../vexelray-framework/docs/threading.md) T5.3: the logic lane *"parks until atchung
+    stages an arrival"*, and *"a tick with nothing queued is skipped, never polled"*. vexelray-gui's
+    [frame-loop.md](../../../vexelray-gui/docs/plans/frame-loop.md) parks the frame loop until an event that
+    earns a wake, and its [todo.md](../../../vexelray-gui/docs/plans/todo.md) measured a wake from a parked loop
+    reaching the next frame's start in a median of 1.03 ms. Parking instead of polling is how that latency stays
+    out of the GUI, and daemons inherit it.
 - **Q18: Quiescence and well-clocked cycles over daemons.** Pontif's drive-to-quiescence and its *well-clocked*
   cycles across conductors (`docs/mvcc-state.md` §5–§6, `docs/orchestration.md`) were defined over a tick: a round
   boundary says when everything has settled. Daemons with arrival-ordered mailboxes have no round. These need
