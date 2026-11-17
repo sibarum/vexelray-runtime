@@ -262,7 +262,9 @@ mailbox it drains in arrival order, and messages in and out, nothing else. compo
 and they all stand: the ordered `Pump`, supersession by a newer state value or a declared stop, edge capacity 64
 with a fault that names the fix, an ordered shutdown with a bounded wait, the watchdog not watching it, its sends
 recorded for replay as arriving from outside, and `@Source`/`@Destination` as optimised cases (one class is one
-kind). What changes on 2026-11-17 is its standing. It isn't a fourth kind of framework component beside
+kind). One addition (Q20, direction set by the author): by default a daemon drains its mailbox at most once per
+frame, so a message that arrives mid-batch waits for the next frame, and a daemon that needs more says so on its
+`@Daemon`. What changes on 2026-11-17 is its standing. It isn't a fourth kind of framework component beside
 `@Component`, `@Job` and `@Source`. It is what a runtime is built from, and it is defined in `vexelray-runtime`.
 
 **Daemons are fixed at compile time.** The processor sees every daemon a runtime has. Nothing creates a daemon
@@ -555,7 +557,7 @@ error*) still holds. The GUI profile's `modes()` is `WINDOWED, FRAMES`.
 | **R1** | `-core`'s copies with their tests (81 copied tests pass on `Host`); `docs/copied.md` | The processor's generic classes and their tests |
 | **R2** (drafts for ruling) | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)` | The design document and the author's ruling; `@MainThread`'s text; Q15, Q16 |
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module | The wiring model and `-model` (§2.10, ruled after this status was taken); `Check` still takes javac types; the annotation processor itself; the portability rules |
-| **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), `Lifecycle` (§2.9), all from hand-written wirings | Committing the atchung change (uncommitted on its `develop` at the time of writing); named job lanes in `Lanes`; the processor's daemon checks; the SIGTERM/Ctrl+C test in a real process; native |
+| **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), `Lifecycle` (§2.9), all from hand-written wirings | Committing the atchung change (uncommitted on its `develop` at the time of writing); the drain cap (Q20: today a busy daemon drains batch after batch, unpaced); named job lanes in `Lanes`; the processor's daemon checks; the SIGTERM/Ctrl+C test in a real process; native |
 
 ### 4.1 Building `vexelray-runtime`
 
@@ -646,6 +648,8 @@ throughout, so they keep building at every step by construction.
     question (in atchung, additively, checked against tactroller's suite), `Superseded`, `Daemons` in `-core`,
     named job lanes, the processor's checks and graph node, and `DaemonsTest`.
   - The lifecycle hooks, and a `@MainThread` daemon on the host's main thread.
+  - The drain cap (Q20): at most one drain per frame by default, and the `@Daemon` opt-out. `DaemonsTest` shows
+    two daemons answering each other forever drain once a frame each, while a parked daemon still wakes at once.
   - The acceptance sample grows to two daemons, one opening a file in its started hook and flushing it while
     stopping, and one bound to a loopback socket that takes what the first is built from.
 - **Acceptance:** `mvn -Pnative verify` produces a binary with empty reachability config. It starts its daemons in
@@ -788,23 +792,45 @@ the migration is designed against a finished API and not alongside one. What tha
   (`docs/mvcc-state.md` §3) have no counterpart in the runtime, which is messages only. They belong either in a
   library above the runtime or backed by the knowledge engine, which is an MVCC store. Which one, and does either
   need anything from the runtime beyond daemons and links?
-- **Q20: A bound on how often a daemon wakes.** The GUI's update timer is a ceiling as much as a floor, as the
-  author put it (2026-11-17): *"The update timer guarantees that the thread doesn't wake multiple times per frame.
-  This prevents infinite loops, or at least it won't freeze a thread forever. An infinite loop in event callbacks
-  are fine because they get slowed down to the render framerate, or the max wake-time per frame, or whatever."*
-  - **The gap.** A daemon as Q17 rules it wakes on every arrival with nothing to pace it. Two daemons that answer
-    each other forever (A's payload makes B send, B's makes A send) spin both threads at full speed, and the
-    watchdog sees two busy threads, not a stall. In the GUI the same cycle is slowed to the frame rate and stays
-    visible and harmless.
-  - **Proposed default, for the author to rule:** each wake drains everything queued, and a daemon wakes at most
-    once per *wake period* (a per-runtime setting, with `@Daemon` able to override it). An arrival inside the
-    period is coalesced into the next wake, so the first message after an idle stretch is still served at once
-    (Q17's latency holds) and only a sustained loop is slowed. The watchdog reports a daemon that has been waking
-    at its ceiling for a sustained stretch, so a slowed loop is still found and not silently tolerated.
-  - **Open:** the default period (headless has no frame to borrow it from), whether a `@MainThread` daemon under
-    the GUI profile simply uses the frame, and whether a feedback cycle should also be found statically, since
-    the bus graph is fixed at compile time and the processor can see every cycle of topics between daemons (Q18
-    meets this: a cycle that never quiesces is the same thing).
+- **Q20: How often a daemon drains. Direction set** (the author, 2026-11-17), details open. The author's words:
+  *"I think we should consider capping the daemon's frequency of message processing. This is an enhancement we
+  should make to the daemon API. Because threads share a process, so a sneaky daemon could slow everything else
+  down in bursts. [...] if a daemon is waking 20 times per frame, I would want the developer to be intentional
+  about it, and not hide behind gratuitous defaults. That's why we keep the max depth of mailboxes low - maybe by
+  default daemons should only empty their mailbox once per frame. In other words, if a message is added
+  mid-iteration, then instead of immediately going to the next iteration, the thread sleeps until the next
+  frame."* And on the GUI's update timer, which this mirrors: *"The update timer guarantees that the thread
+  doesn't wake multiple times per frame. This prevents infinite loops, or at least it won't freeze a thread
+  forever."*
+  - **What the daemon does today.** `Daemons.loop()` calls `pump.drain(PARK_NANOS)` again as soon as a drain
+    delivered anything. Each `drain()` is one batch: atchung's ordered pump reads its arrival counter first and
+    delivers only what arrived before it, so a message queued mid-batch waits for the next batch, but that next
+    batch starts at once. A daemon parks only when its mailbox is empty, and nothing paces one batch after
+    another. Two daemons that answer each other forever spin both threads flat out, and the watchdog sees busy
+    threads, not a stall.
+  - **The direction.** By default a daemon drains its mailbox **at most once per frame**. A message that arrives
+    while a batch runs is not followed by a batch at once: the thread sleeps until the next frame and drains then.
+    A daemon parked on an empty mailbox still wakes at once when a message arrives (Q17's latency holds), so the
+    cap costs nothing to a daemon that keeps up, and only back-to-back drains are paced. A feedback loop between
+    daemons is slowed to the frame rate, as it is in the GUI, and shows up in the Inspector instead of stealing the
+    process in bursts.
+  - **Going faster is written down.** A daemon that needs more than one drain per frame says so on its
+    `@Daemon`, as a lossy mailbox has to name its policy. The cap and the low mailbox depth (64 per edge) work
+    together: at one drain a frame an edge takes at most 64 messages a frame, and a producer faster than that
+    meets the overflow fault, which names the fix. Either way the developer chooses the rate on purpose.
+  - **Open:**
+    - **What a frame is without a window.** A headless runtime has no display to take it from. Proposed: a
+      per-runtime setting, defaulting to 60 Hz (16.7 ms) so headless and GUI daemons behave alike, and a
+      `@MainThread` daemon under the GUI profile uses the real frame.
+    - **Relative or aligned.** Whether the next drain is one frame after the last drain started (each daemon on
+      its own clock) or at the next tick of a frame clock the runtime shares (daemons drain in step). Relative is
+      simpler and needs no shared clock. Aligned matches the GUI and lets a cycle of daemons settle in one frame
+      each.
+    - **The spelling of the opt-out** on `@Daemon` (a rate, a period, or "unpaced"), part of R2's API.
+    - **The watchdog's part.** Whether it reports a daemon that has drained at its cap every frame for a sustained
+      stretch, so a paced loop is found and not silently tolerated.
+    - **Found statically too.** The bus graph is fixed at compile time, so the processor can see every cycle of
+      topics between daemons. Q18 meets this: a cycle that never quiesces is the same thing.
 
 ---
 
