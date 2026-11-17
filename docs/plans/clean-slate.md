@@ -608,6 +608,8 @@ throughout, so they keep building at every step by construction.
   - The lifecycle hooks (Q11).
   - The portability markers (§2.5, Q16).
   - Run modes (§3.3).
+  - A daemon's pacing (Q20): its frame clock (own or shared, staggered or sequential), batch limit, and watchdog
+    timeouts, set per daemon or from one shared default.
   - `@View` without the window (§2.3, Q3).
   - `@MainThread` with the profile flag.
   - Where `@Component` and `@Job` stand beside the daemon (Q15).
@@ -651,7 +653,9 @@ throughout, so they keep building at every step by construction.
   - The lifecycle hooks, and a `@MainThread` daemon on the host's main thread.
   - The frame gap (Q20): a message arriving while a batch runs waits for the next frame, a limit on deliveries
     per batch (with atchung's `Pump.drain` taking a maximum), and the `@Daemon` opt-out. `DaemonsTest` shows a lone message handled at once, a storm batched a frame at a time, and two
-    daemons answering each other forever paced to the frame.
+    daemons answering each other forever paced to the frame. The watchdog's per-daemon timeouts. The processor
+    refuses an unbounded mailbox on a daemon, and reports the cycles of topics between daemons as the first
+    static check over the message network.
   - The acceptance sample grows to two daemons, one opening a file in its started hook and flushing it while
     stopping, and one bound to a loopback socket that takes what the first is built from.
 - **Acceptance:** `mvn -Pnative verify` produces a binary with empty reachability config. It starts its daemons in
@@ -794,7 +798,8 @@ the migration is designed against a finished API and not alongside one. What tha
   (`docs/mvcc-state.md` §3) have no counterpart in the runtime, which is messages only. They belong either in a
   library above the runtime or backed by the knowledge engine, which is an MVCC store. Which one, and does either
   need anything from the runtime beyond daemons and links?
-- **Q20: How often a daemon drains. Direction set** (the author, 2026-11-17), details open. The author's words:
+- **Q20: How often a daemon drains. Closed** (the author, 2026-11-17); the API's spelling is R2's. The author's
+  words:
   *"I think we should consider capping the daemon's frequency of message processing. This is an enhancement we
   should make to the daemon API. Because threads share a process, so a sneaky daemon could slow everything else
   down in bursts. [...] if a daemon is waking 20 times per frame, I would want the developer to be intentional
@@ -846,31 +851,38 @@ the migration is designed against a finished API and not alongside one. What tha
       what was queued, and that is finite because **every mailbox's depth is finite**, which becomes a rule the
       processor checks (no unbounded mailbox on a daemon). A daemon with several mailboxes can therefore take up to
       the sum of their depths in one batch; a daemon that wants less sets a limit.
-    - **Open:** the spelling (a literal `-1` or a named constant on `@Daemon`, part of R2's API), and whether the
-      limit is set beside the frame gap on `@Daemon` or per runtime.
+    - The spelling and where it is set follow the rulings on the pacing settings below.
   - **Going faster is written down.** A daemon that wants back-to-back batches says so on its `@Daemon`, as a
     lossy mailbox has to name its policy. The frame gap and the low mailbox depth (64 per edge) work together: in
     a storm an edge takes at most 64 messages a frame, and a producer faster than that meets the overflow fault,
     which names the fix. Either way the developer chooses on purpose.
-  - **Open:**
-    - **What a frame is without a window.** A headless runtime has no display to take it from, so it is a
-      per-runtime setting, and a `@MainThread` daemon under the GUI profile uses the real frame (60 Hz by
-      default). The author, 2026-11-17: *"It's hard to justify 60Hz for headless. Headless, I think, would be
-      more like 30 or even 15."* **Ruled: a 30 Hz frame** (33.3 ms), the author, 2026-11-17.
-      What it sets: a lone message is unaffected, but in a sustained storm the daemon takes one batch a frame, and
-      a batch is at most what its mailbox holds. With 64 per edge mailbox, an edge in a storm carries at most
-      64 × 30 = 1,920 messages a second before it overflows. A knowledge-engine replica under write load is such a
-      daemon, so it would declare a higher rate (or a deeper mailbox) on its `@Daemon`, which is the intent of
-      Q20: the fast daemons are the ones that say so.
-    - **Relative or aligned.** Whether the next drain is one frame after the last drain started (each daemon on
-      its own clock) or at the next tick of a frame clock the runtime shares (daemons drain in step). Relative is
-      simpler and needs no shared clock. Aligned matches the GUI and lets a cycle of daemons settle in one frame
-      each.
-    - **The spelling of the opt-out** on `@Daemon` (a rate, a period, or "unpaced"), part of R2's API.
-    - **The watchdog's part.** Whether it reports a daemon that has had a batch waiting every frame for a sustained
-      stretch, so a paced loop is found and not silently tolerated.
-    - **Found statically too.** The bus graph is fixed at compile time, so the processor can see every cycle of
-      topics between daemons. Q18 meets this: a cycle that never quiesces is the same thing.
+  - **The headless frame, ruled.** A headless runtime has no display to take a frame from, and a `@MainThread`
+    daemon under the GUI profile uses the real frame (60 Hz by default). The author, 2026-11-17: *"It's hard to
+    justify 60Hz for headless. Headless, I think, would be more like 30 or even 15."* **Ruled: a 30 Hz frame**
+    (33.3 ms) by default. What it sets: a lone message is unaffected, but in a sustained storm the daemon takes one
+    batch a frame, and a batch is at most what its mailbox holds. With 64 per edge mailbox, an edge in a storm
+    carries at most 64 × 30 = 1,920 messages a second before it overflows. A knowledge-engine replica under write
+    load is such a daemon, so it would declare a shorter frame (or a deeper mailbox) on its `@Daemon`, which is the
+    intent of Q20: the fast daemons are the ones that say so.
+  - **The pacing settings, ruled** (the author, 2026-11-17). The rest of Q20 was settled in one pass:
+    1. **The frame clock is configurable.** Daemons may share a clock or each have their own, and their timings
+       may be staggered or sequential. *"It's a very flexible technique for how simple, memory-safe, and scalable
+       it is."*
+    2. **Spelling is R2's, held to a high bar.** "No limit beyond the mailboxes" may be `-1`, unset, or a named
+       constant: *"Just make the API look very pro."* R2 picks the shape that reads best, not the one closest to
+       the implementation.
+    3. **Configuration per daemon, shared, or a shared base with customizations,** *"but let's not build it too
+       sophisticated without a reason."* R2 starts with per-daemon settings and one shared default, and adds
+       bases only when a real runtime needs them.
+    4. **The watchdog is configurable per daemon,** in its timeouts: how long a daemon may have a batch waiting
+       every frame, or hold one batch, before it is reported. A paced loop is found, not silently tolerated.
+    5. **Static analysis over the message network, yes,** and more than cycles: *"what kinds of updates happen
+       during the loop too, and how they might conflict with others, etc. There's a ton of static analysis you can
+       do with simple induction over the message network."* The bus graph is fixed at compile time, so the
+       processor can find every cycle of topics between daemons, what each cycle writes, and which writes from
+       different daemons can conflict. Q18 meets this: a cycle that never quiesces is the same thing. What the
+       first checks are is planned in R3/R4 with the daemon graph node; the analysis grows by induction over
+       that graph.
 
 ---
 
