@@ -262,9 +262,10 @@ mailbox it drains in arrival order, and messages in and out, nothing else. compo
 and they all stand: the ordered `Pump`, supersession by a newer state value or a declared stop, edge capacity 64
 with a fault that names the fix, an ordered shutdown with a bounded wait, the watchdog not watching it, its sends
 recorded for replay as arriving from outside, and `@Source`/`@Destination` as optimised cases (one class is one
-kind). One addition (Q20, direction set by the author): by default a daemon drains its mailbox at most once per
-frame (30 Hz headless, the display's 60 Hz under the GUI), so a message that arrives mid-batch waits for the next frame, and a daemon that needs more says so on its
-`@Daemon`. What changes on 2026-11-17 is its standing. It isn't a fourth kind of framework component beside
+kind). One addition (Q20, direction set by the author): a daemon that wakes takes whatever is in its mailbox at that
+moment. A message that arrives while it works waits for the next frame (33 ms headless, the display's frame under
+the GUI) instead of starting another batch at once. A lone message is still handled near-instantly, and a storm is
+batched a frame at a time. A daemon that wants back-to-back batches says so on its `@Daemon`. What changes on 2026-11-17 is its standing. It isn't a fourth kind of framework component beside
 `@Component`, `@Job` and `@Source`. It is what a runtime is built from, and it is defined in `vexelray-runtime`.
 
 **Daemons are fixed at compile time.** The processor sees every daemon a runtime has. Nothing creates a daemon
@@ -648,8 +649,9 @@ throughout, so they keep building at every step by construction.
     question (in atchung, additively, checked against tactroller's suite), `Superseded`, `Daemons` in `-core`,
     named job lanes, the processor's checks and graph node, and `DaemonsTest`.
   - The lifecycle hooks, and a `@MainThread` daemon on the host's main thread.
-  - The drain cap (Q20): at most one drain per frame by default, and the `@Daemon` opt-out. `DaemonsTest` shows
-    two daemons answering each other forever drain once a frame each, while a parked daemon still wakes at once.
+  - The frame gap (Q20): a message arriving while a batch runs waits for the next frame, and the `@Daemon`
+    opt-out. `DaemonsTest` shows a lone message handled at once, a storm batched a frame at a time, and two
+    daemons answering each other forever paced to the frame.
   - The acceptance sample grows to two daemons, one opening a file in its started hook and flushing it while
     stopping, and one bound to a loopback socket that takes what the first is built from.
 - **Acceptance:** `mvn -Pnative verify` produces a binary with empty reachability config. It starts its daemons in
@@ -808,23 +810,34 @@ the migration is designed against a finished API and not alongside one. What tha
     batch starts at once. A daemon parks only when its mailbox is empty, and nothing paces one batch after
     another. Two daemons that answer each other forever spin both threads flat out, and the watchdog sees busy
     threads, not a stall.
-  - **The direction.** By default a daemon drains its mailbox **at most once per frame**. A message that arrives
-    while a batch runs is not followed by a batch at once: the thread sleeps until the next frame and drains then.
-    A daemon parked on an empty mailbox still wakes at once when a message arrives (Q17's latency holds), so the
-    cap costs nothing to a daemon that keeps up, and only back-to-back drains are paced. A feedback loop between
+  - **The direction.** It is not a rate. In the author's words (2026-11-17): *"once the daemon wakes, it
+    processes whatever messages are in its mailbox at that moment. If a new one gets added to the mailbox, the
+    daemon sleeps until the next frame before emptying the mailbox again. So for events with few triggers, they
+    always happen near-instantly. But for a sudden storm, you still get batched processing."*
+    - A daemon parked on an empty mailbox wakes at once when a message arrives (Q17's latency holds).
+    - A message that arrives while a batch runs does not start another batch at once: the thread sleeps until the
+      next frame, then takes everything queued by then.
+    - **To settle in R2:** whether a message that arrives *just after* a batch ends, once the daemon has parked,
+      also waits for the next frame. If it doesn't, a ping-pong between two daemons escapes the cap: each handles
+      one message and parks before the other's answer arrives, so every answer finds its receiver parked and wakes
+      it at once, and the loop runs flat out. If it does (the rule is "no second batch within a frame of the last
+      one starting"), the loop is paced, and a lone message after a quiet frame is still near-instant.
+      Recommended: the second, because it is the one that bounds the loop, which is what the GUI's update timer
+      guarantees. A feedback loop between
     daemons is slowed to the frame rate, as it is in the GUI, and shows up in the Inspector instead of stealing the
     process in bursts.
-  - **Going faster is written down.** A daemon that needs more than one drain per frame says so on its
-    `@Daemon`, as a lossy mailbox has to name its policy. The cap and the low mailbox depth (64 per edge) work
-    together: at one drain a frame an edge takes at most 64 messages a frame, and a producer faster than that
-    meets the overflow fault, which names the fix. Either way the developer chooses the rate on purpose.
+  - **Going faster is written down.** A daemon that wants back-to-back batches says so on its `@Daemon`, as a
+    lossy mailbox has to name its policy. The frame gap and the low mailbox depth (64 per edge) work together: in
+    a storm an edge takes at most 64 messages a frame, and a producer faster than that meets the overflow fault,
+    which names the fix. Either way the developer chooses on purpose.
   - **Open:**
     - **What a frame is without a window.** A headless runtime has no display to take it from, so it is a
       per-runtime setting, and a `@MainThread` daemon under the GUI profile uses the real frame (60 Hz by
       default). The author, 2026-11-17: *"It's hard to justify 60Hz for headless. Headless, I think, would be
-      more like 30 or even 15."* **Ruled: 30 Hz** (33.3 ms), the author, 2026-11-17. What the rate sets: the cap only paces back-to-back drains, so it is also a throughput ceiling for a
-      daemon that never catches up. With 64 per edge mailbox, an edge carries at most 64 × the rate a second
-      before it overflows: 1,920 at 30 Hz, 960 at 15 Hz. A knowledge-engine replica under write load is such a
+      more like 30 or even 15."* **Ruled: a 30 Hz frame** (33.3 ms), the author, 2026-11-17.
+      What it sets: a lone message is unaffected, but in a sustained storm the daemon takes one batch a frame, and
+      a batch is at most what its mailbox holds. With 64 per edge mailbox, an edge in a storm carries at most
+      64 × 30 = 1,920 messages a second before it overflows. A knowledge-engine replica under write load is such a
       daemon, so it would declare a higher rate (or a deeper mailbox) on its `@Daemon`, which is the intent of
       Q20: the fast daemons are the ones that say so.
     - **Relative or aligned.** Whether the next drain is one frame after the last drain started (each daemon on
@@ -832,7 +845,7 @@ the migration is designed against a finished API and not alongside one. What tha
       simpler and needs no shared clock. Aligned matches the GUI and lets a cycle of daemons settle in one frame
       each.
     - **The spelling of the opt-out** on `@Daemon` (a rate, a period, or "unpaced"), part of R2's API.
-    - **The watchdog's part.** Whether it reports a daemon that has drained at its cap every frame for a sustained
+    - **The watchdog's part.** Whether it reports a daemon that has had a batch waiting every frame for a sustained
       stretch, so a paced loop is found and not silently tolerated.
     - **Found statically too.** The bus graph is fixed at compile time, so the processor can see every cycle of
       topics between daemons. Q18 meets this: a cycle that never quiesces is the same thing.
