@@ -770,7 +770,8 @@ the migration is designed against a finished API and not alongside one. What tha
     a Pontif program with hundreds of conductors is fine. There is no cap, no warning and no pooled fallback.
   - **The reason.** An idle daemon is parked on its mailbox and costs nothing but its stack. It wakes as soon as a
     message arrives, and nothing polls.
-  - **The precedent.** The stack already works this way.
+  - **The precedent.** The stack already works this way. VexelRay's widgets are always parked: an idle window
+    draws nothing, which is its 0 FPS idle (the author, 2026-11-17). The records behind it:
     [threading.md](../../../vexelray-framework/docs/threading.md) T5.3: the logic lane *"parks until atchung
     stages an arrival"*, and *"a tick with nothing queued is skipped, never polled"*. vexelray-gui's
     [frame-loop.md](../../../vexelray-gui/docs/plans/frame-loop.md) parks the frame loop until an event that
