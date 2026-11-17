@@ -788,6 +788,23 @@ the migration is designed against a finished API and not alongside one. What tha
   (`docs/mvcc-state.md` §3) have no counterpart in the runtime, which is messages only. They belong either in a
   library above the runtime or backed by the knowledge engine, which is an MVCC store. Which one, and does either
   need anything from the runtime beyond daemons and links?
+- **Q20: A bound on how often a daemon wakes.** The GUI's update timer is a ceiling as much as a floor, as the
+  author put it (2026-11-17): *"The update timer guarantees that the thread doesn't wake multiple times per frame.
+  This prevents infinite loops, or at least it won't freeze a thread forever. An infinite loop in event callbacks
+  are fine because they get slowed down to the render framerate, or the max wake-time per frame, or whatever."*
+  - **The gap.** A daemon as Q17 rules it wakes on every arrival with nothing to pace it. Two daemons that answer
+    each other forever (A's payload makes B send, B's makes A send) spin both threads at full speed, and the
+    watchdog sees two busy threads, not a stall. In the GUI the same cycle is slowed to the frame rate and stays
+    visible and harmless.
+  - **Proposed default, for the author to rule:** each wake drains everything queued, and a daemon wakes at most
+    once per *wake period* (a per-runtime setting, with `@Daemon` able to override it). An arrival inside the
+    period is coalesced into the next wake, so the first message after an idle stretch is still served at once
+    (Q17's latency holds) and only a sustained loop is slowed. The watchdog reports a daemon that has been waking
+    at its ceiling for a sustained stretch, so a slowed loop is still found and not silently tolerated.
+  - **Open:** the default period (headless has no frame to borrow it from), whether a `@MainThread` daemon under
+    the GUI profile simply uses the frame, and whether a feedback cycle should also be found statically, since
+    the bus graph is fixed at compile time and the processor can see every cycle of topics between daemons (Q18
+    meets this: a cycle that never quiesces is the same thing).
 
 ---
 
