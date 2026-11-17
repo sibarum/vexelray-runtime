@@ -649,8 +649,8 @@ throughout, so they keep building at every step by construction.
     question (in atchung, additively, checked against tactroller's suite), `Superseded`, `Daemons` in `-core`,
     named job lanes, the processor's checks and graph node, and `DaemonsTest`.
   - The lifecycle hooks, and a `@MainThread` daemon on the host's main thread.
-  - The frame gap (Q20): a message arriving while a batch runs waits for the next frame, and the `@Daemon`
-    opt-out. `DaemonsTest` shows a lone message handled at once, a storm batched a frame at a time, and two
+  - The frame gap (Q20): a message arriving while a batch runs waits for the next frame, a limit on deliveries
+    per batch (with atchung's `Pump.drain` taking a maximum), and the `@Daemon` opt-out. `DaemonsTest` shows a lone message handled at once, a storm batched a frame at a time, and two
     daemons answering each other forever paced to the frame.
   - The acceptance sample grows to two daemons, one opening a file in its started hook and flushing it while
     stopping, and one bound to a loopback socket that takes what the first is built from.
@@ -826,6 +826,18 @@ the migration is designed against a finished API and not alongside one. What tha
       guarantees. A feedback loop between
     daemons is slowed to the frame rate, as it is in the GUI, and shows up in the Inspector instead of stealing the
     process in bursts.
+  - **A limit on each batch, too** (the author, 2026-11-17: *"you can also limit the number of iterations that
+    can be processed in a single drain cycle"*). The frame gap bounds how often a daemon takes a batch; this
+    bounds how long one batch holds its core.
+    - Today a batch is everything queued before the cut-off, across all the daemon's mailboxes, so a daemon with
+      ten edge mailboxes can take 640 deliveries in one go. With a limit, the batch stops after that many
+      deliveries, and the rest waits for the next frame, still in arrival order (the ordered pump already keeps
+      what it took but didn't deliver and delivers it first next time).
+    - What is left over still counts against its mailbox's 64, so a producer that outruns the limit meets the
+      overflow fault sooner. That is backpressure the developer sees, not a queue that grows.
+    - It needs an additive change in atchung: `Pump.drain` taking a maximum number of deliveries.
+    - **Open:** the default limit (64, one edge mailbox's depth, is the natural first proposal), and whether it is
+      set beside the frame gap on `@Daemon` or per runtime.
   - **Going faster is written down.** A daemon that wants back-to-back batches says so on its `@Daemon`, as a
     lossy mailbox has to name its policy. The frame gap and the low mailbox depth (64 per edge) work together: in
     a storm an edge takes at most 64 messages a frame, and a producer faster than that meets the overflow fault,
