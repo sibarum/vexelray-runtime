@@ -836,8 +836,13 @@ the migration is designed against a finished API and not alongside one. What tha
     - What is left over still counts against its mailbox's 64, so a producer that outruns the limit meets the
       overflow fault sooner. That is backpressure the developer sees, not a queue that grows.
     - It needs an additive change in atchung: `Pump.drain` taking a maximum number of deliveries.
-    - **Open:** the default limit (64, one edge mailbox's depth, is the natural first proposal), and whether it is
-      set beside the frame gap on `@Daemon` or per runtime.
+    - **The default, ruled** (the author, 2026-11-17): *"a default of "-1", or mailbox depth (where mailbox depth
+      must be a finite value)"*. By default there is no limit beyond what the mailboxes hold: a batch takes at most
+      what was queued, and that is finite because **every mailbox's depth is finite**, which becomes a rule the
+      processor checks (no unbounded mailbox on a daemon). A daemon with several mailboxes can therefore take up to
+      the sum of their depths in one batch; a daemon that wants less sets a limit.
+    - **Open:** the spelling (a literal `-1` or a named constant on `@Daemon`, part of R2's API), and whether the
+      limit is set beside the frame gap on `@Daemon` or per runtime.
   - **Going faster is written down.** A daemon that wants back-to-back batches says so on its `@Daemon`, as a
     lossy mailbox has to name its policy. The frame gap and the low mailbox depth (64 per edge) work together: in
     a storm an edge takes at most 64 messages a frame, and a producer faster than that meets the overflow fault,
