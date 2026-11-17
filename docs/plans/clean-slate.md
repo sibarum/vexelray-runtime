@@ -817,13 +817,18 @@ the migration is designed against a finished API and not alongside one. What tha
     - A daemon parked on an empty mailbox wakes at once when a message arrives (Q17's latency holds).
     - A message that arrives while a batch runs does not start another batch at once: the thread sleeps until the
       next frame, then takes everything queued by then.
-    - **To settle in R2:** whether a message that arrives *just after* a batch ends, once the daemon has parked,
-      also waits for the next frame. If it doesn't, a ping-pong between two daemons escapes the cap: each handles
-      one message and parks before the other's answer arrives, so every answer finds its receiver parked and wakes
-      it at once, and the loop runs flat out. If it does (the rule is "no second batch within a frame of the last
-      one starting"), the loop is paced, and a lone message after a quiet frame is still near-instant.
-      Recommended: the second, because it is the one that bounds the loop, which is what the GUI's update timer
-      guarantees. A feedback loop between
+    - **After a batch, ruled** (the author, 2026-11-17): *"when a daemon empties its initial mailbox, or when it
+      reaches max iterations for the frame, it always parks the thread on a timer until the next frame. When it
+      wakes the next frame and has no messages, it parks until it receives a message. So it's only instant if the
+      last time the daemon woke up was from a timed sleep."* The daemon has two parks:
+      1. **After every batch, a timed park** until the next frame, whether the batch emptied the mailbox or hit
+         the batch limit. A message arriving during it waits for the frame.
+      2. **On waking from the timed park:** if anything is queued, take the next batch (and park on the timer
+         again). If nothing is, **park on the mailbox** until a message arrives, which wakes it at once.
+
+      So a message is handled near-instantly only when the daemon has had a quiet frame. A ping-pong between two
+      daemons is paced: every answer arrives while its receiver is in its timed park, so each side takes one
+      batch a frame and the loop cannot run flat out. A feedback loop between
     daemons is slowed to the frame rate, as it is in the GUI, and shows up in the Inspector instead of stealing the
     process in bursts.
   - **A limit on each batch, too** (the author, 2026-11-17: *"you can also limit the number of iterations that
