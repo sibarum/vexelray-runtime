@@ -883,6 +883,26 @@ the migration is designed against a finished API and not alongside one. What tha
        different daemons can conflict. Q18 meets this: a cycle that never quiesces is the same thing. What the
        first checks are is planned in R3/R4 with the daemon graph node; the analysis grows by induction over
        that graph.
+- **Q21: Which fields decide a write. A future direction, not scheduled.** The author, 2026-11-17: *"What I'm
+  going to find interesting is: Detecting which fields contribute to the logic that determines an update within
+  the same transaction, for compile-time hints for conflict resolution."* It goes further than Q20's static
+  analysis (item 5): for each handler, slice out which fields actually feed the decision behind each write, not
+  only which fields it reads and writes. With the message network fixed at compile time, the processor knows every
+  handler that can ever touch the same data. What that buys:
+  - **Field-level conflicts instead of row-level ones.** Two transactions that write the same row conflict only if
+    one writes a field the other's write depended on. Otherwise they merge with no retry.
+  - **Mergeable writes found, not declared.** A write that depends only on the old value of the field it writes
+    (`count = count + delta`, `set = set ∪ {x}`) commutes with its kind, and the processor can mark it a merge.
+  - **Write skew found at compile time.** Under snapshot isolation the dangerous shape is T1 reading X to decide a
+    write to Y while T2 reads Y to decide a write to X. Dependency sets over the network list every pair of
+    handlers that can do this, so only those pairs pay for serializable treatment.
+  - **Blind writes** (a value that depends on nothing read) need no conflict check at all.
+
+  **What it needs.** The annotation processor sees declarations, not method bodies, so slicing a handler reads its
+  body through javac's tree API (`com.sun.source`). That is compile time and allowed, but it ties that front end
+  to javac. Since the generator takes a model (§2.10), the dependency facts are carried on the model, and Pontif's
+  compiler, which has the whole program, can supply them more easily. The first user is the knowledge engine's
+  MVCC transactions, which meets Q19.
 
 ---
 
