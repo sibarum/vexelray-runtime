@@ -3,6 +3,7 @@
 package dev.vexelray.runtime.core;
 
 import dev.vexelray.runtime.api.Component;
+import dev.vexelray.runtime.api.Job;
 import dev.vexelray.runtime.api.Stability;
 import sibarum.atchung.Atchung;
 import sibarum.atchung.Inbox;
@@ -175,7 +176,15 @@ public class Host implements AutoCloseable {
 
     /** The job lane, counting what it owes, as {@code Shell.jobLane()}. */
     Executor jobLane() {
-        Executor jobs = lanes.jobs();
+        return jobLane(Job.SHARED_LANE);
+    }
+
+    /**
+     * The job lane {@code lane} names ({@code @Job(lane = ...)}), counting what it owes into the same count as the shared
+     * lane, so {@link #owesNothing} waits for a named lane's jobs too.
+     */
+    Executor jobLane(String lane) {
+        Executor jobs = lanes.jobs(lane);
         return work -> {
             jobsOwed.incrementAndGet();
             try {

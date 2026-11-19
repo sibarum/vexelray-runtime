@@ -1,8 +1,11 @@
 // Copied from vexelray-framework 3aded73:vexelray-framework-core/src/main/java/dev/vexelray/framework/core/Lanes.java
+// Departs: named job lanes added (jobs(String), components.md section 14, question 2), not yet in vexelray-framework.
 package dev.vexelray.runtime.core;
 
+import dev.vexelray.runtime.api.Job;
 import dev.vexelray.runtime.api.Stability;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -12,6 +15,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 /**
  * Where this application's threads come from — all of them that are not the main thread and not the timeline.
@@ -115,6 +119,56 @@ public final class Lanes implements AutoCloseable {
      */
     public ExecutorService jobs() {
         return jobs;
+    }
+
+    /**
+     * Threads on each named job lane: the cores, since a named lane is for computation a daemon hands out in waves
+     * (components.md section 14, question 2), where more threads than cores is only contention.
+     */
+    static final int NAMED_JOB_THREADS = Math.max(1, Runtime.getRuntime().availableProcessors());
+
+    private static final Pattern LANE_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9._-]*");
+
+    /** The named job lanes, in the order first asked for, so they close in reverse. */
+    private final Map<String, ExecutorService> namedJobs = new LinkedHashMap<>();
+
+    /**
+     * The job lane {@code lane} names ({@code @Job(lane = ...)}): {@link Job#SHARED_LANE} is {@link #jobs()}; any other
+     * name is a bounded pool of its own, {@code vexel-job-<lane>-<n>}, made the first time it is asked for, so tiles a
+     * daemon hands out do not make a file open wait behind them on the shared lane.
+     *
+     * <p>Bounded in threads and not in queue, as the shared lane is, and for the same reason. Its threads are let go
+     * after idling, as the shared lane's are; whether a named lane should keep them alive, as a daemon keeps its one,
+     * is not yet ruled. Its group is a child of the job lane's, so {@link #interruptLane} of {@link #JOB_LANE} reaches
+     * it too, and {@code interruptLane("job:<lane>")} reaches it alone.
+     *
+     * @throws IllegalArgumentException for a name that is not one
+     * @throws IllegalStateException    once the lanes are closed
+     */
+    public synchronized ExecutorService jobs(String lane) {
+        if (Job.SHARED_LANE.equals(lane)) {
+            return jobs;
+        }
+        if (lane == null || !LANE_NAME.matcher(lane).matches()) {
+            throw new IllegalArgumentException("a job lane's name is a letter, then letters, digits, '.', '_' or '-': '"
+                    + lane + "'");
+        }
+        ExecutorService pool = namedJobs.get(lane);
+        if (pool != null) {
+            return pool;
+        }
+        if (closed) {
+            throw new IllegalStateException("lanes are closed; job lane " + lane + " cannot be made");
+        }
+        String key = JOB_LANE + ":" + lane;
+        ThreadGroup parent = groups.getOrDefault(JOB_LANE, componentGroups);
+        ThreadGroup group = new ThreadGroup(parent, "vexel-lane-" + key);
+        groups.put(key, group);
+        ThreadPoolExecutor named = new ThreadPoolExecutor(NAMED_JOB_THREADS, NAMED_JOB_THREADS, 30L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(), named(JOB_LANE + "-" + lane, group));
+        named.allowCoreThreadTimeOut(true);
+        namedJobs.put(lane, named);
+        return named;
     }
 
     /**
@@ -280,7 +334,17 @@ public final class Lanes implements AutoCloseable {
         }
         components.clear();
 
+        List<ExecutorService> named;
+        synchronized (this) {
+            named = new ArrayList<>(namedJobs.values());
+        }
+        for (ExecutorService pool : named) {
+            pool.shutdown();
+        }
         jobs.shutdown();
+        for (int i = named.size() - 1; i >= 0; i--) {
+            awaitOrStop(named.get(i), deadline);
+        }
         awaitOrStop(jobs, deadline);
     }
 

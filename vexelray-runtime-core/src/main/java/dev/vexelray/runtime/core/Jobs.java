@@ -1,6 +1,8 @@
 // Copied from vexelray-framework 3aded73:vexelray-framework-shell/src/main/java/dev/vexelray/framework/shell/Jobs.java
+// Departs: overloads taking a named job lane (components.md section 14, question 2).
 package dev.vexelray.runtime.core;
 
+import dev.vexelray.runtime.api.Job;
 import dev.vexelray.runtime.api.Stability;
 import sibarum.atchung.Atchung;
 import sibarum.atchung.Subscription;
@@ -48,8 +50,17 @@ public final class Jobs {
      * @param job the job's class, by name: what a fault says failed
      */
     public static <Q, R> void reply(Host shell, String job, Topic<Q> topic, Function<Q, R> run, Topic<R> reply) {
+        reply(shell, job, Job.SHARED_LANE, topic, run, reply);
+    }
+
+    /**
+     * As {@link #reply(Host, String, Topic, Function, Topic)}, on the named job lane {@code lane}
+     * ({@code @Job(lane = ...)}; {@code Lanes.jobs(String)}).
+     */
+    public static <Q, R> void reply(Host shell, String job, String lane, Topic<Q> topic, Function<Q, R> run,
+                                    Topic<R> reply) {
         Atchung bus = shell.bus();
-        subscribe(shell, job, topic, request -> {
+        subscribe(shell, job, lane, topic, request -> {
             R answer = run.apply(request);
             if (answer == null) {
                 throw new IllegalStateException("answered null on " + reply.name() + ", and a reply is owed: a"
@@ -61,10 +72,15 @@ public final class Jobs {
 
     /** Subscribe {@code run} to {@code topic} on the job lane, for a job run only for its effect. */
     public static <Q> void effect(Host shell, String job, Topic<Q> topic, Consumer<Q> run) {
-        subscribe(shell, job, topic, run);
+        effect(shell, job, Job.SHARED_LANE, topic, run);
     }
 
-    private static <Q> void subscribe(Host shell, String job, Topic<Q> topic, Consumer<Q> run) {
+    /** As {@link #effect(Host, String, Topic, Consumer)}, on the named job lane {@code lane}. */
+    public static <Q> void effect(Host shell, String job, String lane, Topic<Q> topic, Consumer<Q> run) {
+        subscribe(shell, job, lane, topic, run);
+    }
+
+    private static <Q> void subscribe(Host shell, String job, String lane, Topic<Q> topic, Consumer<Q> run) {
         if (shell.replaying()) {
             return;   // a replay is told what each job answered, and when, by its recording
         }
@@ -89,7 +105,7 @@ public final class Jobs {
                         + ", and nothing declared the failure: " + e, e));
                 throw e;
             }
-        }, shell.jobLane());
+        }, shell.jobLane(lane));
         closing.subscription = subscription;
         shell.disposer().register(closing);
     }

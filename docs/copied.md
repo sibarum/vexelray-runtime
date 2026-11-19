@@ -38,10 +38,12 @@ These are mechanical and are not repeated per file:
 
 | File | Source | Departs |
 |---|---|---|
-| `Lanes`, `Watchdog`, `Timer`, `Disposer`, `Stalled`, `MainThreadBeat`, `WakeSource` | `-core` | Repackaged only. |
+| `Watchdog`, `Timer`, `Disposer`, `Stalled`, `MainThreadBeat`, `WakeSource` | `-core` | Repackaged only. |
+| `Lanes` | `-core` | `jobs(String lane)` added: a named job lane is a bounded pool of its own (cores threads, idle threads let go), its group under the job lane's, closed with the rest. |
 | `Ask`, `Answer` | `-core` | Links to `CloseRequested` became `{@code}` (Q5). |
 | `Launch` | `-core` | `RunMode` → `String mode`: `SESSION` (was `WINDOWED`) and `FIXED` (was `FRAMES`), plus a reserved `--mode=<name>` for a profile's other modes. |
-| `Logic`, `Crew`, `Senders`, `Absences`, `UncleanExits`, `Jobs`, `Sources`, `Destinations` | `-shell` | The rewrites above only. |
+| `Logic`, `Crew`, `Senders`, `Absences`, `UncleanExits`, `Sources`, `Destinations` | `-shell` | The rewrites above only. |
+| `Jobs` | `-shell` | `reply` and `effect` overloads taking a named job lane; the old ones run on the shared lane. `Host.jobLane(lane)` counts a named lane's jobs in `owesNothing`. |
 | `Inboxes` | `-shell` | The `CloseRequested` addressing is cut until Q5. |
 | `Faults` | `-shell` | Public, with a public `install(RuntimeInfo)`, so any host installs it. |
 | `Host` | `-shell` `Shell` | The generic half: launch, info, bus, timer, senders, disposer, lanes, job lane, owed, `--logic`, inboxes, settings (`--key`, `-D`, then the overridable `stored(key)`, then the default). New: `lifecycle()`, `daemons()`, `start()`, `close()`'s ordered stages, `stages()` for a subclass's own. `startComponents()` keeps its name. |
