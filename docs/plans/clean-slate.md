@@ -1,7 +1,7 @@
 # `vexelray-runtime`: the runtime model, clean slate
 
-Status: **R0 and most of R1 built; parts of R2–R4's runtime half drafted** (2026-11-17, §4.0 has the detail). The
-author chose the repository name and ruled on `@Daemon` and the runtime model, and chose a clean-slate design over an
+Status: **R0 and most of R1 built; parts of R2–R4's runtime half drafted; R3's wiring model built** (2026-11-21, §4.0 has
+the detail). The author chose the repository name and ruled on `@Daemon` and the runtime model, and chose a clean-slate design over an
 in-place extraction, on 2026-11-17. Nothing in `vexelray-framework` has changed.
 
 The compile-time wiring in `vexelray-framework`, the `-api` vocabulary and the `-processor` that reads it, was written for a
@@ -550,15 +550,37 @@ error*) still holds. The GUI profile's `modes()` is `WINDOWED, FRAMES`.
 
 ### 4.0 Where it stands (2026-11-17)
 
-`mvn install` is green: 131 tests across six modules. What exists, against the milestones below:
+`mvn install` is green: 131 tests across six modules at the time (176 across seven on 2026-11-21, with `-model`). What
+exists, against the milestones below:
 
 | Milestone | Done | Not done |
 |---|---|---|
 | **R0** | Parent POM and modules `-api`, `-core`, `-spi`, `-processor`, `-host`, `-architecture`; the no-LWJGL enforcer rule; the guards, each shown red on a planted violation (`GuardsTest`) | `-link`, `-testing`, `-acceptance` modules; `vexelray-build` stamping; the `vexelray-bom` entry and `bootstrap.sh`; the native build |
 | **R1** | `-core`'s copies with their tests (81 copied tests pass on `Host`); `docs/copied.md` | The processor's generic classes and their tests |
 | **R2** (drafts for ruling) | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)` | The design document and the author's ruling; `@MainThread`'s text; Q15, Q16 |
-| **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module | The wiring model and `-model` (§2.10, ruled after this status was taken); `Check` still takes javac types; the annotation processor itself; the portability rules |
+| **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime | The generator's Java-writing half and the golden wiring; the annotation processor (the front end); `-testing`; the sample |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9), all from hand-written wirings | Committing the atchung change (uncommitted on its `develop` at the time of writing); the drain cap (Q20: today a busy daemon drains batch after batch, unpaced); the processor's daemon checks; the SIGTERM/Ctrl+C test in a real process; native |
+
+#### What building the model decided (2026-11-21), for ruling
+
+The model is built and green, and these choices were made in building it. Each is easy to reverse while no front end
+depends on it.
+
+- **Types are names, compared exactly.** The model has no subtyping, since it has no javac: a parameter of
+  `ExecutorService` is refused because `ExecutorService` is listed, not because it is an `Executor`. The front end
+  says what it means. A Pontif front end has no Java types to resolve anyway.
+- **What the model knows of a value type is a `Value` row** (main-thread, shareable, intrabuf, deadline, idempotency
+  key). A type with no row is shareable, not main-thread and not portable. Q16's spelling stays the front end's.
+- **"Every ask has a deadline" is checked where a daemon makes the ask**: a daemon's `Sender` on a request that a job
+  answers. §2.5's table can be read as every request/reply pair in the runtime, which would reach components' asks
+  to jobs inside one runtime too. The narrower reading is the one built.
+- **A recipe may take a main-thread value when it is `@MainThread` itself.** `Graph` refused it outright (T7.1, no
+  application code on the main thread). §2.3's one-direction rule allows it, and the headless profile lets
+  application code own the main thread.
+- **A read has a writer when a part's bindings own or derive it.** A plain `Sender<Doc>` elsewhere does not count as
+  the writer of a bound `Doc`. Whether one may coexist with an `Owned<Doc>` is left open: neither is refused.
+- **The model names the runtime's types by string** (`Inbox`, `Sender`, `All`, the refused ones), as a profile names
+  its host, and `ModelTableTest` holds each string against the class.
 
 ### 4.1 Building `vexelray-runtime`
 

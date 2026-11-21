@@ -8,9 +8,10 @@ import javax.lang.model.element.Element;
  * A rule a profile adds: today's {@code SpiBoundary}, {@code TechniqueCalls} and {@code StepCheck}'s draw rules, as the
  * GUI profile's (clean-slate plan §2.2).
  *
- * <p><b>Provisional.</b> The plan has a check see the resolved model (bindings, channels, roots) and the {@code Trees}
- * reader, so the draw rules need no second tree walk. That model is built with the processor (R3); until then a check
- * gets the round and reports through {@link Context}, which is the part that will not change.
+ * <p><b>The javac half of the split</b> (plan §2.10): a check here reads Java bodies, which only the annotation
+ * processor's front end has. A rule about the program, which every front end should get, is a
+ * {@link dev.vexelray.runtime.model.Rule} over the model, returned by {@link Profile#rules()}. Whether this half moves
+ * into {@code -processor}, as the plan's §3.1 table has it, is settled when the processor reads bodies.
  */
 @FunctionalInterface
 public interface Check {

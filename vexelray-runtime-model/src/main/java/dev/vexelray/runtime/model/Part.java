@@ -1,0 +1,193 @@
+package dev.vexelray.runtime.model;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * One thing the wiring builds: a recipe's call, or a component's, job's or daemon's construction. Each takes
+ * {@link #params()}, exists in {@link #modes()} (empty for every mode), and came from {@link #where()}.
+ *
+ * <p>Only live parts are in a model: a front end leaves out what a failed {@code @ConditionalOnType} guard removed,
+ * since that is code that does not exist in this build.
+ */
+public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Part.Daemon {
+
+    /** How a message names it. */
+    String name();
+
+    /** What it is, for a part held in a field: the type it provides, or its own class. */
+    Type type();
+
+    List<Param> params();
+
+    /** The modes it is declared for; empty means every mode. */
+    Set<String> modes();
+
+    Where where();
+
+    /** Its lifecycle hooks; a recipe and a job have none. */
+    default List<Hook> hooks() {
+        return List.of();
+    }
+
+    /** Its bound state; only a component or a daemon has any. */
+    default List<Bound> bound() {
+        return List.of();
+    }
+
+    /** Its {@code @Subscribe} mailboxes. */
+    default List<Mailbox> mailboxes() {
+        return List.of();
+    }
+
+    /** What a message calls this kind of part. */
+    String kind();
+
+    /**
+     * A {@code @Provides} method.
+     *
+     * @param configuration its configuration's canonical name
+     * @param method        the method's name
+     * @param returns       what it provides; {@link Type#VOID} for a recipe run for its effect
+     * @param isDefault     {@code @Default}: backs off when anything else provides the type in a mode
+     * @param mainThread    {@code @MainThread} on the method, or on the type it returns
+     */
+    record Provider(String configuration, String method, Type returns, List<Param> params, boolean isDefault,
+                    boolean mainThread, Set<String> modes, Where where) implements Part {
+
+        public Provider {
+            Objects.requireNonNull(configuration, "configuration");
+            Objects.requireNonNull(method, "method");
+            Objects.requireNonNull(returns, "returns");
+            params = List.copyOf(params);
+            modes = Set.copyOf(modes);
+            Objects.requireNonNull(where, "where");
+        }
+
+        @Override
+        public String name() {
+            return configuration.substring(configuration.lastIndexOf('.') + 1) + "." + method + "()";
+        }
+
+        @Override
+        public Type type() {
+            return returns;
+        }
+
+        /** A recipe run for its effect: called in its phase, providing nothing. */
+        public boolean effect() {
+            return returns.equals(Type.VOID);
+        }
+
+        @Override
+        public String kind() {
+            return "@Provides";
+        }
+    }
+
+    /**
+     * A {@code @Component}, or a {@code @View}.
+     *
+     * @param lane  its lane, {@code logic} by default
+     * @param view  a {@code @View}: presentation, driven by the profile's view binding
+     * @param hears what {@code @Hears} lists, for a component that takes its inbox
+     */
+    record Component(Type type, String lane, boolean view, List<Type> hears, List<Param> params,
+                     List<Mailbox> mailboxes, List<Bound> bound, List<Hook> hooks, Set<String> modes, Where where)
+            implements Part {
+
+        public static final String LOGIC = "logic";
+
+        public Component {
+            Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(lane, "lane");
+            hears = List.copyOf(hears);
+            params = List.copyOf(params);
+            mailboxes = List.copyOf(mailboxes);
+            bound = List.copyOf(bound);
+            hooks = List.copyOf(hooks);
+            modes = Set.copyOf(modes);
+            Objects.requireNonNull(where, "where");
+        }
+
+        @Override
+        public String name() {
+            return type.simple();
+        }
+
+        @Override
+        public String kind() {
+            return view ? "@View" : "@Component";
+        }
+    }
+
+    /**
+     * A {@code @Job}, {@code @Source} or {@code @Destination}: built by its one constructor, held by nothing, reached
+     * by its request's channel.
+     *
+     * @param job     which of the three
+     * @param request what it runs on (a destination: what it writes)
+     * @param reply   what it answers with, or {@code null}
+     * @param fields  its instance fields, held to what a parameter would be: a job keeps no state of its own
+     */
+    record Job(Type type, Kind job, Type request, Type reply, List<Param> params, List<Param> fields,
+               List<Hook> hooks, Set<String> modes, Where where) implements Part {
+
+        public enum Kind { JOB, SOURCE, DESTINATION }
+
+        public Job {
+            Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(job, "job");
+            Objects.requireNonNull(request, "request");
+            params = List.copyOf(params);
+            fields = List.copyOf(fields);
+            hooks = List.copyOf(hooks);
+            modes = Set.copyOf(modes);
+            Objects.requireNonNull(where, "where");
+        }
+
+        @Override
+        public String name() {
+            return type.simple();
+        }
+
+        @Override
+        public String kind() {
+            return switch (job) {
+                case JOB -> "@Job";
+                case SOURCE -> "@Source";
+                case DESTINATION -> "@Destination";
+            };
+        }
+    }
+
+    /**
+     * A {@code @Daemon}: one thread for the life of its runtime, a mailbox drained in arrival order (plan §2.4).
+     *
+     * @param mainThread {@code @MainThread}: the host runs its mailbox on the main thread (plan §2.3)
+     */
+    record Daemon(Type type, boolean mainThread, List<Param> params, List<Mailbox> mailboxes, List<Bound> bound,
+                  List<Hook> hooks, Set<String> modes, Where where) implements Part {
+
+        public Daemon {
+            Objects.requireNonNull(type, "type");
+            params = List.copyOf(params);
+            mailboxes = List.copyOf(mailboxes);
+            bound = List.copyOf(bound);
+            hooks = List.copyOf(hooks);
+            modes = Set.copyOf(modes);
+            Objects.requireNonNull(where, "where");
+        }
+
+        @Override
+        public String name() {
+            return type.simple();
+        }
+
+        @Override
+        public String kind() {
+            return "@Daemon";
+        }
+    }
+}

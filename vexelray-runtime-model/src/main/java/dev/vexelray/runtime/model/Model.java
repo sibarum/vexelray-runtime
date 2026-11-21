@@ -1,0 +1,174 @@
+package dev.vexelray.runtime.model;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * One runtime's program as plain data (clean-slate plan §2.10): the environment it runs in, its parts, its channels,
+ * and what the front end knows about its value types.
+ *
+ * <p><b>A whole-program view, and it says so.</b> {@link #complete()} is whether every part the runtime has is here:
+ * true when the compilation holds the runtime's entry, which names its starters, so a type nothing provides is an
+ * error. A library compiled with no entry is allowed to need things another module's recipe supplies, so the checks
+ * that need the whole program (a part nothing provides, a read with no writer, a reply nobody hears) are asked only of
+ * a complete model, and only a complete model gets a {@link Plan}.
+ *
+ * <p>The order of {@link #parts()} is the order the front end met them in, and is the tie-break wherever the program
+ * does not decide an order itself.
+ *
+ * @param environment what the kind of executable contributes
+ * @param parts       every live part
+ * @param channels    every declared channel
+ * @param values      what is known about value types; a type with none is shareable, not main-thread, not portable
+ * @param complete    whether this is the whole runtime
+ */
+public record Model(Environment environment, List<Part> parts, List<Channel> channels, List<Value> values,
+                    boolean complete) {
+
+    public Model {
+        Objects.requireNonNull(environment, "environment");
+        parts = List.copyOf(parts);
+        channels = List.copyOf(channels);
+        values = List.copyOf(values);
+    }
+
+    public static Builder in(Environment environment) {
+        return new Builder(environment);
+    }
+
+    /** Run the runtime's checks, and plan the construction if the model is complete and nothing failed. */
+    public Outcome check() {
+        return check(List.of());
+    }
+
+    /**
+     * Run the runtime's checks, then {@code rules} (a profile's own), and plan the construction if the model is complete
+     * and nothing failed. A profile's rules run whatever the runtime's found: a rule can only add refusals.
+     */
+    public Outcome check(List<Rule> rules) {
+        List<Problem> problems = new ArrayList<>();
+        new Resolution(this, problems::add).run();
+        new Network(this, problems::add).run();
+        for (Rule r : rules) {
+            r.check(this, problems::add);
+        }
+        Plan plan = null;
+        if (complete && problems.stream().noneMatch(Problem::error)) {
+            plan = new Planner(this, problems::add).run();
+        }
+        return new Outcome(problems, problems.stream().anyMatch(Problem::error) ? null : plan);
+    }
+
+    // --- lookups the checks share ------------------------------------------------------------------------------
+
+    /** What is known about {@code type}, or {@code null}. */
+    public Value value(Type type) {
+        for (Value v : values) {
+            if (v.type().equals(type)) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    /** Every channel declared for {@code payload}: one, when the program is right. */
+    public List<Channel> channelsOf(Type payload) {
+        List<Channel> out = new ArrayList<>();
+        for (Channel c : channels) {
+            if (c.payload().equals(payload)) {
+                out.add(c);
+            }
+        }
+        return out;
+    }
+
+    /** The one channel of {@code payload}, or {@code null} when there is none or several. */
+    public Channel channel(Type payload) {
+        List<Channel> found = channelsOf(payload);
+        return found.size() == 1 ? found.get(0) : null;
+    }
+
+    /** The part built as {@code type}: a component, job or daemon whose class it is, or {@code null}. */
+    public Part partOfClass(Type type) {
+        for (Part p : parts) {
+            if (!(p instanceof Part.Provider) && p.type().equals(type)) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    public <P extends Part> List<P> parts(Class<P> kind) {
+        List<P> out = new ArrayList<>();
+        for (Part p : parts) {
+            if (kind.isInstance(p)) {
+                out.add(kind.cast(p));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * What the checks found, and the construction plan when there is one.
+     *
+     * @param problems every error and note, in the order found
+     * @param plan     the plan, or {@code null} when the model is incomplete or anything failed
+     */
+    public record Outcome(List<Problem> problems, Plan plan) {
+
+        public Outcome {
+            problems = List.copyOf(problems);
+        }
+
+        public boolean failed() {
+            return problems.stream().anyMatch(Problem::error);
+        }
+
+        public List<Problem> errors() {
+            return problems.stream().filter(Problem::error).toList();
+        }
+
+        public List<Problem> notes() {
+            return problems.stream().filter(p -> !p.error()).toList();
+        }
+    }
+
+    /** Builds a model a part at a time, in the order met: what a front end, or a test, writes. */
+    public static final class Builder {
+        private final Environment environment;
+        private final List<Part> parts = new ArrayList<>();
+        private final List<Channel> channels = new ArrayList<>();
+        private final List<Value> values = new ArrayList<>();
+        private boolean complete = true;
+
+        private Builder(Environment environment) {
+            this.environment = Objects.requireNonNull(environment, "environment");
+        }
+
+        public Builder part(Part part) {
+            parts.add(Objects.requireNonNull(part, "part"));
+            return this;
+        }
+
+        public Builder channel(Channel channel) {
+            channels.add(Objects.requireNonNull(channel, "channel"));
+            return this;
+        }
+
+        public Builder value(Value value) {
+            values.add(Objects.requireNonNull(value, "value"));
+            return this;
+        }
+
+        /** A library compiled with no entry: allowed to need what another module supplies. */
+        public Builder library() {
+            complete = false;
+            return this;
+        }
+
+        public Model build() {
+            return new Model(environment, parts, channels, values, complete);
+        }
+    }
+}

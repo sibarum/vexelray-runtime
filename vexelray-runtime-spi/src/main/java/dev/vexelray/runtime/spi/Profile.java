@@ -1,5 +1,9 @@
 package dev.vexelray.runtime.spi;
 
+import dev.vexelray.runtime.model.Environment;
+import dev.vexelray.runtime.model.Rule;
+
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -62,7 +66,7 @@ public interface Profile {
     /** Annotations only this profile understands ({@code @Draw}); met under another profile, each is a compile error. */
     Set<String> annotations();
 
-    /** The checks this profile adds, run over the same model the runtime's checks see. */
+    /** The checks this profile adds over Java bodies, run by the annotation processor alone; see {@link #rules()}. */
     List<Check> checks();
 
     /** The run modes this profile knows, for {@code @OnMode} and {@code @Default}'s per-mode question (plan §3.3). */
@@ -73,4 +77,31 @@ public interface Profile {
      * the hook annotation that hooks it (plan §2.9). A hook for a stage not here is a compile error at the hook.
      */
     List<Stage> stages();
+
+    /**
+     * The rules this profile adds over the wiring model (clean-slate plan §2.10): run for every front end, Java or
+     * Pontif, after the runtime's own. {@link #checks()} are the javac front end's, for what only a Java body shows.
+     */
+    default List<Rule> rules() {
+        return List.of();
+    }
+
+    /** This profile's facts as the model reads them. */
+    default Environment environment() {
+        List<Environment.Root> roots = new ArrayList<>();
+        for (Root r : roots()) {
+            roots.add(new Environment.Root(r.type(), r.expression(), r.phase(), r.onMain(), r.local()));
+        }
+        List<Environment.HandBack> handBacks = new ArrayList<>();
+        for (HandBack h : handBacks()) {
+            handBacks.add(new Environment.HandBack(h.type(), h.lastPhase(), "The host takes it back through "
+                    + h.method() + "()"));
+        }
+        List<String> stages = new ArrayList<>();
+        for (Stage s : stages()) {
+            stages.add(s.name());
+        }
+        return new Environment(phases(), modes(), roots, handBacks, refused(), mainThreadForApplication(),
+                views().drives() ? views().floorPhase() : "", stages);
+    }
 }

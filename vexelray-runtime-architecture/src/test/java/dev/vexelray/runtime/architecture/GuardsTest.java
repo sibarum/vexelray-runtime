@@ -3,6 +3,7 @@ package dev.vexelray.runtime.architecture;
 import dev.vexelray.runtime.api.Daemon;
 import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.host.Headless;
+import dev.vexelray.runtime.model.Model;
 import dev.vexelray.runtime.processor.HeadlessProfile;
 import dev.vexelray.runtime.spi.Profile;
 import org.junit.jupiter.api.Test;
@@ -32,10 +33,10 @@ final class GuardsTest {
     static final List<String> NOT_ON_THE_PROCESSOR_PATH = List.of("dev/vexelray/runtime/core",
             "dev/vexelray/runtime/host", "sibarum/atchung");
 
-    static final List<Class<?>> RUNTIME_MODULES = List.of(Daemon.class, Host.class, Headless.class, Profile.class,
-            HeadlessProfile.class);
+    static final List<Class<?>> RUNTIME_MODULES = List.of(Daemon.class, Host.class, Headless.class, Model.class,
+            Profile.class, HeadlessProfile.class);
 
-    static final List<Class<?>> PROCESSOR_PATH = List.of(Profile.class, HeadlessProfile.class);
+    static final List<Class<?>> PROCESSOR_PATH = List.of(Model.class, Profile.class, HeadlessProfile.class);
 
     /** Every "class: name" in {@code modules} whose pool mentions one of {@code forbidden}. */
     static List<String> violations(List<Class<?>> modules, List<String> forbidden) {

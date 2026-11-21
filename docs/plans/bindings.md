@@ -1,10 +1,10 @@
 # Bindings: state dependencies declared, wiring generated
 
-Status: **B0 built, nothing ruled** (2026-11-21). The runtime half runs from hand-written wirings: `Owned`,
-`Live`, `@Bindable`, `@Derive` and `@Changed` in `-api` as drafts, and `Bindings` and `BindingGraph` in `-core`,
-flushed by daemons and the logic lane (§7 has what B0 found). B1 onward builds on the clean-slate plan
-([clean-slate.md](clean-slate.md)) and cannot start before that plan's wiring model (§2.10, R3) exists, because a
-binding is a new kind of node on that model.
+Status: **B0 built; B1's model half built; nothing ruled** (2026-11-21). The runtime half runs from
+hand-written wirings: `Owned`, `Live`, `@Bindable`, `@Derive` and `@Changed` in `-api` as drafts, and `Bindings` and
+`BindingGraph` in `-core`, flushed by daemons and the logic lane (§7.1 has what B0 found). The clean-slate plan's
+wiring model (§2.10, R3) now exists as `-model`, and most of §4.1's checks run on it (§7.2). Surfacing them at a Java
+element waits for the annotation processor, and B2 for the generator.
 
 **The ask** (the author, 2026-11-20): a data binding framework for the runtime, with primitives for proxying
 objects, batching updates and lifecycle hooks, designed to work with kronometer (or another update scheduler) and
@@ -380,6 +380,25 @@ green.
   its `stopping` hooks, so a value written by a delivery the close superseded is still published, before the hooks run.
 - **Not built:** keyed states beyond "latest of any key" (BQ1), the read-with-no-writer check (needs the whole runtime,
   so B1), `Timed<T>` (B3), and anything the processor does.
+
+### 7.2 B1 on the model (2026-11-21)
+
+A part's bound state is `Bound` on the model (`OWNS`, `READS`, `DERIVES` with its inputs), on components and daemons.
+`ModelTest` shows each of these refused on a hand-built model:
+
+| §4.1 check | On the model |
+|---|---|
+| One owner | Built: two writers of a state, owned or derived, anywhere in the runtime |
+| Derivations are a DAG | Built: a cycle through any parts, reported with its path |
+| Bindable shape | Built: a bound edge, and a daemon's bound state that is not an intrabuf record. Not built: "no initial value", which is the shape of a Java declaration, so the processor's |
+| No orphans | Built, as a note: a derived state nothing reads |
+| Read with no writer | Built: an error in a complete model, allowed in a library |
+| Diamonds across threads | Not built |
+| Main-thread values | Built for a derivation's inputs. Its output is a state on a channel, so it is never a main-thread value unless its type says so, which is not checked |
+
+Also refused: a derivation whose input is not one of its own part's bound values (B0's `Bindings.derive` throws for
+it at run time; the model says it at build time). `BindingGraph`'s startup checks stay until the generator replaces
+hand-written wirings.
 
 ---
 

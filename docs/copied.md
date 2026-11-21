@@ -60,8 +60,26 @@ Tests copied with their classes: `LanesTest`, `WatchdogTest`, `TimerTest`, `Disp
 strings), `LogicTest`, `JobsTest`, `SourcesTest`, `DestinationsTest`, `UncleanExitsTest`. All pass unchanged in
 substance.
 
+## `vexelray-runtime-model`
+
+Ported, not copied: the rules moved off javac `Element`s onto the model (clean-slate plan §2.10), so each file is a
+rewrite that keeps its source's rules and messages. **Source commit:** `vexelray-framework` `65fb61e` (`develop`,
+2026-11-21), later than the commit above, so a diff for the migration starts there.
+
+| File | Source | Departs |
+|---|---|---|
+| `Resolution` | `-processor` `Graph` | Reads the model. Modes, roots and refusals are the `Environment`'s, not `RunMode`'s and `Framework`'s; the runtime's refusals (`Environment.RUNTIME_REFUSED`) name the runtime's `Senders`, `Lanes` and `Disposer`, and executors by name only (no assignability without javac). `ComputeQueue` (T3.1) and the `Shell` refusal are the GUI's, left for its profile. A recipe may take a main-thread value when it is `@MainThread` itself (plan §2.3's one-direction rule; `Graph` refused it outright, under T7.1). New: daemons (no part, no inbox, portable or local injection, one `@MainThread` daemon), lifecycle hooks (§2.9), and `@OnMode` spelling (§3.3 (a)). |
+| `Network` | `-processor` `Channels` | Reads the model. The close hearers (`CloseRequested`) and the widget package are the GUI's, left for its profile. New: the portability rules on payloads (§2.5) and the binding rules (bindings plan §4.1). |
+| `Planner` | `-processor` `Generator` | The decision half only: what is built, in which phase and modes, in which order, from what. Phases are names compared by index. Writing the Java is still to come. |
+| *New:* `Model`, `Environment`, `Part`, `Param`, `Type`, `Value`, `Channel`, `Mailbox`, `Hook`, `Bound`, `Plan`, `Problem`, `Rule`, `Where` | | The model's data, its outcome, and a profile's rule over it. |
+
+## `vexelray-runtime-spi`
+
+`Profile` gains `rules()` (a profile's checks over the model) and `environment()` (its facts as the model reads
+them). `Check` stays as the javac half of the split, for what only a Java body shows.
+
 ## Not copied yet
 
-The processor's generic classes (`Graph`, `Declarations`, `Channels`, `Topics`, `Mirrors`, `Report`, `Unresolved`,
-`RecordWithers`, `BuildBill`, the generic halves of `StepCheck` and `Shareable`) and their tests. R1 has them land as
-internal code read against a throwaway copy of today's vocabulary; that is the next piece of R1.
+The processor's front-end classes (`Declarations`, `Topics`, `Mirrors`, `Report`, `Unresolved`, `RecordWithers`,
+`BuildBill`, the generic halves of `StepCheck` and `Shareable`) and their tests: they read javac, so they land with the
+annotation processor, which builds the model. `Generator`'s Java-writing half lands with the generator.

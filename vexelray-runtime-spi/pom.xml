@@ -17,5 +17,10 @@
     </description>
 
     <dependencies>
+        <!-- A profile states its environment and its rules as the model's types (clean-slate plan §2.10). -->
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-model</artifactId>
+        </dependency>
     </dependencies>
 </project>

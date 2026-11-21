@@ -28,6 +28,8 @@
              daemons, the lifecycle and the watchdog. JDK + atchung, as vexelray-framework-core. -->
         <module>vexelray-runtime-core</module>
         <!-- The profile SPI: what a kind of executable contributes to the processor. JDK only. -->
+        <!-- The wiring model, its checks and its plan: what every front end builds. JDK only, processor path. -->
+        <module>vexelray-runtime-model</module>
         <module>vexelray-runtime-spi</module>
         <!-- The processor path: the profile loader and the built-in headless profile. Never on a runtime path. -->
         <module>vexelray-runtime-processor</module>
@@ -70,6 +72,11 @@
             <dependency>
                 <groupId>dev.vexelray.runtime</groupId>
                 <artifactId>vexelray-runtime-core</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.vexelray.runtime</groupId>
+                <artifactId>vexelray-runtime-model</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

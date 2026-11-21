@@ -1,0 +1,490 @@
+package dev.vexelray.runtime.model;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+/**
+ * Every refusal on a hand-built model, with no javac and no annotations (clean-slate plan R3: "refusals live on the
+ * model"), and the plan a complete model gets.
+ */
+final class ModelTest {
+
+    // --- a headless-shaped environment, and a few types ----------------------------------------------------------
+
+    static final String CORE = "dev.vexelray.runtime.core.";
+    static final Environment.Root HOST = new Environment.Root(CORE + "Host", "host", "run", false, true);
+    static final Environment.Root LAUNCH = new Environment.Root(CORE + "Launch", "host.launch()", "config", false,
+            false);
+    static final Environment.Root WINDOW = new Environment.Root("app.Window", "host.window()", "run", true, true);
+
+    static final Environment ENV = new Environment(List.of("config", "run"), List.of("session", "fixed"),
+            List.of(HOST, LAUNCH, WINDOW), List.of(new Environment.HandBack("app.Look", "config",
+                    "The host reads the look before it builds anything")),
+            Map.of("app.Forbidden", "forbidden here"), true, "", List.of("listening"));
+
+    static final Type STORE = Type.of("app.Store");
+    static final Type CACHE = Type.of("app.Cache");
+    static final Type EDITOR = Type.of("app.Editor");
+    static final Type DOC = Type.of("app.Doc");
+    static final Type SAVE = Type.of("app.Save");
+    static final Type SAVED = Type.of("app.Saved");
+    static final Type PIECE = Type.of("app.Piece");
+    static final Type HOST_T = Type.of(CORE + "Host");
+    static final Type WINDOW_T = Type.of("app.Window");
+
+    static Type sender(Type payload) {
+        return Type.of(Environment.SENDER, payload);
+    }
+
+    static Param p(String name, Type type) {
+        return Param.of(name, type);
+    }
+
+    static Part.Provider provider(String method, Type returns, Param... params) {
+        return new Part.Provider("app.AppConfig", method, returns, List.of(params), false, false, Set.of(),
+                Where.named("AppConfig." + method + "()"));
+    }
+
+    static Part.Provider dflt(String method, Type returns, Param... params) {
+        return new Part.Provider("app.AppConfig", method, returns, List.of(params), true, false, Set.of(),
+                Where.named("AppConfig." + method + "()"));
+    }
+
+    static Part.Provider guarded(String method, Type returns, Set<String> modes, Param... params) {
+        return new Part.Provider("app.AppConfig", method, returns, List.of(params), false, false, modes,
+                Where.named("AppConfig." + method + "()"));
+    }
+
+    static Part.Component component(Type type, Param... params) {
+        return new Part.Component(type, Part.Component.LOGIC, false, List.of(), List.of(params), List.of(), List.of(),
+                List.of(), Set.of(), Where.named(type.simple()));
+    }
+
+    static Part.Component listening(Type type, List<Mailbox> mailboxes, Param... params) {
+        return new Part.Component(type, Part.Component.LOGIC, false, List.of(), List.of(params), mailboxes, List.of(),
+                List.of(), Set.of(), Where.named(type.simple()));
+    }
+
+    static Part.Component binding(Type type, Bound... bound) {
+        return new Part.Component(type, Part.Component.LOGIC, false, List.of(), List.of(), List.of(), List.of(bound),
+                List.of(), Set.of(), Where.named(type.simple()));
+    }
+
+    static Part.Job job(Type type, Part.Job.Kind kind, Type request, Type reply, Param... params) {
+        return new Part.Job(type, kind, request, reply, List.of(params), List.of(), List.of(), Set.of(),
+                Where.named(type.simple()));
+    }
+
+    static Part.Daemon daemon(Type type, List<Mailbox> mailboxes, Param... params) {
+        return new Part.Daemon(type, false, List.of(params), mailboxes, List.of(), List.of(), Set.of(),
+                Where.named(type.simple()));
+    }
+
+    static Model.Builder model() {
+        return Model.in(ENV);
+    }
+
+    /** The one error whose message contains {@code fragment}, failing with every problem when there is not one. */
+    static Problem error(Model.Outcome outcome, String fragment) {
+        List<Problem> found = outcome.errors().stream().filter(p -> p.message().contains(fragment)).toList();
+        if (found.size() != 1) {
+            fail("expected one error with '" + fragment + "', got " + found.size() + ":\n"
+                    + String.join("\n", outcome.problems().stream().map(Problem::toString).toList()));
+        }
+        return found.get(0);
+    }
+
+    static void clean(Model.Outcome outcome) {
+        assertTrue(outcome.errors().isEmpty(),
+                () -> String.join("\n", outcome.problems().stream().map(Problem::toString).toList()));
+    }
+
+    // --- who supplies a type -------------------------------------------------------------------------------------
+
+    @Test
+    void twoProvidersOfOneTypeInOneModeAreAnErrorNamingBoth() {
+        Model.Outcome out = model().part(provider("store", STORE)).part(provider("other", STORE)).build().check();
+        Problem e = error(out, "Two providers, and neither is a @Default");
+        assertTrue(e.message().contains("AppConfig.store()") && e.message().contains("AppConfig.other()"));
+        assertEquals("AppConfig.other()", e.where().name());
+    }
+
+    @Test
+    void aDefaultBacksOffAndDisjointModesNeverMeet() {
+        clean(model().part(dflt("store", STORE)).part(provider("mine", STORE)).build().check());
+        clean(model().part(guarded("a", STORE, Set.of("session"))).part(guarded("b", STORE, Set.of("fixed")))
+                .build().check());
+    }
+
+    @Test
+    void aModeTheRuntimeDoesNotHaveIsAnError() {
+        error(model().part(guarded("a", STORE, Set.of("windowed"))).build().check(), "names the mode 'windowed'");
+    }
+
+    @Test
+    void allAndOptionalAreTakenOnlyByARecipeAndATypeIsASetOrAPart() {
+        Type all = Type.of(Environment.ALL, PIECE);
+        Model.Outcome out = model()
+                .part(provider("a", PIECE)).part(dflt("b", PIECE))
+                .part(provider("holder", STORE, p("pieces", all)))
+                .part(component(EDITOR, p("pieces", all)))
+                .part(provider("single", CACHE, p("piece", PIECE)))
+                .build().check();
+        error(out, "only a recipe takes one");
+        error(out, "A type is a set or a part, not both");
+        error(out, "@Default on AppConfig.b()");
+    }
+
+    // --- colour --------------------------------------------------------------------------------------------------
+
+    @Test
+    void aComponentTakesNoMainThreadValueAndHoldsNoOtherPart() {
+        Model.Outcome out = model()
+                .part(component(CACHE))
+                .part(component(EDITOR, p("window", WINDOW_T), p("cache", CACHE)))
+                .build().check();
+        error(out, "T2.2: Editor takes window");
+        error(out, "T2.3: Editor holds Cache");
+    }
+
+    @Test
+    void aProvidedValueAComponentTakesIsShareable() {
+        Model.Outcome out = model()
+                .value(Value.unshareable(STORE, "it has a mutable field"))
+                .part(provider("store", STORE)).part(component(EDITOR, p("store", STORE)))
+                .build().check();
+        error(out, "T2.6: Editor takes store");
+    }
+
+    @Test
+    void theRawBusAnExecutorAndAProfilesRefusalAreRefused() {
+        Model.Outcome out = model()
+                .part(component(EDITOR, p("bus", Type.of("sibarum.atchung.Atchung")),
+                        p("pool", Type.of("java.util.concurrent.ExecutorService")),
+                        p("no", Type.of("app.Forbidden"))))
+                .build().check();
+        error(out, "T4.5: the raw bus");
+        error(out, "T2.5: an executor");
+        error(out, "forbidden here");
+    }
+
+    @Test
+    void aRecipeTakesNoPartAndAMainThreadValueOnlyIntoOne() {
+        Model.Outcome out = model()
+                .part(component(EDITOR))
+                .part(provider("store", STORE, p("editor", EDITOR), p("window", WINDOW_T)))
+                .build().check();
+        error(out, "T3.7: AppConfig.store() takes the @Component Editor");
+        error(out, "T2.2: AppConfig.store() takes window");
+    }
+
+    @Test
+    void onlyASourceSendsAndNothingHoldsAJob() {
+        Model.Outcome out = model()
+                .channel(Channel.edge(SAVE, "app.Save.TOPIC")).channel(Channel.edge(SAVED, "app.Saved.TOPIC"))
+                .part(job(Type.of("app.Saver"), Part.Job.Kind.JOB, SAVE, SAVED, p("out", sender(SAVED))))
+                .part(job(Type.of("app.Reader"), Part.Job.Kind.SOURCE, Type.of("app.Read"), null,
+                        p("out", sender(SAVED))))
+                .part(listening(EDITOR, List.of(Mailbox.of("saved", SAVED)), p("saver", Type.of("app.Saver"))))
+                .channel(Channel.edge(Type.of("app.Read"), "app.Read.TOPIC"))
+                .build().check();
+        error(out, "@Job Saver takes out, a Sender");
+        error(out, "Editor takes the @Job Saver");
+        assertTrue(out.errors().stream().noneMatch(p -> p.message().contains("@Source Reader takes out")));
+    }
+
+    @Test
+    void aJobFieldThatIsNotShareableIsRefusedOnlyWhereTheWholeProgramIsInView() {
+        Part.Job saver = new Part.Job(Type.of("app.Saver"), Part.Job.Kind.JOB, SAVE, null, List.of(),
+                List.of(p("buffer", CACHE)), List.of(), Set.of(), Where.named("Saver"));
+        Model.Builder b = model().value(Value.unshareable(CACHE, "it is a StringBuilder"))
+                .channel(Channel.edge(SAVE, "app.Save.TOPIC")).part(saver);
+        error(b.build().check(), "Saver has the field buffer");
+        clean(b.library().build().check());
+    }
+
+    // --- daemons and portability ---------------------------------------------------------------------------------
+
+    @Test
+    void aDaemonHoldsNoPartAndTakesOnlyWhatIsPortableOrSaidToBeLocal() {
+        Model.Outcome out = model()
+                .value(Value.wire(Type.of("app.Limits"), false, false))
+                .part(provider("limits", Type.of("app.Limits"))).part(provider("store", STORE))
+                .part(provider("cache", CACHE))
+                .part(component(EDITOR))
+                .part(daemon(Type.of("app.Indexer"), List.of(),
+                        p("editor", EDITOR), p("store", STORE), p("cache", CACHE).asLocal(),
+                        p("limits", Type.of("app.Limits")), p("host", HOST_T), p("launch", Type.of(CORE + "Launch")),
+                        p("depth", Type.of("int")).setting("depth", "3")))
+                .build().check();
+        error(out, "@Daemon Indexer takes the @Component Editor");
+        error(out, "takes store, a Store, which is not portable");
+        error(out, "takes host, a Host, which is local to its runtime");
+        assertEquals(3, out.errors().size(), out.problems().toString());
+    }
+
+    @Test
+    void oneDaemonAtMostOwnsTheMainThreadAndOnlyWhereTheProfileLetsIt() {
+        Part.Daemon a = new Part.Daemon(Type.of("app.A"), true, List.of(), List.of(), List.of(), List.of(), Set.of(),
+                Where.named("A"));
+        Part.Daemon b = new Part.Daemon(Type.of("app.B"), true, List.of(), List.of(), List.of(), List.of(), Set.of(),
+                Where.named("B"));
+        error(model().part(a).part(b).build().check(), "at most one daemon declares it");
+        Environment gui = new Environment(List.of("config"), List.of("windowed"), List.of(), List.of(), Map.of(),
+                false, "", List.of());
+        error(Model.in(gui).part(a).build().check(), "keeps the main thread for its host");
+    }
+
+    @Test
+    void whatADaemonHearsAndSendsCrossesALinkAsItIs() {
+        Type ping = Type.of("app.Ping");
+        Type ask = Type.of("app.Lookup");
+        Type found = Type.of("app.Found");
+        Model.Outcome out = model()
+                .value(Value.wire(ping, false, false)).value(Value.wire(ask, false, true))
+                .value(Value.wire(found, false, false))
+                .channel(Channel.edge(ping, "app.Ping.TOPIC")).channel(Channel.edge(ask, "app.Lookup.TOPIC"))
+                .channel(Channel.edge(found, "app.Found.TOPIC")).channel(Channel.state(DOC, "app.Doc.TOPIC"))
+                .part(job(Type.of("app.Finder"), Part.Job.Kind.JOB, ask, found))
+                .part(daemon(Type.of("app.Indexer"), List.of(Mailbox.of("ping", ping), Mailbox.of("doc", DOC),
+                        Mailbox.of("found", found)), p("ask", sender(ask))))
+                .build().check();
+        error(out, "hears the edge Ping, which carries no idempotency key");
+        error(out, "hears Doc, which is not an intrabuf record");
+        error(out, "asks @Job Finder with Lookup, which carries no deadline");
+    }
+
+    // --- hooks ---------------------------------------------------------------------------------------------------
+
+    @Test
+    void aHookNamesAStageTheRuntimeFiresOncePerClassAndNeverOnAJob() {
+        Part.Daemon d = new Part.Daemon(Type.of("app.Store"), false, List.of(), List.of(), List.of(),
+                List.of(Hook.of("started", "open"), Hook.of("started", "openAgain"), Hook.of("window-opened", "w"),
+                        Hook.of("listening", "bound"), Hook.of("stopping", "flush"),
+                        Hook.of("stopping", "baseFlush").asInherited()),
+                Set.of(), Where.named("Store"));
+        Part.Job j = new Part.Job(Type.of("app.Saver"), Part.Job.Kind.JOB, SAVE, null, List.of(), List.of(),
+                List.of(Hook.of("started", "open")), Set.of(), Where.named("Saver"));
+        Model.Outcome out = model().channel(Channel.edge(SAVE, "app.Save.TOPIC")).part(d).part(j).build().check();
+        error(out, "has two hooks for 'started'");
+        error(out, "hooks the stage 'window-opened'");
+        error(out, "@Job Saver has a lifecycle hook");
+        assertEquals(3, out.errors().size(), out.problems().toString());
+        assertTrue(out.notes().stream().anyMatch(n -> n.message().contains("overrides the inherited baseFlush()")));
+    }
+
+    @Test
+    void aViewNeedsAProfileThatDrivesOne() {
+        Part.Component view = new Part.Component(Type.of("app.Panel"), "logic", true, List.of(), List.of(), List.of(),
+                List.of(), List.of(), Set.of(), Where.named("Panel"));
+        error(model().part(view).build().check(), "has no way to drive a view");
+    }
+
+    // --- channels ------------------------------------------------------------------------------------------------
+
+    @Test
+    void everyEndNamesExactlyOneDeclaredChannel() {
+        Model.Outcome out = model()
+                .channel(Channel.state(DOC, "app.Doc.TOPIC")).channel(Channel.state(DOC, "app.Doc.OTHER"))
+                .part(listening(EDITOR, List.of(Mailbox.of("doc", DOC), Mailbox.of("save", SAVE)),
+                        p("raw", Type.of(Environment.SENDER))))
+                .build().check();
+        error(out, "Editor.save() hears Save, and no channel of it is declared");
+        error(out, "2 channels of it are declared (app.Doc.TOPIC, app.Doc.OTHER)");
+        error(out, "raw is a Sender with no declared type argument");
+    }
+
+    @Test
+    void aKeyFilterIsOnAStateAndAComponentHearsOnlyWhatIsShareable() {
+        Model.Outcome out = model()
+                .value(Value.unshareable(SAVE, "it holds a byte[]"))
+                .channel(Channel.edge(SAVE, "app.Save.TOPIC"))
+                .part(listening(EDITOR, List.of(Mailbox.of("save", SAVE).keys("a"))))
+                .build().check();
+        error(out, "T4.8");
+        error(out, "T2.4: Editor.save() receives Save");
+    }
+
+    @Test
+    void aRequestHasOneJobAndAReplySomebodyHears() {
+        Model.Builder b = model()
+                .channel(Channel.edge(SAVE, "app.Save.TOPIC")).channel(Channel.edge(SAVED, "app.Saved.TOPIC"))
+                .part(job(Type.of("app.Saver"), Part.Job.Kind.JOB, SAVE, SAVED))
+                .part(job(Type.of("app.Backup"), Part.Job.Kind.JOB, SAVE, null));
+        Model.Outcome out = b.build().check();
+        error(out, "both run on Save");
+        error(out, "answers with Saved, and nothing in this runtime hears it");
+        assertEquals(1, b.library().build().check().errors().size());
+    }
+
+    // --- bindings (bindings plan §4.1) ---------------------------------------------------------------------------
+
+    @Test
+    void aBoundStateHasOneWriter() {
+        Model.Outcome out = model().channel(Channel.state(DOC, "app.Doc.TOPIC"))
+                .part(binding(STORE, Bound.owns(DOC))).part(binding(EDITOR, Bound.owns(DOC)))
+                .build().check();
+        error(out, "Doc has two writers, Store and Editor");
+    }
+
+    @Test
+    void derivationsAcrossPartsFormNoCycle() {
+        Type a = Type.of("app.A");
+        Type b = Type.of("app.B");
+        Model.Outcome out = model().channel(Channel.state(a, "app.A.TOPIC")).channel(Channel.state(b, "app.B.TOPIC"))
+                .part(binding(STORE, Bound.reads(b), Bound.derives(a, b)))
+                .part(binding(EDITOR, Bound.reads(a), Bound.derives(b, a)))
+                .build().check();
+        error(out, "Derivations form a cycle");
+    }
+
+    @Test
+    void aReadHasAWriterInARuntimeButALibraryMayNeedOne() {
+        Model.Builder b = model().channel(Channel.state(DOC, "app.Doc.TOPIC")).part(binding(EDITOR, Bound.reads(DOC)));
+        error(b.build().check(), "Editor reads Doc, and nothing in this runtime owns it");
+        clean(b.library().build().check());
+    }
+
+    @Test
+    void anEdgeIsNotBoundAndADerivationReadsOnlyItsOwnValues() {
+        Model.Outcome out = model().channel(Channel.edge(SAVE, "app.Save.TOPIC"))
+                .channel(Channel.state(DOC, "app.Doc.TOPIC")).channel(Channel.state(SAVED, "app.Saved.TOPIC"))
+                .part(binding(STORE, Bound.owns(SAVE), Bound.owns(DOC)))
+                .part(binding(EDITOR, Bound.derives(SAVED, DOC)))
+                .build().check();
+        error(out, "app.Save.TOPIC is an edge channel");
+        error(out, "Editor derives Saved from Doc, which is not one of its own bound values");
+        assertTrue(out.notes().stream().anyMatch(n -> n.message().contains("nothing in this runtime reads it")));
+    }
+
+    @Test
+    void aDaemonsBoundStateIsPortable() {
+        Part.Daemon d = new Part.Daemon(STORE, false, List.of(), List.of(), List.of(Bound.owns(DOC)), List.of(),
+                Set.of(), Where.named("Store"));
+        error(model().channel(Channel.state(DOC, "app.Doc.TOPIC")).part(d).build().check(),
+                "binds Doc, which is not an intrabuf record");
+    }
+
+    // --- the plan ------------------------------------------------------------------------------------------------
+
+    @Test
+    void phaseIsTheLatestOfAnythingTakenAndEverythingIsBuiltAfterWhatItNeeds() {
+        Part.Provider cache = provider("cache", CACHE, p("store", STORE));
+        Part.Provider store = provider("store", STORE, p("launch", Type.of(CORE + "Launch")));
+        Part.Component editor = component(EDITOR, p("cache", CACHE), p("host", HOST_T));
+        Model.Outcome out = model().part(editor).part(cache).part(store).build().check();
+        clean(out);
+        Plan plan = out.plan();
+        assertNotNull(plan);
+        assertEquals(List.of(store, cache, editor), plan.steps().stream().map(Plan.Step::part).toList());
+        assertEquals("config", plan.step(store).phase());
+        assertEquals("config", plan.step(cache).phase());
+        assertEquals("run", plan.step(editor).phase());
+        assertEquals(new Plan.Arg.Built(CACHE, List.of(cache)), plan.step(editor).args().get(0));
+        assertEquals(new Plan.Arg.FromHost(HOST), plan.step(editor).args().get(1));
+    }
+
+    @Test
+    void aLatePhaseIsInheritedThroughWhatTakesIt() {
+        Part.Provider store = provider("store", STORE, p("host", HOST_T));
+        Part.Provider cache = provider("cache", CACHE, p("store", STORE));
+        Part.Component editor = component(EDITOR, p("cache", CACHE));
+        Plan plan = model().part(editor).part(cache).part(store).build().check().plan();
+        assertEquals(List.of("run", "run", "run"), List.of(plan.step(store).phase(), plan.step(cache).phase(),
+                plan.step(editor).phase()));
+        assertTrue(plan.phase("config").isEmpty());
+    }
+
+    @Test
+    void aPartIsBuiltOnlyInTheModesEverythingItTakesExistsIn() {
+        Part.Provider store = guarded("store", STORE, Set.of("session"));
+        Part.Component editor = component(EDITOR, p("store", STORE));
+        Model.Outcome out = model().part(store).part(editor).build().check();
+        clean(out);
+        assertEquals(Set.of("session"), out.plan().step(editor).modes());
+        assertTrue(out.notes().stream().anyMatch(n -> n.message().contains("Editor is built only in [session]")));
+
+        Part.Component fixedOnly = new Part.Component(EDITOR, "logic", false, List.of(), List.of(p("store", STORE)),
+                List.of(), List.of(), List.of(), Set.of("fixed"), Where.named("Editor"));
+        error(model().part(store).part(fixedOnly).build().check(), "Editor is never built");
+    }
+
+    @Test
+    void aCycleOfReferencesIsAnErrorWithItsPath() {
+        Model.Outcome out = model().part(provider("store", STORE, p("cache", CACHE)))
+                .part(provider("cache", CACHE, p("store", STORE))).build().check();
+        error(out, "A cycle: AppConfig.store() -> AppConfig.cache() -> AppConfig.store()");
+        assertNull(out.plan());
+    }
+
+    @Test
+    void whatNothingProvidesIsAnErrorOnlyWhereTheWholeProgramIsInView() {
+        Model.Builder b = model().part(component(EDITOR, p("store", STORE), p("size", Type.of("int"))));
+        Model.Outcome out = b.build().check();
+        error(out, "Editor takes store, a Store, and nothing provides one");
+        error(out, "Editor takes size, a int, and nothing supplies a bare value. Bind it with @Setting");
+        Model.Outcome library = b.library().build().check();
+        clean(library);
+        assertNull(library.plan());
+    }
+
+    @Test
+    void allGathersEveryProviderByNameAndOptionalMayBeEmpty() {
+        Part.Provider b = new Part.Provider("app.B", "piece", PIECE, List.of(), false, false, Set.of(),
+                Where.named("B.piece()"));
+        Part.Provider a = new Part.Provider("app.A", "piece", PIECE, List.of(), false, false, Set.of(),
+                Where.named("A.piece()"));
+        Part.Provider holder = provider("holder", STORE, p("pieces", Type.of(Environment.ALL, PIECE)),
+                p("cache", Type.of(Environment.OPTIONAL, CACHE)));
+        Model.Outcome out = model().part(b).part(a).part(holder).build().check();
+        clean(out);
+        List<Plan.Arg> args = out.plan().step(holder).args();
+        assertEquals(new Plan.Arg.Every(PIECE, List.of(a, b)), args.get(0));
+        assertEquals(new Plan.Arg.Maybe(CACHE, List.of()), args.get(1));
+    }
+
+    @Test
+    void whatTheHostTakesBackIsBuiltByThePhaseItIsTakenIn() {
+        Model.Outcome out = model().part(provider("look", Type.of("app.Look"), p("host", HOST_T))).build().check();
+        error(out, "provides the Look, and takes something that exists only from run");
+    }
+
+    @Test
+    void aComponentsOwnInboxAndSendersAreTheWirings() {
+        Part.Component editor = new Part.Component(EDITOR, "logic", false, List.of(DOC),
+                List.of(p("inbox", Type.of(Environment.INBOX)), p("out", sender(SAVE))), List.of(), List.of(),
+                List.of(), Set.of(), Where.named("Editor"));
+        Channel doc = Channel.state(DOC, "app.Doc.TOPIC");
+        Channel save = Channel.edge(SAVE, "app.Save.TOPIC");
+        Model.Outcome out = model().channel(doc).channel(save).part(editor).build().check();
+        clean(out);
+        assertEquals(List.of(new Plan.Arg.OwnInbox("logic", List.of(doc)), new Plan.Arg.Sends(save, editor)),
+                out.plan().step(editor).args());
+        assertEquals("config", out.plan().step(editor).phase());
+    }
+
+    // --- a profile's own rules -----------------------------------------------------------------------------------
+
+    @Test
+    void aProfilesRuleAddsARefusalAndRunsOverTheSameModel() {
+        Rule noEditors = (m, report) -> {
+            for (Part p : m.parts()) {
+                if (p.type().equals(EDITOR)) {
+                    report.accept(new Problem(true, p.where(), "no editors in this profile"));
+                }
+            }
+        };
+        Model.Outcome out = model().part(component(EDITOR)).build().check(List.of(noEditors));
+        error(out, "no editors in this profile");
+        assertNull(out.plan());
+    }
+}

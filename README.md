@@ -14,7 +14,8 @@ departs, is in [docs/copied.md](docs/copied.md).
 |---|---|
 | `vexelray-runtime-api` | The vocabulary: `@Daemon`, `@Hook` and the built-in hooks, `@VexelRuntime`, the binding drafts (`@Bindable`, `Owned`, `Live`, `@Derive`, `@Changed`), and the framework's generic annotations. JDK-only. |
 | `vexelray-runtime-core` | `Host` (the generic half of `Shell`), `Wiring`, `Lifecycle`, `Daemons`, `Bindings`, and the framework's lanes, tick, jobs, sources, destinations and watchdog. JDK + atchung. |
-| `vexelray-runtime-spi` | `Profile`: what a kind of executable contributes to the processor. JDK-only, processor path. |
+| `vexelray-runtime-model` | The wiring model (`Model`): parts, channels and bound state as data, the checks on it (resolution, colour, channel, portability and binding rules) and the construction `Plan`. What every front end builds. JDK-only, processor path. |
+| `vexelray-runtime-spi` | `Profile`: what a kind of executable contributes to the processor, its `environment()` and its `rules()` over the model. Processor path. |
 | `vexelray-runtime-processor` | The profile loader and the built-in headless profile. No annotation processing yet (R3). |
 | `vexelray-runtime-host` | `Headless`: runs a wiring, gives the main thread to a main-thread daemon, closes in order on a signal, and fires extra stages at named points. |
 | `vexelray-runtime-architecture` | Constant-pool guards and the headless profile's table test. Test scope only. |
