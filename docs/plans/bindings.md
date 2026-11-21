@@ -1,6 +1,8 @@
 # Bindings: state dependencies declared, wiring generated
 
-Status: **proposal, nothing built, nothing ruled** (2026-11-20). It builds on the clean-slate plan
+Status: **B0 built, nothing ruled** (2026-11-21). The runtime half runs from hand-written wirings: `Owned`,
+`Live`, `@Bindable`, `@Derive` and `@Changed` in `-api` as drafts, and `Bindings` and `BindingGraph` in `-core`,
+flushed by daemons and the logic lane (§7 has what B0 found). B1 onward builds on the clean-slate plan
 ([clean-slate.md](clean-slate.md)) and cannot start before that plan's wiring model (§2.10, R3) exists, because a
 binding is a new kind of node on that model.
 
@@ -354,7 +356,30 @@ Each after the clean-slate milestone it needs. None changes `vexelray-framework`
 | **B3** | `Timed<T>`, the kronometer adapter | the GUI profile (clean-slate §4.2) | A view animating a bound value on a timeline; `Kron.virtual()` test, no sleeps |
 | **B4** | Field-level dependencies | Q21's body reader | A derivation untouched by a change to a field it does not read, asserted in a test |
 
-B0 can start as soon as daemons' batching (Q20's frame gap) is built, since it is plain runtime code.
+### 7.1 What B0 found (2026-11-21)
+
+Built ahead of Q20's frame gap, since a daemon's batch is already one `Pump.drain`: the frame gap will pace bindings
+when it lands, with no change here. `BindingsTest` holds each of B0's acceptance points; the full build is 141 tests,
+green.
+
+- **The wiring is short.** A part's bindings are one call, `Bindings.daemon(host, d)` or
+  `Bindings.component(host, name, lane)`, then `live`, `owned`, `derive` and `onChanged`. The bindings make their own
+  mailboxes and senders, so the generated code for §4.2's example is one line per declaration.
+- **Tick consistency needed a flush order, not only a flush point.** Flushing every component at the tick's end in
+  construction order still glitched: a reader made before the part it reads from flushed first, saw the new input and
+  the old derived value, and its `@Changed` fired on `Pair(1, 0)`. The logic lane now flushes components in the order
+  of their reads, and hands each value a component publishes straight to the components flushed after it in the same
+  pass; the bus still delivers it a tick later, equal, and changes nothing. The test was run with the order removed and
+  fails on exactly that pair. This is the in-VM fast path §2.3 called an optimisation; on the tick it is what makes the
+  guarantee hold. A cycle through owned writes (feedback, allowed) keeps construction order.
+- **The daemon diamond glitches, as §3 said** (BQ3). The test pins it: the sink sees `Pair(1, 0)` and then
+  `Pair(1, 10)`. B0 does not try to fix it.
+- **Two owners and a derivation cycle are startup errors** (`BindingGraph`): two owners as the second is declared, a
+  cycle when the host starts. Both move to the model in B1.
+- **The last flush is a task, not a batch.** As the close begins, each daemon with bindings is handed one flush before
+  its `stopping` hooks, so a value written by a delivery the close superseded is still published, before the hooks run.
+- **Not built:** keyed states beyond "latest of any key" (BQ1), the read-with-no-writer check (needs the whole runtime,
+  so B1), `Timed<T>` (B3), and anything the processor does.
 
 ---
 

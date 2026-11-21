@@ -216,6 +216,35 @@ public final class Daemons implements AutoCloseable {
         lifecycle.on(stage, "daemon " + daemon.name, daemon, hook);
     }
 
+    /**
+     * {@code daemon}'s bindings (bindings plan, B0), made the first time they are asked for: its {@code Live} inputs are
+     * mailboxes on it, what it owns and derives is sent as it sends, and they are flushed on its thread after each batch
+     * it takes, once more when it opens (so what was written while it was built is published), and once more as the
+     * close begins, before its {@code stopping} hooks. Before {@link #start} only.
+     */
+    public synchronized Bindings bindings(Daemon daemon, BindingGraph graph) {
+        if (daemon.bindings != null) {
+            return daemon.bindings;
+        }
+        if (started) {
+            throw new IllegalStateException("daemon " + daemon.name + "'s bindings asked for after the daemons started:"
+                    + " bindings are fixed when the wiring is built");
+        }
+        Bindings.Wires wires = new Bindings.Wires() {
+            @Override
+            public <T> void hear(String mailbox, Topic<T> topic, Subscriber<T> subscriber) {
+                mailbox(daemon, mailbox, topic, (m, s) -> subscriber.on(m), CAPACITY);
+            }
+
+            @Override
+            public <T> Sender<T> sender(Topic<T> topic) {
+                return Daemons.this.sender(daemon, topic);
+            }
+        };
+        daemon.bindings = new Bindings(daemon.name, graph, wires, daemon::again);
+        return daemon.bindings;
+    }
+
     /** Every daemon, in the order declared. */
     public synchronized List<Daemon> all() {
         return List.copyOf(daemons);
@@ -247,6 +276,9 @@ public final class Daemons implements AutoCloseable {
     /** Let every daemon deliver: called once the {@code started} stage has run. */
     public void open() {
         for (Daemon d : all()) {
+            if (d.bindings != null) {
+                d.owed = true;
+            }
             d.open = true;
             d.wake();
         }
@@ -274,6 +306,9 @@ public final class Daemons implements AutoCloseable {
     public void stopping() {
         for (Daemon d : all()) {
             d.superseding = true;
+            if (d.bindings != null && d.open) {
+                d.execute(d::flushWhileStopping);   // before the stopping hooks, which are handed over after this
+            }
             d.wake();
         }
     }
@@ -327,6 +362,10 @@ public final class Daemons implements AutoCloseable {
         private volatile boolean finishing;
         private boolean ended;
         private volatile Thread thread;
+        /** Its bindings, or null; flushed after each batch. */
+        private Bindings bindings;
+        /** Whether its bindings asked for a flush that no batch has given them yet. */
+        private volatile boolean owed;
 
         private Daemon(String name, Pump pump, boolean mainThread) {
             this.name = name;
@@ -396,6 +435,38 @@ public final class Daemons implements AutoCloseable {
             }
         }
 
+        /** Its bindings want another batch's end: a hook wrote an owned value. */
+        private void again() {
+            owed = true;
+            wake();
+        }
+
+        /** Flush the bindings at a batch's end; a throw is a fault, as a delivery's is. */
+        private void flush() {
+            owed = false;
+            try {
+                bindings.flush();
+            } catch (RuntimeException | Error e) {
+                if (superseding) {
+                    Diagnostics.dropped("daemon " + name, "a binding while stopping", e.toString());
+                    return;
+                }
+                Atchung.fatal().fault(new IllegalStateException("daemon " + name + "'s bindings failed at the end of"
+                        + " a batch, and nothing declared the failure: " + e, e));
+                throw e;
+            }
+        }
+
+        /** The last flush, as the close begins: what the last batch wrote is published, and a throw is said once. */
+        private void flushWhileStopping() {
+            owed = false;
+            try {
+                bindings.flush();
+            } catch (RuntimeException | Error e) {
+                Diagnostics.dropped("daemon " + name, "a binding while stopping", e.toString());
+            }
+        }
+
         private Runnable nextTask() {
             synchronized (gate) {
                 return tasks.poll();
@@ -418,7 +489,10 @@ public final class Daemons implements AutoCloseable {
                         continue;
                     }
                     if (open && !superseding) {
-                        pump.drain(PARK_NANOS);
+                        int delivered = pump.drain(PARK_NANOS);
+                        if (bindings != null && (delivered > 0 || owed) && !superseding) {
+                            flush();
+                        }
                     } else {
                         synchronized (gate) {
                             if (tasks.isEmpty() && !finishing) {

@@ -1,4 +1,5 @@
 // Copied from vexelray-framework 3aded73:vexelray-framework-shell/src/main/java/dev/vexelray/framework/shell/Logic.java
+// Departs: flushes the components' bindings after each tick that ran to quiescence (bindings plan B0).
 package dev.vexelray.runtime.core;
 
 import dev.vexelray.runtime.api.Component;
@@ -106,6 +107,18 @@ public final class Logic implements WakeSource, AutoCloseable {
     private final java.util.concurrent.atomic.AtomicLong arrivals = new java.util.concurrent.atomic.AtomicLong();
     /** How many arrivals the last tick that ended with nothing left over had seen. Written by whoever runs ticks. */
     private volatile long delivered;
+    /** The components' bindings, in the order made: flushed after each tick that ran to quiescence (bindings plan B0). */
+    private final List<Bindings> bindings = new ArrayList<>();
+    /** Whether bindings asked for a flush that no tick has given them yet. */
+    private volatile boolean owed;
+    /** Whether a tick delivered something since the last flush, and the flush waits for a tick that ends quiet. */
+    private boolean flushDue;
+    /**
+     * The order the components' bindings flush in: a part after every part whose state it reads, so what one publishes
+     * is handed to the next in the same pass and no component sees a new input beside a stale derived one (bindings
+     * plan §3: tick-consistent). Fixed at the first flush, when every part has been made.
+     */
+    private List<Bindings> flushOrder;
 
     /** The logic lane on a thread of its own: the default mode. */
     Logic(Atchung bus, Lanes lanes) {
@@ -166,6 +179,70 @@ public final class Logic implements WakeSource, AutoCloseable {
         order.add(name);
         laneOf.put(name, lane);
         return in;
+    }
+
+    /**
+     * Flush {@code b} after each tick that runs to quiescence: when no round has anything left to deliver, so every
+     * component's bindings see a settled set of inputs (bindings plan §3, tick-consistent). On the thread that ran the
+     * tick, after it returned; a declared lane's deliveries happened before that, across the tick's round barrier.
+     * Before {@link #start} only.
+     */
+    void adopt(Bindings b) {
+        if (running || stopped) {
+            throw new IllegalStateException(b.part() + "'s bindings made after the logic lane started: the wiring makes"
+                    + " them with the components");
+        }
+        bindings.add(b);
+        b.local(new Bindings.Local() {
+            @Override
+            public <T> void published(Topic<T> topic, T value) {
+                for (Bindings other : bindings) {
+                    if (other != b) {
+                        other.offer(topic, value);
+                    }
+                }
+            }
+        });
+    }
+
+    /** Bindings want a flush that no delivery will bring: run a tick soon, and flush after it. Any thread. */
+    void again() {
+        owed = true;
+        if (onMain) {
+            if (running) {
+                wake.run();
+            }
+            return;
+        }
+        Thread t = thread;
+        if (t != null) {
+            LockSupport.unpark(t);
+        }
+    }
+
+    /** After a tick: flush every component's bindings, once the tick ran to quiescence and there is cause. */
+    private void afterTick(int delivered, boolean wasOwed, boolean carried) {
+        flushDue |= delivered > 0 || wasOwed;
+        if (carried || !flushDue || bindings.isEmpty()) {
+            return;
+        }
+        flushDue = false;
+        if (flushOrder == null) {
+            flushOrder = Bindings.inOrder(bindings);
+        }
+        for (Bindings b : flushOrder) {
+            try {
+                b.flush();
+            } catch (RuntimeException | Error e) {
+                if (!running) {
+                    Diagnostics.dropped("the logic lane", "a binding while stopping", e.toString());
+                    continue;
+                }
+                Atchung.fatal().fault(new IllegalStateException(b.part() + "'s bindings failed at the end of a tick,"
+                        + " and nothing declared the failure: " + e, e));
+                throw e;
+            }
+        }
     }
 
     /** Tell {@code recorder} what every tick takes in and sends, from the first ({@code Shell.replayable}). */
@@ -290,12 +367,15 @@ public final class Logic implements WakeSource, AutoCloseable {
      * @return whether a tick ran and delivered anything
      */
     boolean runOnMain() {
-        if (!onMain || !running || (!arrived && !carriedOnMain)) {
+        if (!onMain || !running || (!arrived && !carriedOnMain && !owed)) {
             return false;
         }
         arrived = false;
+        boolean wasOwed = owed;
+        owed = false;
         int delivered = runTick();
         carriedOnMain = tick.carried();
+        afterTick(delivered, wasOwed, carriedOnMain);
         if (carriedOnMain) {
             // The rest waits for the next frame, which nothing else would ask for.
             wake.run();
@@ -306,12 +386,12 @@ public final class Logic implements WakeSource, AutoCloseable {
     private void runUntilStopped() {
         boolean carried = false;
         while (running) {
-            if (!carried && !arrived) {
+            if (!carried && !arrived && !owed) {
                 // An idle zone, as the frame loop's wait for events is: rest, which a ledger reads as rest and never
                 // as work or as a gap the rows leave unsaid (vexelray-inspector framework-notes FN-17).
                 parked.set(true);
                 try (Zone z = Probe.idleZone(Lane.BUS, PARK)) {
-                    if (!arrived) {
+                    if (!arrived && !owed) {
                         LockSupport.parkNanos(this, PARK_NANOS);
                     }
                 }
@@ -319,10 +399,14 @@ public final class Logic implements WakeSource, AutoCloseable {
                 continue;
             }
             arrived = false;
-            if (runTick() > 0) {
+            boolean wasOwed = owed;
+            owed = false;
+            int n = runTick();
+            if (n > 0) {
                 wake.run();
             }
             carried = tick.carried();
+            afterTick(n, wasOwed, carried);
         }
         lastTick();
     }
@@ -391,11 +475,14 @@ public final class Logic implements WakeSource, AutoCloseable {
 
     /** The last tick after the flag went down, so a stop does not leave a staged edge undelivered. */
     private void lastTick() {
+        int n = 0;
         try {
-            tick.run(System.nanoTime() + DEADLINE_NANOS, runner);
+            n = tick.run(System.nanoTime() + DEADLINE_NANOS, runner);
         } catch (RuntimeException | Error e) {
             Diagnostics.dropped("the logic lane", "a delivery while stopping", e.toString());
         }
+        // What the last ticks wrote is published, carried or not: there is no later tick to wait for.
+        afterTick(n, owed, false);
     }
 
     /**

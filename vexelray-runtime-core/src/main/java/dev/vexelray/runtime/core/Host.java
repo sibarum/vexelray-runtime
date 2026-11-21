@@ -64,6 +64,9 @@ public class Host implements AutoCloseable {
     private final MainThreadBeat beat = new MainThreadBeat();
     private final Lifecycle lifecycle;
     private final Daemons daemons;
+    private final BindingGraph bindingGraph = new BindingGraph();
+    /** Each component's bindings, by component name. */
+    private final java.util.Map<String, Bindings> componentBindings = new java.util.HashMap<>();
     /** Where the ticks run, read from the launch when the host is made, so a bad value fails before anything is built. */
     private final boolean logicOnMain;
     /** The logic lane, made when the first component asks for an inbox; null when none does. */
@@ -154,6 +157,11 @@ public class Host implements AutoCloseable {
     /** The runtime's daemons. What the generated wiring declares each {@code @Daemon} on. See {@link Daemons}. */
     public Daemons daemons() {
         return daemons;
+    }
+
+    /** The runtime's bound states: their owners, readers and derivations. See {@link Bindings}. */
+    public BindingGraph bindingGraph() {
+        return bindingGraph;
     }
 
     /** The liveness watchdog, for a host to start and to arm a halt with. */
@@ -288,6 +296,33 @@ public class Host implements AutoCloseable {
         return inbox(name, Component.DEFAULT_LANE, hears);
     }
 
+    /**
+     * A component's bindings, made the first time they are asked for, flushed by the logic lane after each tick. Reached
+     * through {@link Bindings#component}.
+     */
+    synchronized Bindings bindings(String component, String lane) {
+        Bindings b = componentBindings.get(component);
+        if (b != null) {
+            return b;
+        }
+        Logic l = logic();
+        Bindings.Wires wires = new Bindings.Wires() {
+            @Override
+            public <T> void hear(String mailbox, sibarum.atchung.Topic<T> topic, sibarum.atchung.Subscriber<T> s) {
+                Inboxes.mailbox(Host.this, component, lane, mailbox, topic, s, Daemons.CAPACITY);
+            }
+
+            @Override
+            public <T> sibarum.atchung.Sender<T> sender(sibarum.atchung.Topic<T> topic) {
+                return Inboxes.sender(Host.this, component, lane, topic);
+            }
+        };
+        b = new Bindings(component, bindingGraph, wires, l::again);
+        l.adopt(b);
+        componentBindings.put(component, b);
+        return b;
+    }
+
     /** In single-thread mode, run the logic's tick on this thread if anything waits for one. Nothing otherwise. */
     protected boolean runLogicOnMain() {
         return logic != null && logic.runOnMain();
@@ -412,11 +447,15 @@ public class Host implements AutoCloseable {
         if (started) {
             return;
         }
+        bindingGraph.check();
         started = true;
         startComponents();
         daemons.start();
         lifecycle.fire(Lifecycle.STARTED.name());
         daemons.open();
+        if (logic != null && !componentBindings.isEmpty()) {
+            logic.again();      // publish what the components wrote while they were built and started
+        }
         LOG.info("{} started: {} daemon(s)", info.name(), daemons.all().size());
     }
 

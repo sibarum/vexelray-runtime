@@ -12,8 +12,8 @@ departs, is in [docs/copied.md](docs/copied.md).
 
 | Module | What |
 |---|---|
-| `vexelray-runtime-api` | The vocabulary: `@Daemon`, `@Hook` and the built-in hooks, `@VexelRuntime`, and the framework's generic annotations. JDK-only. |
-| `vexelray-runtime-core` | `Host` (the generic half of `Shell`), `Wiring`, `Lifecycle`, `Daemons`, and the framework's lanes, tick, jobs, sources, destinations and watchdog. JDK + atchung. |
+| `vexelray-runtime-api` | The vocabulary: `@Daemon`, `@Hook` and the built-in hooks, `@VexelRuntime`, the binding drafts (`@Bindable`, `Owned`, `Live`, `@Derive`, `@Changed`), and the framework's generic annotations. JDK-only. |
+| `vexelray-runtime-core` | `Host` (the generic half of `Shell`), `Wiring`, `Lifecycle`, `Daemons`, `Bindings`, and the framework's lanes, tick, jobs, sources, destinations and watchdog. JDK + atchung. |
 | `vexelray-runtime-spi` | `Profile`: what a kind of executable contributes to the processor. JDK-only, processor path. |
 | `vexelray-runtime-processor` | The profile loader and the built-in headless profile. No annotation processing yet (R3). |
 | `vexelray-runtime-host` | `Headless`: runs a wiring, gives the main thread to a main-thread daemon, closes in order on a signal, and fires extra stages at named points. |
