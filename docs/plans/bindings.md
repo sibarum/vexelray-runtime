@@ -1,0 +1,399 @@
+# Bindings: state dependencies declared, wiring generated
+
+Status: **proposal, nothing built, nothing ruled** (2026-11-20). It builds on the clean-slate plan
+([clean-slate.md](clean-slate.md)) and cannot start before that plan's wiring model (§2.10, R3) exists, because a
+binding is a new kind of node on that model.
+
+**The ask** (the author, 2026-11-20): a data binding framework for the runtime, with primitives for proxying
+objects, batching updates and lifecycle hooks, designed to work with kronometer (or another update scheduler) and
+with atchung for message-driven state synchronisation. *"Instead of you manually setting up events to synchronize
+and subscribe to state changes, you instead specify the state-dependencies between individual components, and the
+event wiring is built at compile-time automatically. It's the logical model, over the physical. I think?"*
+
+**The short answer to "I think?": yes, for state, and only for state.** The runtime already separates the two
+things a message can be (T4.1): a **state** topic says *what is true now* (latest write per key wins), and an
+**edge** topic says *what happened* (every one, in order). A binding is the logical model of the first kind. "The
+title shown in the status bar is a function of the open document and the settings" is a fact about state, and
+the topics, mailboxes, senders and recompute order that make it true are physical detail a processor can derive.
+An edge is not like that: "save was pressed" is an event a part must react to on purpose, and hiding it behind a
+binding would hide the part of the program that decides things. So edges stay `@Subscribe` and `Sender<T>`, as
+today, and bindings cover state topics.
+
+---
+
+## 1. What exists already, and what is actually missing
+
+Most of the machinery the ask names is already in the stack. The proposal is a layer over it, not beside it:
+
+| The ask | What exists | Where |
+|---|---|---|
+| Message-driven state sync | `Topic.state(P.class, key)`: last write per key wins, cannot overflow, crosses a link as it is (state is idempotent by key, clean-slate §2.5) | atchung `Topic`, `Tick`; runtime `@Subscribe(key = ...)` |
+| A single writer with coherent reads | `State<T>` (one producer, versioned immutable snapshots, lock-free reads, history) and `Ledger<T>` (a `State` changed only by declared steps, on its owner's lane) | atchung-core |
+| Batching | A state mailbox coalesces per key; the tick delivers in rounds; a daemon takes one batch per frame (Q20) | atchung `Pump`/`Tick`, runtime `Daemons` |
+| A reactive graph with derived values | `Cell`, `Signal` (`kron.computed`), `Effect`, with dependencies tracked by read-registration at run time, horizons and precomputation | kronometer-core |
+| A bus value feeding that graph | `KronBridge.cell(topic, initial)`: a state topic drives a `Cell`, drained on the timeline | kronometer-atchung |
+| Lifecycle hooks | `@Hook` stages: `started`, `stopping`, `stopped`, plus a profile's own | clean-slate §2.9, `Lifecycle` |
+| Field-level dependency facts | Proposed as a future direction | clean-slate Q21 |
+
+**What is missing is the declaration.** Today a part that shows a value derived from two other parts' state has
+to: take a `Sender<T>` for its output, write a `@Subscribe` method per input, keep the latest of each input in a
+field, recompute in each handler (so twice when both change in one batch, once with a half-updated pair), compare
+with the last output, and send. All of that is boilerplate the processor could write, and two of the steps are
+bugs waiting to happen (the double recompute, and the glitch where the output briefly reflects one new input and
+one old one). The processor cannot check any of it either, because the dependency lives in handler bodies.
+
+**And what this layer must not become.** Three things the stack has already ruled against shape it:
+
+- **No runtime proxies.** No `java.lang.reflect.Proxy`, no bytecode generation, no reflection: native-image with
+  empty reachability config is the bar (clean-slate §4.1). A "proxy" here is generated source, read at compile
+  time like the rest of the wiring.
+- **No shared mutable objects.** A part's state is confined to its lane (T2.7), and payloads are deeply immutable
+  or intrabuf records (T2.4, clean-slate §2.5). So a binding never intercepts setters on a live object: the
+  observed thing is an immutable value, and a change is a new value.
+- **No second reactive graph inside a timeline.** Kronometer already owns fine-grained, same-thread, time-varying
+  derivation, with horizons this layer knows nothing about. Bindings are the graph *between* parts (across
+  threads, by messages, fixed at compile time); kronometer's is the graph *within* a timeline (one thread, dynamic,
+  time-aware). §5 is where they meet. Pontif's GUI work reached the same boundary from the other side and rejected
+  both a Java-side signal graph holding the model and a reconciler (`pontif-framework/docs/reactive-gui.md` §4).
+
+---
+
+## 2. The primitives
+
+Four declarations and two handle types. Names are proposals (BQ8).
+
+### 2.1 A bindable state
+
+```java
+@Bindable
+public record Doc(String path, String text, Caret caret) {
+    public static final Topic<Doc> TOPIC = Topic.state(Doc.class, Doc::path);
+    public static final Doc INITIAL = new Doc("", "", Caret.START);
+}
+```
+
+A bindable state is a payload with a **state** topic (as every payload declares its topic today) and an
+**initial value**. The processor refuses `@Bindable` on an edge payload, and refuses one with no `INITIAL`.
+
+The initial value is what removes a whole class of state from bindings: there is no "pending" binding, no
+`null` before the first message, no `Optional` to unwrap in every derivation. Every bound value is defined from
+construction, as a `Ledger.of(EMPTY)` is.
+
+For a payload that crosses a link, `@Bindable` adds nothing to §2.5's rules: it is an intrabuf record like any
+other payload, and a state topic already satisfies the idempotency rule.
+
+### 2.2 The writer: `Owned<T>`
+
+```java
+@Component
+final class Editor {
+    private final Owned<Doc> doc;
+    Editor(Owned<Doc> doc) { this.doc = doc; }
+
+    @Subscribe void typed(Typed t) { doc.update(d -> d.withText(t.text())); }
+    @Subscribe void moved(Moved m) { doc.update(d -> d.withCaret(m.caret())); }
+}
+```
+
+- **One writer per state**, checked: exactly one part in a runtime takes `Owned<T>` (per key, for a keyed state,
+  BQ1). Two writers is a compile error naming both. This is the rule that makes a binding safe to reason about,
+  and it is atchung's `State<T>` rule ("one producer commits") lifted to a declaration.
+- **Writes batch.** `set` and `update` change the owner's working value at once (the owner reads its own writes),
+  but publish **once, at the end of the owner's batch**, and only if the value is not `equals` to what was last
+  published (BQ6). Two handlers in one batch above publish one `Doc`, not two.
+- **Backed by atchung.** `Owned<T>` is a `State<T>` with one implicit mutation (`set`), owned by the part's inbox,
+  publishing on `T.TOPIC`. A part that wants named steps, undo, or chains keeps using a `Ledger` directly; whether
+  `Owned<T>` should *be* a one-step `Ledger` so undo works on it for free is BQ7.
+
+### 2.3 The reader: `Live<T>` (the "proxy")
+
+```java
+@Component
+final class StatusBar {
+    StatusBar(Live<Doc> doc, Live<Prefs> prefs) { ... }
+}
+```
+
+`Live<T>` is the read-only proxy: a handle whose `get()` returns the latest value of `T` this part has been
+delivered. It is not a proxy *of an object*; it is a proxy *of a topic's latest value*, which is the only shape
+that keeps both the confinement rule and the portability rule.
+
+- **Stable within a batch.** `get()` returns the value as of the start of the part's current batch. A state that
+  changes while the part is running a handler is seen at the next batch, so one handler never reads two versions
+  of one input.
+- **Generated wiring, not a subscription in the body.** The processor sees `Live<Doc>` in the constructor, which is
+  a declaration it reads, as it reads `Sender<T>` today. It generates the state mailbox (capacity 1 per key; a
+  state mailbox cannot overflow) and the store behind `get()`.
+- **Portable.** It is fed by the state topic, so it works the same whether the writer is on the same lane,
+  another daemon, or another runtime behind a link. An in-VM fast path that reads the writer's `State<T>`
+  snapshot directly instead of taking a message is an optimisation the generator may make later, never a
+  semantic difference.
+
+### 2.4 A derivation: `@Derive`
+
+```java
+@Component
+final class StatusBar {
+    @Derive
+    static Status status(Doc doc, Prefs prefs) {          // pure: inputs in, a value out
+        return new Status(prefs.showPath() ? doc.path() : name(doc.path()), doc.caret().line());
+    }
+}
+```
+
+A `@Derive` method is a pure function from bindable states to a bindable state. Its parameters *are* the
+dependency declaration: this is the "specify the state-dependencies, not the events" of the ask.
+
+- **What the processor generates:** a `Live` for each input, a store for the output, and a recompute that runs at
+  the end of the declaring part's batch, **once**, and only if an input changed. Its result is published on the
+  output's state topic as if the part held `Owned<Status>`, so a derivation is the owner of its output and the
+  one-writer rule covers it.
+- **Order and glitch-freedom within a part.** Derivations in one part run in the topological order of their
+  inputs, after the batch's handlers, so a derivation over another derivation sees its new value in the same
+  batch. Within one part there are no glitches.
+- **The derivation graph is a DAG, checked.** A cycle of `@Derive` methods, through any number of parts, is a
+  compile error naming the cycle. A feedback loop has to go through an edge or an `Owned` write in a handler, where
+  it is visible, and paced by Q20's frame like any other message loop. This is the sharpest new rule, and it is
+  only possible because the whole network is fixed at compile time.
+- **Purity, checked on Java bodies.** No `Sender`, no `Owned`, no static field reads or writes, no I/O, no
+  locks. Allocation is allowed (the result is one). It is the same body reader `StepCheck` uses for a ledger step,
+  so it is a javac-front-end check (clean-slate §2.10). A derivation is a `static` method for that reason: the
+  part's fields are not in scope, so its inputs are exactly its parameters.
+- **Static, so placement is a choice the processor could make.** A derivation touches no part state, so in
+  principle it could run with its inputs' writer, with its consumer, or anywhere between. v1 runs it with the part
+  that declares it, which is the predictable answer. Letting the processor place it is BQ4, and is where "logical
+  over physical" would go furthest.
+
+### 2.5 An effect: `@Changed`
+
+```java
+@View
+final class StatusView {
+    @Changed void show(Status now) { label.text(now.text()); }               // the new value
+    @Changed void diff(Status before, Status now) { ... }                    // or both
+}
+```
+
+A `@Changed` method is the binding's hook: it runs on the part's own thread, after the batch's derivations, once
+per batch in which the value changed, never for an unchanged one. It is where a binding ends in an effect. It is
+what a hand-written `@Subscribe` on a state topic does today, minus the bookkeeping, and with one difference that
+matters: it fires after the derivations have settled, never between them. Its parameter type is itself a read
+declaration: `StatusView` above reads `Status` without taking a `Live<Status>`, and the processor wires it the same
+way.
+
+A `@Changed` method may write an `Owned` value or send on an edge. That is how a feedback loop is written, and it
+goes through the part's next batch, so Q20 paces it.
+
+### 2.6 Lifecycle
+
+Bindings use §2.9's stages and add none:
+
+| Stage | What the bindings do |
+|---|---|
+| construction | Every `Owned` and `Live` holds its type's `INITIAL`; every derivation has been computed once from initial values, so `get()` is defined before anything runs |
+| `started` | Each `Owned` whose value differs from `INITIAL` publishes once; `@Changed` does not fire for initial values (BQ9) |
+| a batch | handlers → derivations in topological order → one publish per changed output → `@Changed` effects |
+| `stopping` | The part's last batch flushes its pending publishes before its own `@Stopping` hook runs, so state written in the last batch is not lost |
+| `stopped` | Nothing: bindings have no resources |
+
+So a binding needs no lifecycle code of its own, and an abstract daemon in a library can ship derivations and
+`@Changed` hooks the way it ships `@Started` and `@Stopping` today (inheritance, §2.9).
+
+---
+
+## 3. Batching and scheduling: no new clock
+
+**The binding layer has no scheduler of its own. A binding flushes at its part's batch end, and the part's batch
+is already scheduled.** That is the integration point the ask means by "kronometer or some other update
+scheduler":
+
+| Part | Its batch | Who paces it |
+|---|---|---|
+| `@Component` on the logic lane | a tick (all rounds) | the tick: atchung's `Tick.run`, woken by arrivals |
+| `@Daemon` | one drain of its mailbox | Q20: at most one batch per frame, 30 Hz headless by default |
+| `@View`, GUI profile | one frame's widget tick | the GUI frame, which vexelray-gui drives from a `Kron.driven()` timeline |
+| `@View`, headless | one request | the daemon that accepted it |
+
+So in a GUI, kronometer already is the scheduler for views: the frame that drains a view's mailboxes is the
+frame kronometer ticks. In a headless runtime the daemon's frame clock is (Q20, *"the frame clock is
+configurable"*), and a runtime that wanted its daemons' frames to come from a kronometer `Rate` would supply that
+clock without bindings knowing.
+
+What this buys, besides one less clock: the coalescing the ask calls batching falls out at three levels with no
+new mechanism. A writer publishes once per batch. A state mailbox keeps one value per key however many arrive. A
+derivation recomputes once per batch however many inputs changed.
+
+**Component bindings are tick-consistent.** For components on the logic lane, flush happens per tick, after the
+last round, so every derivation in the tick sees a quiescent set of inputs. That is the strongest guarantee here,
+and it exists because the tick has rounds.
+
+**Daemon bindings are eventually consistent** (BQ3). Daemons have no rounds (clean-slate Q18). If `Doc` is owned
+by daemon A, `Outline` is derived from `Doc` in daemon B, and daemon C derives from both `Doc` and `Outline`, then
+C can see `Doc` v5 with `Outline` built from `Doc` v4, for a batch, until B's output arrives. The classic diamond
+glitch. The proposal:
+
+- The processor **finds every such diamond** across threads, since the derivation graph is static, and reports it
+  as a warning naming the paths (this is the first instance of Q20 item 5's static analysis that bindings give
+  for free).
+- Each published bound value carries the versions of the inputs it was derived from (a small provenance vector in
+  the generated envelope, not in the user's record).
+- A derivation may opt into **consistent inputs**: it is not run until its inputs' provenance agrees, and runs at
+  the batch where it does. That is a watermark protocol, and it is the same thing Q18 asks for. Whether it is
+  built in v1 or waits for Q18 is BQ3.
+
+---
+
+## 4. What the processor builds and checks
+
+### 4.1 On the wiring model (clean-slate §2.10)
+
+New nodes and edges, so every front end (the annotation processor, Pontif's compiler, a hand-built model) gets
+them:
+
+- **State** node: a bindable type, its topic, its initial value, its one owner (a part's `Owned`, or a
+  derivation).
+- **Derivation** node: its inputs (states), its output (a state), the part it runs in.
+- **Read** edge: a part's `Live<T>`, a derivation's input, a `@Changed` hook's value.
+
+Checks on the model, for every front end:
+
+| Check | Fails on |
+|---|---|
+| One owner | Two `Owned<T>`, or an `Owned<T>` and a derivation producing `T`, in one runtime (per key, BQ1) |
+| Derivations are a DAG | A cycle of derivations through any parts |
+| Bindable shape | `@Bindable` on an edge payload; no initial value; a bound type that is not portable when a link may carry it (§2.5's rules, unchanged) |
+| No orphans | A derivation whose output nothing reads and that has no `@Changed`: a warning, as an unused `@Publishes` is |
+| Read with no writer | A `Live<T>` or derivation input with no owner in the runtime: an error inside a runtime entry, allowed for a library compiled with no entry (clean-slate §2.1's rule for starters) |
+| Diamonds across threads | §3, a warning |
+| Main-thread values | A derivation may not take a main-thread value (T2.2), and its output is not one |
+
+Checks on Java bodies (javac front end only): `@Derive` purity, and `Owned` not escaping its part (not stored in a
+static, not handed to a job).
+
+### 4.2 What it generates
+
+For `StatusBar` above, roughly (the shape, not the final code):
+
+```java
+// in the generated wiring, where StatusBar is constructed
+var docIn   = inbox.live(Doc.TOPIC, Doc.INITIAL);            // state mailbox + store, capacity 1 per key
+var prefsIn = inbox.live(Prefs.TOPIC, Prefs.INITIAL);
+var status  = bindings.derived(Status.TOPIC,
+        () -> StatusBar.status(docIn.get(), prefsIn.get()),  // a direct call, no reflection
+        docIn, prefsIn);                                     // dirty when either changes
+bindings.order(status);                                      // topological, fixed at build
+var statusBar = new StatusBar(docIn, prefsIn);
+bindings.onChanged(status, statusBar::show);
+```
+
+`bindings` is a small runtime class in `-core` (per part: a dirty set, the fixed derivation order, the flush at
+batch end), built and tested with hand-written wirings first, exactly as `Lifecycle` and `Daemons` were.
+
+### 4.3 Field-level dependencies, later (Q21)
+
+v1 tracks dependencies per value: `status` recomputes if `Doc` changed at all, including a change to `text` that
+`status` never reads. That is correct and cheap for small records. Field level comes from the same place Q21 wants
+it: the body reader sees that `status` calls `doc.path()` and `doc.caret()` and never `doc.text()`, so the model
+carries `status ← Doc.{path, caret}`, and the generated change test compares those components only. No path
+strings to write, no lenses to declare: the declaration stays the parameter list, and the precision is inferred.
+This is the first, cheapest user of Q21's slicing, and it is a good place to build that reader before the
+knowledge engine's transactions need it.
+
+---
+
+## 5. Kronometer: where the two graphs meet
+
+Bindings stop at the part's thread. Anything that has to vary with *time* rather than with *messages*
+(animation, smoothing, a value interpolated between frames) belongs on a kronometer timeline, and the hand-off is
+one that already exists: `KronBridge.cell(topic, initial)` makes a state topic drive a `Cell`, drained on the
+timeline.
+
+Proposed, in an optional module so `-core` keeps depending on JDK and atchung only:
+
+```java
+@View
+final class CardView {
+    CardView(Timed<Elevation> lift, Kron kron, Card card) {        // Timed<T>: a Live<T> handed over as a Cell
+        Signal<Double> sh = kron.computed(() -> 2 + 6 * lift.cell().get().value());
+        kron.effect(frames, () -> card.elevation(dp(sh.get())));
+    }
+}
+```
+
+`Timed<T>` is a `Live<T>` whose wiring is `KronBridge.cell(T.TOPIC, T.INITIAL)` instead of a mailbox, so the
+value enters the timeline at a definite moment, with the baton held, and kronometer's own graph (horizons,
+precomputation, rate domains) takes it from there. Bindings say nothing about time; kronometer says nothing about
+which part owns what. Only a profile whose host constructs a `Kron` (the GUI's) can hand one out, so `Timed<T>`
+is a GUI-profile root until a headless runtime wants a timeline (BQ10).
+
+The other direction, a kronometer value published as a bound state (a physics step's result read by the logic),
+is a `kron.effect` on a rate that writes an `Owned<T>`. It needs nothing new, and it is paced by the rate, which
+is the point.
+
+---
+
+## 6. Atchung across runtimes
+
+Because every bound value is a state-topic payload, bindings cross a link (clean-slate §2.6) with no extra design:
+the `ElektroBridge` carries the state topic, the reader's `Live<T>` is fed from the other runtime, and the one-owner
+check becomes per-runtime plus whatever Q7 decides about which topics a link exports. Two runtimes that each
+declare an owner of `Doc` and are linked are a conflict the link's surface should refuse at build time, which is
+an argument for Q7's exported-topics answer.
+
+---
+
+## 7. Milestones
+
+Each after the clean-slate milestone it needs. None changes `vexelray-framework`.
+
+| | Deliverable | Needs | Acceptance |
+|---|---|---|---|
+| **B0** | `Owned`, `Live`, `Bindings` in `-core`; `-api` annotations as drafts for ruling | R4 (daemons batch) | Hand-written wirings: one publish per batch, once-per-batch derivation, topological order, `@Changed` after derivations, flush in `stopping`; a tick-consistent diamond on components; the daemon diamond glitch reproduced in a test (so BQ3 is decided against a real case) |
+| **B1** | State/derivation nodes on `-model` and the checks of §4.1 | R3 (`-model`) | Each refusal shown on a hand-built model, then surfaced at the right Java element by the processor |
+| **B2** | Generation, and the `@Derive` purity check | R3 (generator) | A headless sample with three parts and a derivation chain: golden wiring, JVM and native with empty reachability config |
+| **B3** | `Timed<T>`, the kronometer adapter | the GUI profile (clean-slate §4.2) | A view animating a bound value on a timeline; `Kron.virtual()` test, no sleeps |
+| **B4** | Field-level dependencies | Q21's body reader | A derivation untouched by a change to a field it does not read, asserted in a test |
+
+B0 can start as soon as daemons' batching (Q20's frame gap) is built, since it is plain runtime code.
+
+---
+
+## 8. Open questions
+
+- **BQ1: Keyed states.** `Doc` is keyed by path. Does `Live<Doc>` mean one key (chosen how: a filter on the
+  declaration, as `@Subscribe(key = ...)` has), every key as a `Map`, or both as two types (`Live<T>`,
+  `LiveMap<K, T>`)? And is "one owner" per type or per key?
+- **BQ2: Is a derivation's output public?** Published on its topic for any part to read (simple, and what §2.4
+  says), or private to its part unless exported, so internal derivations don't widen the message graph?
+- **BQ3: Consistency across daemons.** Eventually consistent with the diamond warning only, or the
+  consistent-inputs opt-in with provenance (§3) in v1? The second is Q18's watermark protocol in a small form.
+- **BQ4: Placement.** v1 runs a derivation in the part that declares it. Should the processor be allowed to move
+  a pure derivation next to its inputs' writer, to save a hop and a glitch? That is the furthest "logical over
+  physical" goes, and it costs predictability of which thread runs what.
+- **BQ5: `@Changed` writing back.** Allowed and paced (as proposed), or refused when it writes a state the same
+  part derives from, since that is a cycle in disguise?
+- **BQ6: Change detection.** `equals` on records is right but can be costly for a large value. Identity
+  (`==`) is cheap and correct for values that are rebuilt only on change. `equals` by default with an opt-in for
+  identity, or the reverse?
+- **BQ7: `Owned<T>` and `Ledger<T>`.** Should `Owned<T>` be a one-step ledger, so undo (`Undo`, by snapshot) and
+  chains work on bound state with no new code?
+- **BQ8: Names.** `@Bindable`, `Owned`, `Live`, `@Derive`, `@Changed`, `Timed`. "Binding" itself is a word the
+  plan already uses for the profile's `ViewBinding` (clean-slate §2.2), which is a reason to pick another name for
+  either.
+- **BQ9: `@Changed` on initial values.** Not fired (as proposed, so a view sets itself up from `get()` in its
+  constructor), or fired once at `started`, so one method covers both?
+- **BQ10: A timeline headless.** Does a headless runtime ever want a `Kron` root, for `Timed<T>` and rate-driven
+  daemons, or does kronometer stay a GUI-profile concern?
+
+---
+
+## 9. Non-goals
+
+- Runtime proxies, reflection or bytecode generation of any kind.
+- Observing mutable objects. A bound value is immutable; a change is a new value.
+- Binding edges. Events stay `@Subscribe` and `Sender<T>`.
+- Two-way binding as a primitive. A text field and a model that "share" a value are a view reporting edits as
+  edges and an owner writing state, which is Pontif's *uncontrolled input* ruling (`reactive-gui.md` §7) and the
+  one-owner rule together.
+- Replacing kronometer's `Signal` graph, or a reconciler/virtual tree for the GUI.
+- Dynamic bindings created while the runtime runs. Like daemons, every binding is fixed at compile time.
