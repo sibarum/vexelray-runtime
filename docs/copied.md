@@ -70,7 +70,8 @@ rewrite that keeps its source's rules and messages. **Source commit:** `vexelray
 |---|---|---|
 | `Resolution` | `-processor` `Graph` | Reads the model. Modes, roots and refusals are the `Environment`'s, not `RunMode`'s and `Framework`'s; the runtime's refusals (`Environment.RUNTIME_REFUSED`) name the runtime's `Senders`, `Lanes` and `Disposer`, and executors by name only (no assignability without javac). `ComputeQueue` (T3.1) and the `Shell` refusal are the GUI's, left for its profile. A recipe may take a main-thread value when it is `@MainThread` itself (plan §2.3's one-direction rule; `Graph` refused it outright, under T7.1). New: daemons (no part, no inbox, portable or local injection, one `@MainThread` daemon), lifecycle hooks (§2.9), and `@OnMode` spelling (§3.3 (a)). |
 | `Network` | `-processor` `Channels` | Reads the model. The close hearers (`CloseRequested`) and the widget package are the GUI's, left for its profile. New: the portability rules on payloads (§2.5) and the binding rules (bindings plan §4.1). |
-| `Planner` | `-processor` `Generator` | The decision half only: what is built, in which phase and modes, in which order, from what. Phases are names compared by index. Writing the Java is still to come. |
+| `Planner` | `-processor` `Generator` | The decision half: what is built, in which phase and modes, in which order, from what. Phases are names compared by index. |
+| `Generator` | `-processor` `Generator` | The writing half, over a `Plan`, returning the source instead of writing through a `Filer`. The GUI's members (window, build bill, bus graph text, close and answer hearers, icon, views, draws) are left for its profile. Daemons are new. A recipe answering null is passed on, guarded, but not reported (`Absences` is not called yet). A recipe is called on its configuration's instance even when it is static. Destinations and bound state are refused by name until the model carries what they need. |
 | *New:* `Model`, `Environment`, `Part`, `Param`, `Type`, `Value`, `Channel`, `Mailbox`, `Hook`, `Bound`, `Plan`, `Problem`, `Rule`, `Where` | | The model's data, its outcome, and a profile's rule over it. |
 
 ## `vexelray-runtime-spi`
@@ -82,4 +83,4 @@ them). `Check` stays as the javac half of the split, for what only a Java body s
 
 The processor's front-end classes (`Declarations`, `Topics`, `Mirrors`, `Report`, `Unresolved`, `RecordWithers`,
 `BuildBill`, the generic halves of `StepCheck` and `Shareable`) and their tests: they read javac, so they land with the
-annotation processor, which builds the model. `Generator`'s Java-writing half lands with the generator.
+annotation processor, which builds the model.

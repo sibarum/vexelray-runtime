@@ -89,7 +89,7 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
     /**
      * A {@code @Component}, or a {@code @View}.
      *
-     * @param lane  its lane, {@code logic} by default
+     * @param lane  its lane: {@link #DEFAULT_LANE} for the logic lane's own share
      * @param view  a {@code @View}: presentation, driven by the profile's view binding
      * @param hears what {@code @Hears} lists, for a component that takes its inbox
      */
@@ -97,7 +97,8 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
                      List<Mailbox> mailboxes, List<Bound> bound, List<Hook> hooks, Set<String> modes, Where where)
             implements Part {
 
-        public static final String LOGIC = "logic";
+        /** The logic lane's own share, as {@code Component.DEFAULT_LANE}: what a component that names no lane is on. */
+        public static final String DEFAULT_LANE = "<default>";
 
         public Component {
             Objects.requireNonNull(type, "type");

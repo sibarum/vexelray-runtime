@@ -1,0 +1,479 @@
+// Copied in part from vexelray-framework@65fb61e: vexelray-framework-processor/src/main/java/dev/vexelray/framework/processor/Generator.java
+// Departs: the writing half only, over a Plan rather than javac Elements (clean-slate plan §2.10); it returns the source
+// instead of writing through a Filer, so any front end writes it where it writes things. The GUI's members (the window,
+// the build bill, the bus graph text, close hearers, answer hearers, the icon, views, draws) are left for its profile.
+// Daemons are new. A provider answering null is passed on unreported (Absences is not called yet).
+package dev.vexelray.runtime.model;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Writes a runtime's wiring from its {@link Plan}: one subclass of the profile's wiring base that builds every part in
+ * the phase the plan put it in, in the plan's order, under an {@code if} on the run mode where the plan narrowed it.
+ *
+ * <p>The output is plain Java: constructor calls and method calls in dependency order, a few {@code if}s on the mode,
+ * and the runtime's static doors ({@code Inboxes}, {@code Jobs}, {@code Sources}, {@code Daemons}), nothing else. So it
+ * costs a native binary what a hand-written wiring costs, and nothing in it reflects. Names are fully qualified
+ * throughout, because two parts from two packages can share a simple name.
+ *
+ * <p><b>What it does not write yet</b>, each refused by name rather than written half: a destination (its open, write
+ * and close are not on the model), bound state (bindings plan B2), a view (no profile here drives one), and a source
+ * with no reply.
+ */
+public final class Generator {
+
+    static final String CORE = "dev.vexelray.runtime.core.";
+    static final String DAEMONS = CORE + "Daemons";
+    static final String INBOXES = CORE + "Inboxes";
+    static final String JOBS = CORE + "Jobs";
+    static final String SOURCES = CORE + "Sources";
+    static final String RUNTIME_INFO = CORE + "RuntimeInfo";
+    /** A {@code @Subscribe}'s capacity when it names none, as the annotation's default. */
+    static final int CAPACITY = 64;
+
+    /**
+     * What the wiring is written as, besides the program: the profile's half (its base, its host, its phase methods)
+     * and the entry's (the class's name, the runtime's name).
+     *
+     * @param wiringClass  the generated class's canonical name
+     * @param runtimeName  the runtime's name: its app id, log names and home directory come from it
+     * @param wiringBase   the profile's wiring base class, by canonical name
+     * @param hostType     the host type its phase methods take
+     * @param phaseMethods each phase's method on the base
+     */
+    public record Target(String wiringClass, String runtimeName, String wiringBase, String hostType,
+                         Map<String, String> phaseMethods) {
+        public Target {
+            Objects.requireNonNull(wiringClass, "wiringClass");
+            Objects.requireNonNull(runtimeName, "runtimeName");
+            Objects.requireNonNull(wiringBase, "wiringBase");
+            Objects.requireNonNull(hostType, "hostType");
+            phaseMethods = Map.copyOf(phaseMethods);
+        }
+
+        public String packageName() {
+            int dot = wiringClass.lastIndexOf('.');
+            return dot < 0 ? "" : wiringClass.substring(0, dot);
+        }
+
+        public String simpleName() {
+            return wiringClass.substring(wiringClass.lastIndexOf('.') + 1);
+        }
+    }
+
+    /**
+     * The written wiring, or why there is none.
+     *
+     * @param className its canonical name
+     * @param source    the Java source, or {@code null} when anything was refused
+     * @param problems  what was refused
+     */
+    public record Result(String className, String source, List<Problem> problems) {
+        public Result {
+            problems = List.copyOf(problems);
+        }
+
+        public boolean failed() {
+            return source == null;
+        }
+    }
+
+    private final Model model;
+    private final Environment env;
+    private final Plan plan;
+    private final Target target;
+    private final List<Problem> problems = new ArrayList<>();
+    /** The field each part is held in; none for a recipe run for its effect. */
+    private final Map<Part, String> fields = new LinkedHashMap<>();
+    /** The field each slot type is held in, shared by the writers of each mode. */
+    private final Map<Type, String> slotFields = new LinkedHashMap<>();
+    private final Map<String, String> configurations = new LinkedHashMap<>();
+    private final Set<String> names = new HashSet<>(List.of("INFO", "host", "mode", "info", "again", "topics",
+            "busGraph", "config", "run"));
+
+    private Generator(Model model, Plan plan, Target target) {
+        this.model = model;
+        this.env = model.environment();
+        this.plan = plan;
+        this.target = target;
+    }
+
+    /** Write the wiring for a model that checked clean, from the plan its check returned. */
+    public static Result write(Model model, Plan plan, Target target) {
+        Objects.requireNonNull(plan, "plan: a model with errors, or a library, has no plan to write");
+        return new Generator(model, plan, target).write();
+    }
+
+    private Result write() {
+        for (Plan.Step s : plan.steps()) {
+            refuseWhatIsNotWrittenYet(s.part());
+        }
+        for (String phase : env.phases()) {
+            if (!plan.phase(phase).isEmpty() && !target.phaseMethods().containsKey(phase)) {
+                error(Where.named(target.wiringClass()), "the profile names no method for the phase '" + phase + "'");
+            }
+        }
+        if (!problems.isEmpty()) {
+            return new Result(target.wiringClass(), null, problems);
+        }
+        nameFields();
+        return new Result(target.wiringClass(), source(), problems);
+    }
+
+    private void refuseWhatIsNotWrittenYet(Part p) {
+        if (p instanceof Part.Job j && j.job() == Part.Job.Kind.DESTINATION) {
+            error(p.where(), "@Destination " + p.name() + ": the generator does not write destinations yet, since how"
+                    + " one opens, writes and closes is not on the model. Wire it by hand for now");
+        }
+        if (p instanceof Part.Job j && j.job() == Part.Job.Kind.SOURCE && j.reply() == null) {
+            error(p.where(), "@Source " + p.name() + " answers with nothing, and the generator writes a source only"
+                    + " with the payload it sends");
+        }
+        if (p instanceof Part.Component c && c.view()) {
+            error(p.where(), "@View " + p.name() + ": the generator writes no view, since no profile here drives one");
+        }
+        if (!p.bound().isEmpty()) {
+            error(p.where(), p.name() + " has bound state, which the generator writes from bindings plan B2 on. Wire"
+                    + " its Bindings by hand for now");
+        }
+    }
+
+    // --- names ---------------------------------------------------------------------------------------------------
+
+    private void nameFields() {
+        for (Plan.Step s : plan.steps()) {
+            Part p = s.part();
+            if (p instanceof Part.Provider provider) {
+                if (provider.effect()) {
+                    continue;
+                }
+                if (!configurations.containsKey(provider.configuration())) {
+                    configurations.put(provider.configuration(), unique(decapitalize(simple(provider.configuration()))));
+                }
+            }
+            if (gathered(p.type())) {
+                fields.put(p, unique(((Part.Provider) p).method()));
+            } else {
+                fields.put(p, slotFields.computeIfAbsent(p.type(), t -> unique(decapitalize(simple(t.name())))));
+            }
+        }
+        for (Plan.Step s : plan.steps()) {
+            if (s.part() instanceof Part.Provider provider && provider.effect()
+                    && !configurations.containsKey(provider.configuration())) {
+                configurations.put(provider.configuration(), unique(decapitalize(simple(provider.configuration()))));
+            }
+        }
+    }
+
+    /** Whether {@code type} is taken as {@code All<T>}: each of its providers is then a field of its own. */
+    private boolean gathered(Type type) {
+        for (Plan.Step s : plan.steps()) {
+            for (Plan.Arg a : s.args()) {
+                if (a instanceof Plan.Arg.Every e && e.piece().equals(type)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private String unique(String base) {
+        String name = base;
+        for (int i = 2; !names.add(name); i++) {
+            name = base + i;
+        }
+        return name;
+    }
+
+    // --- the class -----------------------------------------------------------------------------------------------
+
+    private String source() {
+        StringBuilder src = new StringBuilder();
+        if (!target.packageName().isEmpty()) {
+            src.append("package ").append(target.packageName()).append(";\n\n");
+        }
+        src.append("/**\n")
+                .append(" * What the runtime {@code ").append(target.runtimeName()).append("}")
+                .append(" builds, and in which phase: generated from its wiring model by\n")
+                .append(" * {@code vexelray-runtime-model}. Not to be edited: change what it was generated from.\n")
+                .append(" */\n")
+                .append("@javax.annotation.processing.Generated(\"dev.vexelray.runtime.model.Generator\")\n")
+                .append("final class ").append(target.simpleName()).append(" extends ").append(target.wiringBase())
+                .append(" {\n\n");
+
+        Set<String> keys = new LinkedHashSet<>();
+        for (Plan.Step s : plan.steps()) {
+            for (Plan.Arg a : s.args()) {
+                if (a instanceof Plan.Arg.FromSetting setting) {
+                    keys.add(setting.setting().key());
+                }
+            }
+        }
+        src.append("    private static final ").append(RUNTIME_INFO).append(" INFO = new ").append(RUNTIME_INFO)
+                .append("(").append(literal(target.runtimeName())).append(", java.util.Set.of(");
+        String sep = "";
+        for (String k : keys) {
+            src.append(sep).append(literal(k));
+            sep = ", ";
+        }
+        src.append("));\n\n");
+
+        for (Map.Entry<String, String> c : configurations.entrySet()) {
+            src.append("    private final ").append(c.getKey()).append(' ').append(c.getValue()).append(" = new ")
+                    .append(c.getKey()).append("();\n");
+        }
+        Set<String> declared = new HashSet<>();
+        for (Map.Entry<Part, String> f : fields.entrySet()) {
+            if (declared.add(f.getValue())) {
+                src.append("    private ").append(f.getKey().type()).append(' ').append(f.getValue()).append(";\n");
+            }
+        }
+
+        src.append("\n    @Override\n    public ").append(RUNTIME_INFO).append(" info() {\n        return INFO;\n    }\n");
+
+        src.append("\n    @Override\n    public java.util.List<sibarum.atchung.Topic<?>> topics() {\n")
+                .append("        return java.util.List.of(");
+        sep = "";
+        for (Channel c : model.channels()) {
+            src.append(sep).append("\n                ").append(c.expression());
+            sep = ",";
+        }
+        src.append(");\n    }\n");
+
+        src.append("\n    @Override\n    public ").append(target.wiringBase()).append(" again() {\n        return new ")
+                .append(target.simpleName()).append("();\n    }\n");
+
+        // What was built, readable by whoever holds the wiring: typed and checked by javac, so nothing looks anything up.
+        declared.clear();
+        for (Map.Entry<Part, String> f : fields.entrySet()) {
+            if (declared.add(f.getValue())) {
+                src.append("\n    /** The {@code ").append(f.getValue()).append("} this wiring built; null before its")
+                        .append(" phase, or in a mode that does not build it. */\n")
+                        .append("    ").append(f.getKey().type()).append(' ').append(f.getValue()).append("() {\n")
+                        .append("        return ").append(f.getValue()).append(";\n    }\n");
+            }
+        }
+
+        for (String phase : env.phases()) {
+            List<Plan.Step> here = plan.phase(phase);
+            if (here.isEmpty()) {
+                continue;
+            }
+            src.append("\n    @Override\n    public void ").append(target.phaseMethods().get(phase)).append('(')
+                    .append(target.hostType()).append(" host) {\n");
+            if (here.stream().anyMatch(s -> !s.modes().containsAll(env.modes()))) {
+                src.append("        String mode = host.launch().mode();\n");
+            }
+            for (Plan.Step s : here) {
+                statement(s, src);
+            }
+            src.append("    }\n");
+        }
+        return src.append("}\n").toString();
+    }
+
+    // --- one part --------------------------------------------------------------------------------------------------
+
+    private void statement(Plan.Step s, StringBuilder src) {
+        Part p = s.part();
+        String indent = "        ";
+        boolean guard = !s.modes().containsAll(env.modes());
+        if (guard) {
+            src.append(indent).append("if (");
+            String or = "";
+            for (String m : env.modes()) {
+                if (s.modes().contains(m)) {
+                    src.append(or).append(literal(m)).append(".equals(mode)");
+                    or = " || ";
+                }
+            }
+            src.append(") {\n");
+            indent += "    ";
+        }
+        String field = fields.get(p);
+        String daemon = p instanceof Part.Daemon ? field + "Daemon" : null;
+        if (daemon != null) {
+            src.append(indent).append(DAEMONS).append(".Daemon ").append(daemon).append(" = host.daemons().daemon(")
+                    .append(literal(p.type().name())).append(", ").append(((Part.Daemon) p).mainThread())
+                    .append(");\n");
+        }
+        StringBuilder args = new StringBuilder();
+        String sep = "";
+        for (Plan.Arg a : s.args()) {
+            args.append(sep).append(expression(a, p, daemon));
+            sep = ", ";
+        }
+        if (p instanceof Part.Provider provider) {
+            String call = configurations.get(provider.configuration()) + "." + provider.method() + "(" + args + ")";
+            src.append(indent).append(provider.effect() ? call : field + " = " + call).append(";\n");
+        } else {
+            src.append(indent).append(field).append(" = new ").append(p.type()).append('(').append(args).append(");\n");
+        }
+        if (field == null) {
+            close(guard, src);
+            return;
+        }
+
+        List<String> after = new ArrayList<>();
+        Environment.HandBack handBack = env.handBack(p.type());
+        if (handBack != null) {
+            after.add("host." + handBack.method() + "(" + field + ");");
+        }
+        Value v = model.value(p.type());
+        if (handBack == null && v != null && v.closeable()) {
+            after.add("host.disposer().register(" + field + ");");
+        }
+        String name = p.type().name();
+        for (Mailbox m : p.mailboxes()) {
+            String topic = model.channel(m.payload()).expression();
+            int capacity = m.capacity() > 0 ? m.capacity() : CAPACITY;
+            String mailbox = literal(name + "#" + m.method());
+            if (p instanceof Part.Daemon) {
+                after.add("host.daemons().mailbox(" + daemon + ", " + mailbox + ", " + topic + ", (message, superseded)"
+                        + " -> " + field + "." + m.method() + "(message), " + capacity + ");");
+            } else {
+                StringBuilder keys = new StringBuilder();
+                for (String k : m.keys()) {
+                    keys.append(", ").append(literal(k));
+                }
+                Part.Component c = (Part.Component) p;
+                after.add(INBOXES + ".mailbox(host, " + literal(name) + ", " + literal(c.lane()) + ", " + mailbox + ", "
+                        + topic + ", " + field + "::" + m.method() + ", " + capacity + keys + ");");
+            }
+        }
+        if (p instanceof Part.Job j) {
+            String request = model.channel(j.request()).expression();
+            String reply = j.reply() == null ? null : model.channel(j.reply()).expression();
+            if (j.job() == Part.Job.Kind.SOURCE) {
+                after.add(SOURCES + ".run(host, " + literal(name) + ", " + literal(threadName(j)) + ", " + request
+                        + ", (request, closer) -> " + field + ".run(request), " + reply + ", null);");
+            } else {
+                after.add(reply == null
+                        ? JOBS + ".effect(host, " + literal(name) + ", " + request + ", " + field + "::run);"
+                        : JOBS + ".reply(host, " + literal(name) + ", " + request + ", " + field + "::run, " + reply
+                          + ");");
+            }
+        }
+        for (Hook h : p.hooks()) {
+            after.add(p instanceof Part.Daemon
+                    ? "host.daemons().hook(host.lifecycle(), " + daemon + ", " + literal(h.stage()) + ", " + field
+                      + "::" + h.method() + ");"
+                    : "host.lifecycle().on(" + literal(h.stage()) + ", " + literal(name) + ", " + field + "::"
+                      + h.method() + ");");
+        }
+        if (!after.isEmpty()) {
+            // A recipe may answer null, which means absent: nothing is then subscribed, closed or handed back.
+            boolean nullable = p instanceof Part.Provider;
+            String inner = nullable ? indent + "    " : indent;
+            if (nullable) {
+                src.append(indent).append("if (").append(field).append(" != null) {\n");
+            }
+            for (String line : after) {
+                src.append(inner).append(line).append('\n');
+            }
+            if (nullable) {
+                src.append(indent).append("}\n");
+            }
+        }
+        close(guard, src);
+    }
+
+    private static void close(boolean guard, StringBuilder src) {
+        if (guard) {
+            src.append("        }\n");
+        }
+    }
+
+    private String expression(Plan.Arg a, Part p, String daemon) {
+        return switch (a) {
+            case Plan.Arg.FromHost h -> h.root().expression();
+            case Plan.Arg.FromSetting s -> setting(s.setting(), s.type());
+            case Plan.Arg.OwnInbox inbox -> {
+                StringBuilder call = new StringBuilder(INBOXES).append(".of(host, ").append(literal(p.type().name()))
+                        .append(", ").append(literal(inbox.lane()));
+                for (Channel c : inbox.hears()) {
+                    call.append(", ").append(c.expression());
+                }
+                yield call.append(')').toString();
+            }
+            case Plan.Arg.Sends send -> switch (p) {
+                case Part.Daemon d -> "host.daemons().sender(" + daemon + ", " + send.channel().expression() + ")";
+                case Part.Component c when !c.view() -> INBOXES + ".sender(host, " + literal(c.type().name()) + ", "
+                        + literal(c.lane()) + ", " + send.channel().expression() + ")";
+                case Part.Job j when j.job() == Part.Job.Kind.SOURCE -> SOURCES + ".sender(host, "
+                        + literal(j.type().name()) + ", " + send.channel().expression() + ")";
+                default -> "host.senders().to(" + send.channel().expression() + ")";
+            };
+            case Plan.Arg.Built b -> slotFields.get(b.type());
+            case Plan.Arg.Every e -> {
+                StringBuilder call = new StringBuilder(Environment.ALL).append(".<").append(e.piece()).append(">of(");
+                String sep = "";
+                for (Part piece : e.providers()) {
+                    call.append(sep).append(fields.get(piece));
+                    sep = ", ";
+                }
+                yield call.append(')').toString();
+            }
+            case Plan.Arg.Maybe m -> m.writers().isEmpty()
+                    ? "java.util.Optional.<" + m.piece() + ">empty()"
+                    : "java.util.Optional.<" + m.piece() + ">ofNullable(" + slotFields.get(m.piece()) + ")";
+        };
+    }
+
+    /** {@code host.setting(...)} with a default literal of the parameter's own type: the overload picks the type. */
+    private static String setting(Param.Setting setting, Type type) {
+        String k = literal(setting.key());
+        return switch (type.name()) {
+            case "int" -> "host.setting(" + k + ", " + Integer.parseInt(setting.def()) + ")";
+            case "long" -> "host.setting(" + k + ", " + Long.parseLong(setting.def()) + "L)";
+            case "float" -> "host.setting(" + k + ", " + Float.parseFloat(setting.def()) + "f)";
+            case "boolean" -> "host.setting(" + k + ", " + Boolean.parseBoolean(setting.def()) + ")";
+            case "java.util.List" -> "host.settingList(" + k + ")";
+            default -> "host.setting(" + k + ", " + literal(setting.def()) + ")";
+        };
+    }
+
+    private static String threadName(Part.Job j) {
+        return decapitalize(j.type().simple());
+    }
+
+    static String simple(String name) {
+        return name.substring(name.lastIndexOf('.') + 1);
+    }
+
+    static String decapitalize(String s) {
+        return s.isEmpty() ? s : Character.toLowerCase(s.charAt(0)) + s.substring(1);
+    }
+
+    static String literal(String s) {
+        StringBuilder out = new StringBuilder("\"");
+        for (char c : s.toCharArray()) {
+            switch (c) {
+                case '"' -> out.append("\\\"");
+                case '\\' -> out.append("\\\\");
+                case '\n' -> out.append("\\n");
+                case '\r' -> out.append("\\r");
+                case '\t' -> out.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        out.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+                }
+            }
+        }
+        return out.append('"').toString();
+    }
+
+    private void error(Where where, String message) {
+        problems.add(new Problem(true, where, message));
+    }
+}

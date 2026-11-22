@@ -1,9 +1,11 @@
 package dev.vexelray.runtime.spi;
 
 import dev.vexelray.runtime.model.Environment;
+import dev.vexelray.runtime.model.Generator;
 import dev.vexelray.runtime.model.Rule;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -86,6 +88,18 @@ public interface Profile {
         return List.of();
     }
 
+    /**
+     * What a wiring for this profile is written as: its base, its host and its phase methods, with the entry's class
+     * name and runtime name.
+     */
+    default Generator.Target target(String wiringClass, String runtimeName) {
+        Map<String, String> methods = new LinkedHashMap<>();
+        for (String phase : phases()) {
+            methods.put(phase, phaseMethod(phase));
+        }
+        return new Generator.Target(wiringClass, runtimeName, wiringBase(), hostType(), methods);
+    }
+
     /** This profile's facts as the model reads them. */
     default Environment environment() {
         List<Environment.Root> roots = new ArrayList<>();
@@ -94,7 +108,7 @@ public interface Profile {
         }
         List<Environment.HandBack> handBacks = new ArrayList<>();
         for (HandBack h : handBacks()) {
-            handBacks.add(new Environment.HandBack(h.type(), h.lastPhase(), "The host takes it back through "
+            handBacks.add(new Environment.HandBack(h.type(), h.method(), h.lastPhase(), "The host takes it back through "
                     + h.method() + "()"));
         }
         List<String> stages = new ArrayList<>();

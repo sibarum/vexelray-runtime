@@ -153,12 +153,14 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
      * A host default a provided value replaces.
      *
      * @param type      canonical name of what is handed back
+     * @param method    the host method the wiring hands it to
      * @param lastPhase the last phase the host takes it in
      * @param why       why it is taken then, for the message when it is built too late
      */
-    public record HandBack(String type, String lastPhase, String why) {
+    public record HandBack(String type, String method, String lastPhase, String why) {
         public HandBack {
             Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(method, "method");
             Objects.requireNonNull(lastPhase, "lastPhase");
             Objects.requireNonNull(why, "why");
         }

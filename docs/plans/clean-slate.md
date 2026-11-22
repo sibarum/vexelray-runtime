@@ -558,7 +558,7 @@ exists, against the milestones below:
 | **R0** | Parent POM and modules `-api`, `-core`, `-spi`, `-processor`, `-host`, `-architecture`; the no-LWJGL enforcer rule; the guards, each shown red on a planted violation (`GuardsTest`) | `-link`, `-testing`, `-acceptance` modules; `vexelray-build` stamping; the `vexelray-bom` entry and `bootstrap.sh`; the native build |
 | **R1** | `-core`'s copies with their tests (81 copied tests pass on `Host`); `docs/copied.md` | The processor's generic classes and their tests |
 | **R2** (drafts for ruling) | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)` | The design document and the author's ruling; `@MainThread`'s text; Q15, Q16 |
-| **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime | The generator's Java-writing half and the golden wiring; the annotation processor (the front end); `-testing`; the sample |
+| **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime. **Later on 2026-11-21:** the generator (`Generator`, `GeneratorTest`), and a sample built through a hand-written model whose wiring is held to a golden file, compiled with `-Xlint:all -Werror`, and run on a real `Host` (`-host`'s `GeneratedWiringTest`: a daemon with hooks, a component, a job, `All<T>`, a setting, a session-only recipe, a closeable) | The annotation processor (the front end), so the sample is not yet read from annotations, and the golden file is not yet compared with that; `@Provides` methods that are static; destinations and bound state in the generator; `Absences`; `-testing`; the sample's `main` and native build |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9), all from hand-written wirings | Committing the atchung change (uncommitted on its `develop` at the time of writing); the drain cap (Q20: today a busy daemon drains batch after batch, unpaced); the processor's daemon checks; the SIGTERM/Ctrl+C test in a real process; native |
 
 #### What building the model decided (2026-11-21), for ruling
@@ -579,8 +579,18 @@ depends on it.
   application code own the main thread.
 - **A read has a writer when a part's bindings own or derive it.** A plain `Sender<Doc>` elsewhere does not count as
   the writer of a bound `Doc`. Whether one may coexist with an `Owned<Doc>` is left open: neither is refused.
-- **The model names the runtime's types by string** (`Inbox`, `Sender`, `All`, the refused ones), as a profile names
-  its host, and `ModelTableTest` holds each string against the class.
+- **The model names the runtime's types by string** (`Inbox`, `Sender`, `All`, the refused ones, the default lane),
+  as a profile names its host, and `ModelTableTest` holds each string against the class. The default lane was first
+  written as `"logic"` rather than `Component.DEFAULT_LANE`, which places a second logic lane and fails at start; the
+  generated sample's run found it, and the table test now holds it.
+- **The generator returns the source; it does not write it.** Each front end writes it where it writes things (a
+  `Filer`, Pontif's output directory). A golden file is then a string comparison.
+- **What the generator does not write yet, it refuses by name**: a destination (how it opens, writes and closes is
+  not on the model), bound state (bindings plan B2), a view, a source with no reply. A refusal is better than a wiring
+  that compiles and silently leaves a part unconnected.
+- **Everything a sample part takes can come from `config`**, so the sample's daemon, component and job are built in
+  `config`, not `run`. That is §2.4's phase inference working as written: only what takes the host, or something
+  built from it, is built in `run`.
 
 ### 4.1 Building `vexelray-runtime`
 

@@ -21,5 +21,12 @@
             <groupId>dev.vexelray.runtime</groupId>
             <artifactId>vexelray-runtime-core</artifactId>
         </dependency>
+        <!-- Test only: the sample runtime is built through the model and its wiring generated, compiled and run here
+             (clean-slate plan R3, "the model is the contract"). Never on the runtime path. -->
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-processor</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

@@ -27,7 +27,7 @@ final class ModelTest {
     static final Environment.Root WINDOW = new Environment.Root("app.Window", "host.window()", "run", true, true);
 
     static final Environment ENV = new Environment(List.of("config", "run"), List.of("session", "fixed"),
-            List.of(HOST, LAUNCH, WINDOW), List.of(new Environment.HandBack("app.Look", "config",
+            List.of(HOST, LAUNCH, WINDOW), List.of(new Environment.HandBack("app.Look", "look", "config",
                     "The host reads the look before it builds anything")),
             Map.of("app.Forbidden", "forbidden here"), true, "", List.of("listening"));
 
@@ -65,17 +65,17 @@ final class ModelTest {
     }
 
     static Part.Component component(Type type, Param... params) {
-        return new Part.Component(type, Part.Component.LOGIC, false, List.of(), List.of(params), List.of(), List.of(),
+        return new Part.Component(type, Part.Component.DEFAULT_LANE, false, List.of(), List.of(params), List.of(), List.of(),
                 List.of(), Set.of(), Where.named(type.simple()));
     }
 
     static Part.Component listening(Type type, List<Mailbox> mailboxes, Param... params) {
-        return new Part.Component(type, Part.Component.LOGIC, false, List.of(), List.of(params), mailboxes, List.of(),
+        return new Part.Component(type, Part.Component.DEFAULT_LANE, false, List.of(), List.of(params), mailboxes, List.of(),
                 List.of(), Set.of(), Where.named(type.simple()));
     }
 
     static Part.Component binding(Type type, Bound... bound) {
-        return new Part.Component(type, Part.Component.LOGIC, false, List.of(), List.of(), List.of(), List.of(bound),
+        return new Part.Component(type, Part.Component.DEFAULT_LANE, false, List.of(), List.of(), List.of(), List.of(bound),
                 List.of(), Set.of(), Where.named(type.simple()));
     }
 
@@ -284,7 +284,7 @@ final class ModelTest {
 
     @Test
     void aViewNeedsAProfileThatDrivesOne() {
-        Part.Component view = new Part.Component(Type.of("app.Panel"), "logic", true, List.of(), List.of(), List.of(),
+        Part.Component view = new Part.Component(Type.of("app.Panel"), Part.Component.DEFAULT_LANE, true, List.of(), List.of(), List.of(),
                 List.of(), List.of(), Set.of(), Where.named("Panel"));
         error(model().part(view).build().check(), "has no way to drive a view");
     }
@@ -413,7 +413,7 @@ final class ModelTest {
         assertEquals(Set.of("session"), out.plan().step(editor).modes());
         assertTrue(out.notes().stream().anyMatch(n -> n.message().contains("Editor is built only in [session]")));
 
-        Part.Component fixedOnly = new Part.Component(EDITOR, "logic", false, List.of(), List.of(p("store", STORE)),
+        Part.Component fixedOnly = new Part.Component(EDITOR, Part.Component.DEFAULT_LANE, false, List.of(), List.of(p("store", STORE)),
                 List.of(), List.of(), List.of(), Set.of("fixed"), Where.named("Editor"));
         error(model().part(store).part(fixedOnly).build().check(), "Editor is never built");
     }
@@ -460,14 +460,14 @@ final class ModelTest {
 
     @Test
     void aComponentsOwnInboxAndSendersAreTheWirings() {
-        Part.Component editor = new Part.Component(EDITOR, "logic", false, List.of(DOC),
+        Part.Component editor = new Part.Component(EDITOR, Part.Component.DEFAULT_LANE, false, List.of(DOC),
                 List.of(p("inbox", Type.of(Environment.INBOX)), p("out", sender(SAVE))), List.of(), List.of(),
                 List.of(), Set.of(), Where.named("Editor"));
         Channel doc = Channel.state(DOC, "app.Doc.TOPIC");
         Channel save = Channel.edge(SAVE, "app.Save.TOPIC");
         Model.Outcome out = model().channel(doc).channel(save).part(editor).build().check();
         clean(out);
-        assertEquals(List.of(new Plan.Arg.OwnInbox("logic", List.of(doc)), new Plan.Arg.Sends(save, editor)),
+        assertEquals(List.of(new Plan.Arg.OwnInbox(Part.Component.DEFAULT_LANE, List.of(doc)), new Plan.Arg.Sends(save, editor)),
                 out.plan().step(editor).args());
         assertEquals("config", out.plan().step(editor).phase());
     }

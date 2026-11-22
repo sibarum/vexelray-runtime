@@ -26,6 +26,12 @@ final class ModelTableTest {
     }
 
     @Test
+    void theModelsDefaultLaneIsTheApis() {
+        assertEquals(dev.vexelray.runtime.api.Component.DEFAULT_LANE,
+                dev.vexelray.runtime.model.Part.Component.DEFAULT_LANE);
+    }
+
+    @Test
     void theModelsBuiltInStagesAreTheLifecycles() {
         assertEquals(Lifecycle.BUILT_IN.stream().map(Lifecycle.Stage::name).toList(), Environment.BUILT_IN_STAGES);
     }
