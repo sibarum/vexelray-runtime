@@ -59,6 +59,7 @@
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <atchung.version>1.5-SNAPSHOT</atchung.version>
+        <intrabuf.version>0.1.3</intrabuf.version>
         <junit.version>5.11.4</junit.version>
     </properties>
 
@@ -103,6 +104,13 @@
                 <groupId>sibarum.atchung</groupId>
                 <artifactId>atchung-probe</artifactId>
                 <version>${atchung.version}</version>
+            </dependency>
+            <!-- @IntrabufMessage, which marks a payload portable (clean-slate plan §2.5). Read by name by the processor;
+                 linked only by code whose payloads cross a link. -->
+            <dependency>
+                <groupId>sibarum.intrabuf</groupId>
+                <artifactId>intrabuf-runtime</artifactId>
+                <version>${intrabuf.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.junit</groupId>

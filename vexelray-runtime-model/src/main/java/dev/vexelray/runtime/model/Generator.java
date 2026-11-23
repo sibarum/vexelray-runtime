@@ -95,8 +95,10 @@ public final class Generator {
     /** The field each slot type is held in, shared by the writers of each mode. */
     private final Map<Type, String> slotFields = new LinkedHashMap<>();
     private final Map<String, String> configurations = new LinkedHashMap<>();
+    // Taken by the class itself: a field named like a phase method's parameter or local would shadow it, and an accessor
+    // named like one of Wiring's methods taking nothing would override it. A phase method only overloads an accessor.
     private final Set<String> names = new HashSet<>(List.of("INFO", "host", "mode", "info", "again", "topics",
-            "busGraph", "config", "run"));
+            "busGraph"));
 
     private Generator(Model model, Plan plan, Target target) {
         this.model = model;
@@ -154,7 +156,7 @@ public final class Generator {
                 if (provider.effect()) {
                     continue;
                 }
-                if (!configurations.containsKey(provider.configuration())) {
+                if (!provider.isStatic() && !configurations.containsKey(provider.configuration())) {
                     configurations.put(provider.configuration(), unique(decapitalize(simple(provider.configuration()))));
                 }
             }
@@ -165,7 +167,7 @@ public final class Generator {
             }
         }
         for (Plan.Step s : plan.steps()) {
-            if (s.part() instanceof Part.Provider provider && provider.effect()
+            if (s.part() instanceof Part.Provider provider && provider.effect() && !provider.isStatic()
                     && !configurations.containsKey(provider.configuration())) {
                 configurations.put(provider.configuration(), unique(decapitalize(simple(provider.configuration()))));
             }
@@ -241,7 +243,9 @@ public final class Generator {
         src.append("\n    @Override\n    public java.util.List<sibarum.atchung.Topic<?>> topics() {\n")
                 .append("        return java.util.List.of(");
         sep = "";
-        for (Channel c : model.channels()) {
+        // By name: the order a front end met the channels in is not the program's, and the wiring is the same for any.
+        for (Channel c : model.channels().stream().sorted(java.util.Comparator.comparing(Channel::expression))
+                .toList()) {
             src.append(sep).append("\n                ").append(c.expression());
             sep = ",";
         }
@@ -301,7 +305,7 @@ public final class Generator {
         String daemon = p instanceof Part.Daemon ? field + "Daemon" : null;
         if (daemon != null) {
             src.append(indent).append(DAEMONS).append(".Daemon ").append(daemon).append(" = host.daemons().daemon(")
-                    .append(literal(p.type().name())).append(", ").append(((Part.Daemon) p).mainThread())
+                    .append(literal(((Part.Daemon) p).id())).append(", ").append(((Part.Daemon) p).mainThread())
                     .append(");\n");
         }
         StringBuilder args = new StringBuilder();
@@ -311,7 +315,8 @@ public final class Generator {
             sep = ", ";
         }
         if (p instanceof Part.Provider provider) {
-            String call = configurations.get(provider.configuration()) + "." + provider.method() + "(" + args + ")";
+            String target = provider.isStatic() ? provider.configuration() : configurations.get(provider.configuration());
+            String call = target + "." + provider.method() + "(" + args + ")";
             src.append(indent).append(provider.effect() ? call : field + " = " + call).append(";\n");
         } else {
             src.append(indent).append(field).append(" = new ").append(p.type()).append('(').append(args).append(");\n");
@@ -355,9 +360,10 @@ public final class Generator {
                 after.add(SOURCES + ".run(host, " + literal(name) + ", " + literal(threadName(j)) + ", " + request
                         + ", (request, closer) -> " + field + ".run(request), " + reply + ", null);");
             } else {
+                String lane = j.lane().equals(Part.Job.SHARED_LANE) ? "" : literal(j.lane()) + ", ";
                 after.add(reply == null
-                        ? JOBS + ".effect(host, " + literal(name) + ", " + request + ", " + field + "::run);"
-                        : JOBS + ".reply(host, " + literal(name) + ", " + request + ", " + field + "::run, " + reply
+                        ? JOBS + ".effect(host, " + literal(name) + ", " + lane + request + ", " + field + "::run);"
+                        : JOBS + ".reply(host, " + literal(name) + ", " + lane + request + ", " + field + "::run, " + reply
                           + ");");
             }
         }

@@ -52,9 +52,16 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
      * @param returns       what it provides; {@link Type#VOID} for a recipe run for its effect
      * @param isDefault     {@code @Default}: backs off when anything else provides the type in a mode
      * @param mainThread    {@code @MainThread} on the method, or on the type it returns
+     * @param isStatic      a static method, called on its class rather than on the configuration's instance
      */
     record Provider(String configuration, String method, Type returns, List<Param> params, boolean isDefault,
-                    boolean mainThread, Set<String> modes, Where where) implements Part {
+                    boolean mainThread, Set<String> modes, Where where, boolean isStatic) implements Part {
+
+        /** An instance method. */
+        public Provider(String configuration, String method, Type returns, List<Param> params, boolean isDefault,
+                        boolean mainThread, Set<String> modes, Where where) {
+            this(configuration, method, returns, params, isDefault, mainThread, modes, where, false);
+        }
 
         public Provider {
             Objects.requireNonNull(configuration, "configuration");
@@ -131,11 +138,21 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
      * @param request what it runs on (a destination: what it writes)
      * @param reply   what it answers with, or {@code null}
      * @param fields  its instance fields, held to what a parameter would be: a job keeps no state of its own
+     * @param lane    the named job lane it runs on, or {@link #SHARED_LANE}
      */
     record Job(Type type, Kind job, Type request, Type reply, List<Param> params, List<Param> fields,
-               List<Hook> hooks, Set<String> modes, Where where) implements Part {
+               List<Hook> hooks, Set<String> modes, Where where, String lane) implements Part {
 
         public enum Kind { JOB, SOURCE, DESTINATION }
+
+        /** The shared job lane, as {@code Job.SHARED_LANE}. */
+        public static final String SHARED_LANE = "<jobs>";
+
+        /** On the shared job lane. */
+        public Job(Type type, Kind job, Type request, Type reply, List<Param> params, List<Param> fields,
+                   List<Hook> hooks, Set<String> modes, Where where) {
+            this(type, job, request, reply, params, fields, hooks, modes, where, SHARED_LANE);
+        }
 
         public Job {
             Objects.requireNonNull(type, "type");
@@ -144,6 +161,7 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
             params = List.copyOf(params);
             fields = List.copyOf(fields);
             hooks = List.copyOf(hooks);
+            Objects.requireNonNull(lane, "lane");
             modes = Set.copyOf(modes);
             Objects.requireNonNull(where, "where");
         }
@@ -167,12 +185,21 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
      * A {@code @Daemon}: one thread for the life of its runtime, a mailbox drained in arrival order (plan §2.4).
      *
      * @param mainThread {@code @MainThread}: the host runs its mailbox on the main thread (plan §2.3)
+     * @param id         its name in the runtime: its thread is {@code vexel-daemon-<id>}
      */
     record Daemon(Type type, boolean mainThread, List<Param> params, List<Mailbox> mailboxes, List<Bound> bound,
-                  List<Hook> hooks, Set<String> modes, Where where) implements Part {
+                  List<Hook> hooks, Set<String> modes, Where where, String id) implements Part {
+
+        /** Named as {@code @Daemon} names one by default: its class's simple name in lower case. */
+        public Daemon(Type type, boolean mainThread, List<Param> params, List<Mailbox> mailboxes, List<Bound> bound,
+                      List<Hook> hooks, Set<String> modes, Where where) {
+            this(type, mainThread, params, mailboxes, bound, hooks, modes, where,
+                    type.simple().toLowerCase(java.util.Locale.ROOT));
+        }
 
         public Daemon {
             Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(id, "id");
             params = List.copyOf(params);
             mailboxes = List.copyOf(mailboxes);
             bound = List.copyOf(bound);

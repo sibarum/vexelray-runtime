@@ -2,7 +2,6 @@ package dev.vexelray.runtime.host.sample;
 
 import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.core.Launch;
-import dev.vexelray.runtime.core.Wiring;
 import dev.vexelray.runtime.model.Channel;
 import dev.vexelray.runtime.model.Environment;
 import dev.vexelray.runtime.model.Generator;
@@ -23,9 +22,6 @@ import javax.tools.ToolProvider;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Method;
-import java.net.URL;
-import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -83,16 +79,16 @@ final class GeneratedWiringTest {
                 .value(Value.wire(put, false, true))
                 .value(Value.wire(stored, false, false))
                 .value(Value.closeable(journal))
-                .part(new Part.Daemon(t("Store"), false,
-                        List.of(Param.of("journal", journal).asLocal(), Param.of("stored", sender(stored))),
-                        List.of(Mailbox.of("put", put)), List.of(),
-                        List.of(Hook.of("started", "open"), Hook.of("stopping", "flush")), Set.of(), Where.named("Store")))
                 .part(new Part.Component(t("Counter"), Part.Component.DEFAULT_LANE, false, List.of(),
                         List.of(Param.of("counted", sender(counted))),
                         List.of(Mailbox.of("stored", stored), Mailbox.of("shouted", shouted)), List.of(), List.of(),
                         Set.of(), Where.named("Counter")))
                 .part(new Part.Job(t("Shouter"), Part.Job.Kind.JOB, shout, shouted, List.of(), List.of(), List.of(),
                         Set.of(), Where.named("Shouter")))
+                .part(new Part.Daemon(t("Store"), false,
+                        List.of(Param.of("journal", journal).asLocal(), Param.of("stored", sender(stored))),
+                        List.of(Mailbox.of("put", put)), List.of(),
+                        List.of(Hook.of("started", "open"), Hook.of("stopping", "flush")), Set.of(), Where.named("Store")))
                 .part(recipe("greeting", greeting, Set.of(),
                         Param.of("text", Type.of("java.lang.String")).setting("sample.greeting", "hello")))
                 .part(recipe("left", piece, Set.of()))
@@ -115,23 +111,39 @@ final class GeneratedWiringTest {
         return result.source();
     }
 
-    @Test
-    void theGeneratedWiringIsTheGoldenOne() throws IOException {
-        String actual = generate();
-        String golden;
+    static String golden() throws IOException {
         try (InputStream in = GeneratedWiringTest.class.getResourceAsStream(GOLDEN)) {
-            golden = in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
+            return in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
         }
-        if (!actual.equals(golden)) {
-            Path out = Paths.get("target", GOLDEN + ".actual");
+    }
+
+    static void matchesGolden(String actual, String what) throws IOException {
+        if (!actual.replace("\r\n", "\n").equals(golden())) {
+            Path out = Paths.get("target", GOLDEN + "." + what);
             Files.writeString(out, actual);
-            fail("the generated wiring differs from " + GOLDEN + " (or it is missing); what was generated is in "
+            fail("the wiring " + what + " differs from " + GOLDEN + " (or it is missing); it is in "
                     + out.toAbsolutePath() + ". If the change is meant, copy it over the golden file");
         }
     }
 
+    /** The hand-written model generates the golden wiring: the model is the contract. */
     @Test
-    void theGeneratedWiringCompilesAndRuns(@TempDir Path dir) throws Exception {
+    void theModelGeneratesTheGoldenWiring() throws IOException {
+        matchesGolden(generate(), "from-model");
+    }
+
+    /** The annotated sample, compiled by the build with the processor, generates the same golden wiring. */
+    @Test
+    void theAnnotationProcessorGeneratesTheGoldenWiring() throws IOException {
+        Path generated = Paths.get("target", "generated-test-sources", "test-annotations", "dev", "vexelray", "runtime",
+                "host", "sample", "SampleWiring.java");
+        assertTrue(Files.exists(generated), "the build did not run the processor over the sample: " + generated);
+        matchesGolden(Files.readString(generated), "from-processor");
+    }
+
+    /** The golden wiring is clean under every lint, so an application's -Werror build takes it. */
+    @Test
+    void theGeneratedWiringCompilesWithoutAWarning(@TempDir Path dir) throws Exception {
         Path source = dir.resolve("src/dev/vexelray/runtime/host/sample/SampleWiring.java");
         Files.createDirectories(source.getParent());
         Files.writeString(source, generate());
@@ -139,58 +151,49 @@ final class GeneratedWiringTest {
         JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
         ByteArrayOutputStream errors = new ByteArrayOutputStream();
         int status = javac.run(null, null, errors, "-classpath", System.getProperty("java.class.path"),
-                "-d", classes.toString(), "-Xlint:all", "-Werror", source.toString());
+                "-proc:none", "-d", classes.toString(), "-Xlint:all", "-Werror", source.toString());
         assertEquals(0, status, errors.toString(StandardCharsets.UTF_8));
-
-        try (URLClassLoader loader = new URLClassLoader(new URL[] {classes.toUri().toURL()},
-                GeneratedWiringTest.class.getClassLoader())) {
-            Class<?> type = loader.loadClass(WIRING);
-            var constructor = type.getDeclaredConstructor();
-            constructor.setAccessible(true);
-            Wiring wiring = (Wiring) constructor.newInstance();
-            assertEquals(Set.of("sample.greeting"), wiring.info().settingKeys());
-
-            Host host = new Host(Launch.parse(new String[] {"--sample.greeting=hi"}, "sample",
-                    wiring.info().settingKeys()), wiring.info());
-            CountDownLatch counted = new CountDownLatch(1);
-            CountDownLatch shouted = new CountDownLatch(1);
-            host.bus().subscribe(Counted.TOPIC, c -> counted.countDown());
-            host.bus().subscribe(Shouted.TOPIC, s -> shouted.countDown());
-            Journal journal;
-            Counter counter;
-            try {
-                wiring.config(host);
-                wiring.run(host);
-                host.start();
-                journal = (Journal) accessor(type, "journal").invoke(wiring);
-                counter = (Counter) accessor(type, "counter").invoke(wiring);
-                assertEquals(new Shelf(List.of("left", "right")), accessor(type, "shelf").invoke(wiring));
-                assertEquals(new Banner("HI"), accessor(type, "banner").invoke(wiring));
-
-                host.senders().to(Put.TOPIC).send(new Put("k1", "first line"));
-                host.senders().to(Shout.TOPIC).send(new Shout("hey"));
-                assertTrue(counted.await(5, TimeUnit.SECONDS), "the counter heard what the store stored");
-                assertTrue(shouted.await(5, TimeUnit.SECONDS), "the job answered");
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                while (counter.lastShout() == null && System.nanoTime() < deadline) {
-                    Thread.onSpinWait();
-                }
-            } finally {
-                host.close();
-            }
-            assertNotNull(counter);
-            assertEquals("HEY!", counter.lastShout());
-            List<String> lines = journal.lines();
-            assertEquals("announce hi", lines.get(0));
-            assertTrue(lines.get(1).startsWith("open on "), lines.toString());
-            assertEquals(List.of("first line", "flush"), lines.subList(2, lines.size()));
-            assertTrue(journal.closed(), "the disposer closed the journal");
-        }
     }
 
-    private static Method accessor(Class<?> type, String name) throws NoSuchMethodException {
-        Method m = type.getDeclaredMethod(name);
-        m.setAccessible(true);
-        return m;
+    /** The wiring the build generated runs the sample on a real host. */
+    @Test
+    void theGeneratedWiringRuns() throws Exception {
+        SampleWiring wiring = new SampleWiring();
+        assertEquals(Set.of("sample.greeting"), wiring.info().settingKeys());
+        Host host = new Host(Launch.parse(new String[] {"--sample.greeting=hi"}, "sample",
+                wiring.info().settingKeys()), wiring.info());
+        CountDownLatch counted = new CountDownLatch(1);
+        CountDownLatch shouted = new CountDownLatch(1);
+        host.bus().subscribe(Counted.TOPIC, c -> counted.countDown());
+        host.bus().subscribe(Shouted.TOPIC, s -> shouted.countDown());
+        Journal journal;
+        Counter counter;
+        try {
+            wiring.config(host);
+            wiring.run(host);
+            host.start();
+            journal = wiring.journal();
+            counter = wiring.counter();
+            assertEquals(new Shelf(List.of("left", "right")), wiring.shelf());
+            assertEquals(new Banner("HI"), wiring.banner());
+
+            host.senders().to(Put.TOPIC).send(new Put("k1", "first line"));
+            host.senders().to(Shout.TOPIC).send(new Shout("hey"));
+            assertTrue(counted.await(5, TimeUnit.SECONDS), "the counter heard what the store stored");
+            assertTrue(shouted.await(5, TimeUnit.SECONDS), "the job answered");
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (counter.lastShout() == null && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+        } finally {
+            host.close();
+        }
+        assertNotNull(counter);
+        assertEquals("HEY!", counter.lastShout());
+        List<String> lines = journal.lines();
+        assertEquals("announce hi", lines.get(0));
+        assertEquals("open on vexel-daemon-store", lines.get(1));
+        assertEquals(List.of("first line", "flush"), lines.subList(2, lines.size()));
+        assertTrue(journal.closed(), "the disposer closed the journal");
     }
 }

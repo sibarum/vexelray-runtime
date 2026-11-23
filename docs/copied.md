@@ -26,7 +26,7 @@ These are mechanical and are not repeated per file:
 | File | Source | Departs |
 |---|---|---|
 | `All`, `Closer`, `Component`, `ConditionalOnType`, `Destination`, `Hears`, `MainThread`, `Provides`, `Publishes`, `Setting`, `Source`, `Stability`, `Subscribe`, `Withers` | `-api` | Repackaged only. `MainThread`'s javadoc still states the GUI's refusal (T7.1); R2 rewrites it as the profile's flag. |
-| `Configuration`, `package-info` | `-api` | Links point at `@VexelRuntime`; `package-info` says "hook registrations" where it said "a frame-stage array". |
+| `Configuration`, `package-info` | `-api` | Links point at `@VexelRuntime`; `package-info` says "hook registrations" where it said "a frame-stage array". `Configuration` gains `daemons()`, beside `components()`. |
 | `Default` | `-api` | Says "run mode" where it linked `RunMode`. |
 | `OnMode` | `-api` | `RunMode[] value()` → `String[] value()`, checked against `Profile.modes()` (plan §3.3, option a). |
 | `Job` | `-api` | `lane()` added, for named job lanes (components.md §14, question 2). |
@@ -34,6 +34,7 @@ These are mechanical and are not repeated per file:
 | *Not copied:* `RunMode`, `VexelApp`, `Draw`, `BeforeFrame`, `FrameStage` | | GUI (plan §1.1). |
 | *New:* `VexelRuntime`, `Daemon`, `Superseded`, `Hook`, `Started`, `Stopping`, `Stopped` | | Proposed for R2's ruling (Q10, Q11). `VexelRuntime` mirrors `@VexelApp`'s `name`/`formerNames`/`starters`. |
 | *New:* `Bindable`, `Owned`, `Live`, `Derive`, `Changed` | | Bindings plan §2, drafts for ruling (BQ8 on the names). |
+| *New:* `Local`, `Deadline`, `IdempotencyKey` | | Clean-slate plan §2.5's spellings, drafts for ruling (Q16), so the processor has something to read. |
 
 ## `vexelray-runtime-core`
 
@@ -71,7 +72,7 @@ rewrite that keeps its source's rules and messages. **Source commit:** `vexelray
 | `Resolution` | `-processor` `Graph` | Reads the model. Modes, roots and refusals are the `Environment`'s, not `RunMode`'s and `Framework`'s; the runtime's refusals (`Environment.RUNTIME_REFUSED`) name the runtime's `Senders`, `Lanes` and `Disposer`, and executors by name only (no assignability without javac). `ComputeQueue` (T3.1) and the `Shell` refusal are the GUI's, left for its profile. A recipe may take a main-thread value when it is `@MainThread` itself (plan §2.3's one-direction rule; `Graph` refused it outright, under T7.1). New: daemons (no part, no inbox, portable or local injection, one `@MainThread` daemon), lifecycle hooks (§2.9), and `@OnMode` spelling (§3.3 (a)). |
 | `Network` | `-processor` `Channels` | Reads the model. The close hearers (`CloseRequested`) and the widget package are the GUI's, left for its profile. New: the portability rules on payloads (§2.5) and the binding rules (bindings plan §4.1). |
 | `Planner` | `-processor` `Generator` | The decision half: what is built, in which phase and modes, in which order, from what. Phases are names compared by index. |
-| `Generator` | `-processor` `Generator` | The writing half, over a `Plan`, returning the source instead of writing through a `Filer`. The GUI's members (window, build bill, bus graph text, close and answer hearers, icon, views, draws) are left for its profile. Daemons are new. A recipe answering null is passed on, guarded, but not reported (`Absences` is not called yet). A recipe is called on its configuration's instance even when it is static. Destinations and bound state are refused by name until the model carries what they need. |
+| `Generator` | `-processor` `Generator` | The writing half, over a `Plan`, returning the source instead of writing through a `Filer`. The GUI's members (window, build bill, bus graph text, close and answer hearers, icon, views, draws) are left for its profile. Daemons are new. A recipe answering null is passed on, guarded, but not reported (`Absences` is not called yet). `topics()` is sorted by name, so two front ends meeting channels in different orders write the same wiring. Destinations and bound state are refused by name until the model carries what they need. |
 | *New:* `Model`, `Environment`, `Part`, `Param`, `Type`, `Value`, `Channel`, `Mailbox`, `Hook`, `Bound`, `Plan`, `Problem`, `Rule`, `Where` | | The model's data, its outcome, and a profile's rule over it. |
 
 ## `vexelray-runtime-spi`
@@ -81,6 +82,13 @@ them). `Check` stays as the javac half of the split, for what only a Java body s
 
 ## Not copied yet
 
-The processor's front-end classes (`Declarations`, `Topics`, `Mirrors`, `Report`, `Unresolved`, `RecordWithers`,
-`BuildBill`, the generic halves of `StepCheck` and `Shareable`) and their tests: they read javac, so they land with the
-annotation processor, which builds the model.
+From the processor: `Declarations`' shape checks beyond the few `Reader` makes, `Unresolved` (a missing type), `Report`,
+`RecordWithers`, `BuildBill`, and the generic halves of `StepCheck` (the Java-body checks) and `Shareable` (deep
+immutability), with their tests.
+
+## `vexelray-runtime-processor`
+
+| File | Source | Departs |
+|---|---|---|
+| `Reader` | `-processor` `Graph`, `Declarations`, `Channels`, `Topics`, `Mirrors` (their reading halves) | A rewrite: declarations become the model, and the reader refuses only what is about how a declaration was written (one constructor, a `@Subscribe` of one parameter, a hook taking nothing). Parts and configurations are read in name order, since a round's order is javac's. A channel's kind is read from its initializer's `Topic.state`/`Topic.edge` through `Trees`, as `Channels.kindWritten` did; one with no source to read is an edge. Deep immutability is a declaration's own fields only (`Shareable` is not ported). Destinations and bound state are refused by name. |
+| `RuntimeProcessor` | `-processor` `VexelProcessor` | The round logic only: entries chosen through `Profiles`, the whole program checked in the round its entry is seen, a library at the last round. No GUI vocabulary, no body checks (`StepCheck`), no build bill. |

@@ -25,8 +25,9 @@ import java.lang.annotation.Target;
  * <p>Selects the headless profile: the processor runs the profile whose entry the compilation uses (plan §2.1). A
  * spawned runtime's parent names the generated {@code <Name>Wiring} beside this class (plan §2.6).
  *
- * <p><b>Not yet checked or generated.</b> {@code vexelray-runtime-processor} does not read it yet (R3); until then a
- * runtime's wiring is hand-written, which the {@code Wiring} base allows.
+ * <p><b>Checked and generated</b> (R3). {@code vexelray-runtime-processor} reads the compilation holding this, its
+ * starters and the parts they list into the wiring model, checks it, and writes {@code <Entry>Wiring} beside this
+ * class. A hand-written wiring is still allowed, as the {@code Wiring} base says.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.CLASS)

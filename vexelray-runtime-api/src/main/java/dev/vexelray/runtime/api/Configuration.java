@@ -59,4 +59,10 @@ public @interface Configuration {
      * is both a source and a destination is listed here, and found there too.
      */
     Class<?>[] destinations() default {};
+
+    /**
+     * The {@link Daemon} classes this configuration brings, by class literal: as {@link #components()}, needed only for
+     * one compiled in another module than the {@link VexelRuntime}'s.
+     */
+    Class<?>[] daemons() default {};
 }
