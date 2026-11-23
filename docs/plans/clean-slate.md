@@ -1,7 +1,6 @@
 # `vexelray-runtime`: the runtime model, clean slate
 
-Status: **R0 and most of R1 built; parts of R2–R4's runtime half drafted; R3's wiring model built** (2026-11-21, §4.0 has
-the detail). The author chose the repository name and ruled on `@Daemon` and the runtime model, and chose a clean-slate design over an
+Status: **R0 and most of R1 built; R2 drafted for ruling; R3 and R4 built** (2026-11-23, §4.0 has the detail). The author chose the repository name and ruled on `@Daemon` and the runtime model, and chose a clean-slate design over an
 in-place extraction, on 2026-11-17. Nothing in `vexelray-framework` has changed.
 
 The compile-time wiring in `vexelray-framework`, the `-api` vocabulary and the `-processor` that reads it, was written for a
@@ -559,7 +558,8 @@ exists, against the milestones below:
 | **R1** | `-core`'s copies with their tests (81 copied tests pass on `Host`); `docs/copied.md` | The processor's generic classes and their tests |
 | **R2** (drafts for ruling) | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)` | The design document and the author's ruling; `@MainThread`'s text; Q15, Q16 |
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime. **Later on 2026-11-21:** the generator (`Generator`, `GeneratorTest`), and a sample built through a hand-written model whose wiring is held to a golden file, compiled with `-Xlint:all -Werror`, and run on a real `Host` (`-host`'s `GeneratedWiringTest`: a daemon with hooks, a component, a job, `All<T>`, a setting, a session-only recipe, a closeable) . **2026-11-23:** the annotation processor (`RuntimeProcessor`, `Reader`): the sample, annotated, is compiled by `-host`'s build with the processor and generates the same golden wiring as the hand-built model, which then runs; each refusal is shown at its Java element (`RuntimeProcessorTest`, 14); static `@Provides`, named job lanes, `@Daemon(name)`; Q16's spellings drafted as `@Local`, `@Deadline`, `@IdempotencyKey` . **Later on 2026-11-23:** destinations (at start, or a connection per key, reading too when also a `@Source`), a source's `run(request, closer)` and `stop`, `Absences` for a recipe answering null; `-testing` (`Compilation`, `Golden`, `ProfileTableTest`, `Models`), which the processor's, the sample's and the headless table tests now use; `-acceptance`'s greeter, compiled by the processor, run as a JVM program and, with `-Pnative`, as a 15 MB native binary built in 21 s with no reachability config, both by test | Bound state (bindings B2); the Java-body checks (`StepCheck`) and deep immutability (`Shareable`), which are R1's copies not yet made; `vexelray-build` stamping |
-| **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9), all from hand-written wirings | Committing the atchung change (uncommitted on its `develop` at the time of writing); the drain cap (Q20: today a busy daemon drains batch after batch, unpaced); the processor's daemon checks; the SIGTERM/Ctrl+C test in a real process; native |
+| **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9). **2026-11-23:** Q20's pacing (`Pacing`: the frame gap with its two parks, a batch limit on atchung's new `Pump.drain(max)`, back to back as the opt-out), shown by `DaemonPacingTest` (a lone message at once, a storm a batch a frame, a batch limit in order, a ping-pong paced to the frame and spinning without it); the watchdog's per-daemon timeouts (`stall`, `busy`) and its heartbeat; `@Daemon(frame, batch, stall, busy)`, read by the processor and written into the daemon's declaration; the model refuses a misspelt pace and an unbounded mailbox on a daemon, and reports each loop of topics between daemons, refusing one that nothing paces; `-acceptance`'s greeter grows a journal daemon (a file opened while starting, flushed while stopping) and a listener on a loopback socket built from the journal's own file, and its tests check, on the JVM and as a native binary with empty reachability config, that it starts its daemons, answers on its socket, logs the watchdog's heartbeat, and on Ctrl+C (SIGTERM elsewhere) runs the stopping hooks in reverse order and exits 130 | The shared frame clock and staggered frames (Q20's item 1: each daemon has its own clock); the static analysis past loops (what each loop writes, and conflicting writes, Q20's item 5); the SIGTERM run on Linux, which the tests do but this machine cannot |
+
 
 #### What building the model decided (2026-11-21), for ruling
 
@@ -606,11 +606,40 @@ depends on it.
 - **`-testing` depends on `-spi`, not `-processor`** (§3.1 said `-processor`): its harness compiles with whatever
   processors are on the class path, or those a test names. So `-processor`'s own tests use it without a cycle, and a
   profile's tests get its processor with no change here.
-- **The acceptance runtime runs until it is ended.** No message asks a headless runtime to stop, and an orderly close
-  on a signal is R4's acceptance, so the acceptance tests wait for the lines they expect and end the process. The
-  native run prints no `greeter started` log line where the JVM run does: logging under native-image is to look at.
+- **The acceptance runtime is stopped as an operator stops it** (R4): SIGTERM, or Ctrl+C on Windows, sent by the test.
+  On Windows a test helper (`CtrlC`, through the foreign function API) launches the runtime with Ctrl+C enabled, since
+  a process started by a build tool or an agent may pass on Ctrl+C disabled, and a terminal does not; it then joins
+  the runtime's console and presses Ctrl+C there. The native binary needs `--install-exit-handlers` for its shutdown
+  hooks to run on a signal. Its missing `greeter started` line was probe's logging, not native-image: a native
+  binary is a release run to probe, whose console shows WARN and above, so the tests pass `-Dlog.console=info`.
 - **`@Daemon` names its daemon**: the thread is `vexel-daemon-<name>`, the class's simple name in lower case by
   default, as `@Daemon`'s javadoc says. The first golden wiring used the qualified class name.
+
+#### What building R4 decided (2026-11-23), for ruling
+
+- **The pacing is a record, `Pacing(frame, batch, stall, busy)`**, one shared default per runtime
+  (`Daemons.pacing()`, set from `vexelray.daemons.frame`, `.batch`, `.stall`, `.busy`) that each `@Daemon` changes
+  per attribute. On `@Daemon` a duration is a string, a whole number and a unit (`"5ms"`, `"2s"`), since an
+  annotation cannot hold a `Duration`; `Daemon.BACK_TO_BACK` is `"0"`, `Daemon.MAILBOXES` is `-1`, `Daemon.SHARED`
+  (`0`) keeps the shared batch. The processor checks the spelling. Q20 asked for an API that "looks very pro": this
+  is the first draft of it.
+- **The headless defaults**: a 30 Hz frame (ruled), no batch limit beyond the mailboxes (ruled), a stall of 10 s (the
+  lanes' threshold) and busy of 30 s (new). A heartbeat every 60 s (`vexelray.watchdog.heartbeat`), at INFO.
+- **Each daemon has its own clock**: its next frame is one frame after its last batch began. Q20 also allows a
+  shared clock, staggered or sequential; none is built, since no runtime needs one yet.
+- **A daemon's busy run is "found work at every frame"**. In a ping-pong one side may find its answer only after its
+  own frame and so park on its mailbox each time; the other side is the one reported. One report finds the loop.
+- **A stall is a batch that runs too long**, measured from its first delivery, not from the drain, so a daemon parked
+  on an empty mailbox is never a stall. Both are reported as `Stalled` lanes named `daemon <name>` and
+  `daemon <name> (busy every frame)`, and the headless host logs each at WARN.
+- **"Unbounded" is a capacity below zero or `Integer.MAX_VALUE`**, since `@Subscribe` has no unbounded spelling;
+  zero is still the default (64).
+- **Loops between daemons are said as notes**, once per loop (the shortest through its first daemon), and refused only
+  when every daemon on the loop runs back to back. Only a daemon's `Sender` and another daemon's mailbox make an edge:
+  components, jobs and sources are not in the loop yet.
+- **`Pump.drain(max)` is an ordered pump's only**: a plain pump drains mailbox by mailbox, and a limit there would
+  starve the later mailboxes. What a limited drain leaves is the next drain's, first, and still counts for
+  `hasQueued`. tactroller's suite passes on it.
 
 ### 4.1 Building `vexelray-runtime`
 

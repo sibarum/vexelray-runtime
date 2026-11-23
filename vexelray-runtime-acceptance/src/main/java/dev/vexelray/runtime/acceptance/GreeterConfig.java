@@ -31,6 +31,11 @@ public final class GreeterConfig {
     }
 
     @Provides
+    public JournalFile journal(@Setting(value = "greeter.journal", def = "greeter.journal") String path) {
+        return new JournalFile(java.nio.file.Path.of(path));
+    }
+
+    @Provides
     @OnMode("session")
     public Banner banner(Greeting greeting) {
         return new Banner(greeting.text().toUpperCase());

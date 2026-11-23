@@ -230,15 +230,22 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
      *
      * @param mainThread {@code @MainThread}: the host runs its mailbox on the main thread (plan §2.3)
      * @param id         its name in the runtime: its thread is {@code vexel-daemon-<id>}
+     * @param pace       how it is paced, as its {@code @Daemon} changes the runtime's shared pacing (Q20)
      */
     record Daemon(Type type, boolean mainThread, List<Param> params, List<Mailbox> mailboxes, List<Bound> bound,
-                  List<Hook> hooks, Set<String> modes, Where where, String id) implements Part {
+                  List<Hook> hooks, Set<String> modes, Where where, String id, Pace pace) implements Part {
 
         /** Named as {@code @Daemon} names one by default: its class's simple name in lower case. */
         public Daemon(Type type, boolean mainThread, List<Param> params, List<Mailbox> mailboxes, List<Bound> bound,
                       List<Hook> hooks, Set<String> modes, Where where) {
             this(type, mainThread, params, mailboxes, bound, hooks, modes, where,
                     type.simple().toLowerCase(java.util.Locale.ROOT));
+        }
+
+        /** Paced by the runtime's shared pacing. */
+        public Daemon(Type type, boolean mainThread, List<Param> params, List<Mailbox> mailboxes, List<Bound> bound,
+                      List<Hook> hooks, Set<String> modes, Where where, String id) {
+            this(type, mainThread, params, mailboxes, bound, hooks, modes, where, id, Pace.SHARED);
         }
 
         public Daemon {
@@ -250,6 +257,12 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
             hooks = List.copyOf(hooks);
             modes = Set.copyOf(modes);
             Objects.requireNonNull(where, "where");
+            Objects.requireNonNull(pace, "pace");
+        }
+
+        /** This daemon, paced so. */
+        public Daemon paced(Pace pace) {
+            return new Daemon(type, mainThread, params, mailboxes, bound, hooks, modes, where, id, pace);
         }
 
         @Override
@@ -260,6 +273,34 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
         @Override
         public String kind() {
             return "@Daemon";
+        }
+
+        /**
+         * What a {@code @Daemon} changes of the runtime's shared pacing, as written: a duration is a whole number and a
+         * unit ({@code "50ms"}), {@code "0"} for a frame of none (back to back); empty keeps the shared one. A batch of
+         * {@link #SHARED_BATCH} keeps the shared one, {@link #MAILBOXES} is no limit beyond the mailboxes.
+         */
+        public record Pace(String frame, int batch, String stall, String busy) {
+
+            /** A batch that keeps the shared pacing's. */
+            public static final int SHARED_BATCH = 0;
+
+            /** A batch of no limit beyond what the daemon's mailboxes hold. */
+            public static final int MAILBOXES = -1;
+
+            /** Nothing changed: the shared pacing. */
+            public static final Pace SHARED = new Pace("", SHARED_BATCH, "", "");
+
+            public Pace {
+                Objects.requireNonNull(frame, "frame");
+                Objects.requireNonNull(stall, "stall");
+                Objects.requireNonNull(busy, "busy");
+            }
+
+            /** Whether it takes its batches back to back, with no frame between. */
+            public boolean backToBack() {
+                return frame.equals("0");
+            }
         }
     }
 }

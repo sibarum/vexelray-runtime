@@ -302,8 +302,9 @@ public final class Generator {
         String field = fields.get(p);
         String daemon = p instanceof Part.Daemon ? field + "Daemon" : null;
         if (daemon != null) {
+            Part.Daemon d = (Part.Daemon) p;
             src.append(indent).append(DAEMONS).append(".Daemon ").append(daemon).append(" = host.daemons().daemon(")
-                    .append(literal(((Part.Daemon) p).id())).append(", ").append(((Part.Daemon) p).mainThread())
+                    .append(literal(d.id())).append(", ").append(d.mainThread()).append(pacing(d.pace()))
                     .append(");\n");
         }
         StringBuilder args = new StringBuilder();
@@ -518,6 +519,30 @@ public final class Generator {
 
     static String decapitalize(String s) {
         return s.isEmpty() ? s : Character.toLowerCase(s.charAt(0)) + s.substring(1);
+    }
+
+    /**
+     * The third argument of a daemon's declaration when its {@code @Daemon} changes the shared pacing: the shared one,
+     * with each change; nothing when it changes none, so the two-argument call stands.
+     */
+    static String pacing(Part.Daemon.Pace pace) {
+        if (pace.equals(Part.Daemon.Pace.SHARED)) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(", host.daemons().pacing()");
+        if (!pace.frame().isEmpty()) {
+            out.append(".frame(").append(literal(pace.frame())).append(')');
+        }
+        if (pace.batch() != Part.Daemon.Pace.SHARED_BATCH) {
+            out.append(".batch(").append(pace.batch()).append(')');
+        }
+        if (!pace.stall().isEmpty()) {
+            out.append(".stall(").append(literal(pace.stall())).append(')');
+        }
+        if (!pace.busy().isEmpty()) {
+            out.append(".busy(").append(literal(pace.busy())).append(')');
+        }
+        return out.toString();
     }
 
     static String literal(String s) {

@@ -41,8 +41,20 @@ import java.lang.annotation.Target;
  * <p><b>One class is one kind.</b> Not with {@link Source}, {@link Destination}, {@link Component}, {@link Job} or
  * {@link View} on the same class.
  *
- * <p><b>Runtime half built, processor half not yet.</b> {@code Daemons} in {@code vexelray-runtime-core} runs a
- * daemon and its hooks from a hand-written wiring. The processor's checks and generation are R4.
+ * <p><b>Pacing</b> (clean-slate plan Q20). After each batch a daemon parks until its next frame, so what arrives while
+ * it works waits for that frame; a daemon that had a quiet frame hears a message at once. A storm is taken a batch a
+ * frame, and two daemons answering each other forever answer once a frame each. The runtime has a shared pacing (a 30 Hz
+ * frame headless); {@link #frame}, {@link #batch}, {@link #stall} and {@link #busy} change it for one daemon. The fast
+ * daemons are the ones that say so:
+ *
+ * <pre>{@code
+ * @Daemon(frame = "5ms", batch = 256)          // a replica under write load
+ * @Daemon(frame = Daemon.BACK_TO_BACK)         // the next batch at once, as before Q20
+ * }</pre>
+ *
+ * <p><b>Checked.</b> Each duration's spelling; a batch of at least one or {@link #MAILBOXES}; every mailbox bounded
+ * (a batch is at most what they hold); and loops of topics between daemons, each said once, and refused when every
+ * daemon on it runs back to back.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.CLASS)
@@ -55,4 +67,35 @@ public @interface Daemon {
      * {@code -}.
      */
     String name() default "";
+
+    /** A {@link #frame} of none: the next batch is taken at once. */
+    String BACK_TO_BACK = "0";
+
+    /** A {@link #batch} that keeps the runtime's shared one. */
+    int SHARED = 0;
+
+    /** A {@link #batch} of no limit beyond what the daemon's mailboxes hold, which is finite. */
+    int MAILBOXES = -1;
+
+    /**
+     * How long after a batch begins the daemon takes its next: a whole number and a unit ({@code "50ms"}, {@code "2s"};
+     * units {@code ns}, {@code us}, {@code ms}, {@code s}, {@code m}), or {@link #BACK_TO_BACK}. Empty keeps the
+     * runtime's.
+     */
+    String frame() default "";
+
+    /**
+     * The most deliveries one batch takes; what is left is the next frame's, first, still in arrival order.
+     * {@link #MAILBOXES} for no limit beyond the mailboxes, {@link #SHARED} for the runtime's.
+     */
+    int batch() default SHARED;
+
+    /** How long one batch may run before the watchdog reports the daemon, as {@link #frame} is written. */
+    String stall() default "";
+
+    /**
+     * How long the daemon may find work waiting at every frame before the watchdog reports it: a paced loop is found,
+     * not silently tolerated. Written as {@link #frame} is.
+     */
+    String busy() default "";
 }

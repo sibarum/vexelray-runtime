@@ -39,6 +39,6 @@ public final class Printer {
 
     @Stopping
     public void stopping() {
-        System.out.println("stopping");
+        System.out.println("stopping printer");
     }
 }

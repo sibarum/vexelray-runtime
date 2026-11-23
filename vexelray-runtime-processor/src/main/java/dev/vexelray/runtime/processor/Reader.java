@@ -188,9 +188,14 @@ final class Reader {
         }
         List<Param> params = params(constructor);
         if (has(type, DAEMON)) {
-            String id = string(find(type, DAEMON), "name");
+            AnnotationMirror daemon = find(type, DAEMON);
+            String id = string(daemon, "name");
+            Object batch = value(daemon, "batch");
+            Part.Daemon.Pace pace = new Part.Daemon.Pace(string(daemon, "frame"),
+                    batch == null ? Part.Daemon.Pace.SHARED_BATCH : (Integer) batch, string(daemon, "stall"),
+                    string(daemon, "busy"));
             return new Part.Daemon(t, has(type, MAIN_THREAD), params, mailboxes(type), List.of(), hooks(type), modes,
-                    where, id.isEmpty() ? simple(type).toLowerCase(Locale.ROOT) : id);
+                    where, id.isEmpty() ? simple(type).toLowerCase(Locale.ROOT) : id, pace);
         }
         if (has(type, DESTINATION)) {
             return destination(type, t, params, modes, where);

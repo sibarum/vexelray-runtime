@@ -40,7 +40,8 @@ These are mechanical and are not repeated per file:
 
 | File | Source | Departs |
 |---|---|---|
-| `Watchdog`, `Timer`, `Disposer`, `Stalled`, `MainThreadBeat`, `WakeSource` | `-core` | Repackaged only. |
+| `Timer`, `Disposer`, `Stalled`, `MainThreadBeat`, `WakeSource` | `-core` | Repackaged only. |
+| `Watchdog` | `-core` | `watch(stalls, shortest)`: more to watch than the lanes, each by its own timeouts (a runtime's daemons, plan Q20); `heartbeat(every)`, a line in the log saying it is looking and what is stalled. |
 | `Lanes` | `-core` | `jobs(String lane)` added: a named job lane is a bounded pool of its own (cores threads, idle threads let go), its group under the job lane's, closed with the rest. |
 | `Ask`, `Answer` | `-core` | Links to `CloseRequested` became `{@code}` (Q5). |
 | `Launch` | `-core` | `RunMode` → `String mode`: `SESSION` (was `WINDOWED`) and `FIXED` (was `FRAMES`), plus a reserved `--mode=<name>` for a profile's other modes. |
@@ -54,7 +55,8 @@ These are mechanical and are not repeated per file:
 | `RuntimeInfo` | `-shell` `AppInfo` | `name`, `formerNames`, `settingKeys`; the window's title and size stay in `AppInfo`. |
 | `Diagnostics` | `vexelray` `vexelray-diagnostics` | `dropped`, `recorded`, `reset` only. |
 | *Not copied:* `Heard` | `-shell` | It is what `Frames` (the GUI's headless test runner) hands back; it belongs with `-testing`. |
-| *New:* `Lifecycle`, `Daemons` | | Plan §2.4, §2.9. `Daemons` flushes a daemon's bindings after each batch, at its opening and as the close begins. |
+| *New:* `Lifecycle`, `Daemons` | | Plan §2.4, §2.9. `Daemons` flushes a daemon's bindings after each batch, at its opening and as the close begins, and paces each daemon by its `Pacing` (Q20): a timed park after every batch, a batch limit, and what the watchdog asks of it (`stalled()`). |
+| *New:* `Pacing` | | Plan Q20: a daemon's frame, batch limit and watchdog timeouts. |
 | *New:* `Bindings`, `BindingGraph` | | Bindings plan B0. |
 
 Tests copied with their classes: `LanesTest`, `WatchdogTest`, `TimerTest`, `DisposerTest`, `LaunchTest` (modes as

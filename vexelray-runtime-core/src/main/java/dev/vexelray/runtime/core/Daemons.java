@@ -67,6 +67,23 @@ import java.util.regex.Pattern;
  * </ul>
  * An edge never supersedes its own topic's delivery: each edge is work of its own, and waits behind the one running.
  * Each ask is a lock or two on the pump and no allocation (atchung's {@code Pump.hasQueued}).
+ *
+ * <h2>Pacing</h2>
+ *
+ * <p>Each daemon has a {@link Pacing} (clean-slate plan Q20): the runtime's shared default ({@link #pacing()}), or its
+ * own. A daemon has two parks:
+ * <ol>
+ *   <li><b>After every batch, a timed park</b> until its next frame, whether the batch emptied the mailbox or hit the
+ *       batch limit. What arrives meanwhile waits for that frame.</li>
+ *   <li><b>At that frame</b>, if anything is queued it takes the next batch and parks on the timer again; if nothing is,
+ *       it <b>parks on its mailbox</b>, and a message wakes it at once.</li>
+ * </ol>
+ * So a lone message is heard at once, a storm a batch a frame, and two daemons answering each other forever answer once
+ * a frame each instead of spinning both threads. A batch is at most {@link Pacing#batch} deliveries; what is left is the
+ * next frame's, first. A daemon whose frame is {@link Pacing#BACK_TO_BACK} takes its next batch at once.
+ *
+ * <p>The watchdog asks {@link #stalled()}: a daemon whose batch has run longer than its {@link Pacing#stall}, or that
+ * has found work waiting at every frame for longer than its {@link Pacing#busy}, is reported.
  */
 @Stability(Stability.Level.EXPERIMENTAL)
 public final class Daemons implements AutoCloseable {
@@ -95,6 +112,7 @@ public final class Daemons implements AutoCloseable {
     private final List<Daemon> daemons = new ArrayList<>();
     private Daemon onMain;
     private boolean started;
+    private Pacing pacing = Pacing.HEADLESS;
 
     public Daemons(Atchung bus) {
         this(bus, STOP_BOUND);
@@ -105,19 +123,44 @@ public final class Daemons implements AutoCloseable {
         this.stopBound = Objects.requireNonNull(stopBound, "stopBound");
     }
 
+    /** The runtime's shared pacing: what a daemon declared without its own is paced by. */
+    public synchronized Pacing pacing() {
+        return pacing;
+    }
+
+    /**
+     * Set the shared pacing, before any daemon is declared: a host sets it from its settings.
+     *
+     * @throws IllegalStateException once a daemon is declared
+     */
+    public synchronized Daemons pacing(Pacing shared) {
+        if (!daemons.isEmpty()) {
+            throw new IllegalStateException("the shared pacing is set before the daemons are declared, which took it");
+        }
+        this.pacing = Objects.requireNonNull(shared, "shared");
+        return this;
+    }
+
     /** Declare a daemon with a thread of its own. */
     public Daemon daemon(String name) {
         return daemon(name, false);
     }
 
+    /** Declare a daemon, paced by the shared pacing. */
+    public Daemon daemon(String name, boolean mainThread) {
+        return daemon(name, mainThread, pacing());
+    }
+
     /**
      * Declare a daemon; {@code mainThread} for the one a headless runtime runs on its main thread instead of a thread of
-     * its own.
+     * its own, {@code pacing} its own (the generated call passes {@code pacing()} with what its {@code @Daemon}
+     * changes).
      *
      * @throws IllegalArgumentException for a name that is not one, or taken
      * @throws IllegalStateException    after {@link #start}, or for a second main-thread daemon
      */
-    public synchronized Daemon daemon(String name, boolean mainThread) {
+    public synchronized Daemon daemon(String name, boolean mainThread, Pacing pacing) {
+        Objects.requireNonNull(pacing, "pacing");
         if (started) {
             throw new IllegalStateException("daemon " + name + " declared after the daemons started: daemons are"
                     + " fixed when the wiring is built");
@@ -135,7 +178,7 @@ public final class Daemons implements AutoCloseable {
             throw new IllegalStateException("daemons " + onMain.name + " and " + name + " both want the main thread,"
                     + " and a runtime has one");
         }
-        Daemon d = new Daemon(name, bus.orderedPump(), mainThread);
+        Daemon d = new Daemon(name, bus.orderedPump(), mainThread, pacing);
         daemons.add(d);
         if (mainThread) {
             onMain = d;
@@ -177,6 +220,7 @@ public final class Daemons implements AutoCloseable {
         boolean stopKeyed = stop != null && stop.keyed();
         Subscription[] own = new Subscription[1];
         Subscriber<T> deliver = message -> {
+            daemon.delivering();
             Object key = state || stopKeyed ? topic.keyFor(message) : null;
             Superseded superseded = () -> daemon.now()
                     || (state && daemon.pump.hasQueued(own[0], key))
@@ -248,6 +292,38 @@ public final class Daemons implements AutoCloseable {
     /** Every daemon, in the order declared. */
     public synchronized List<Daemon> all() {
         return List.copyOf(daemons);
+    }
+
+    /**
+     * What the watchdog reports, by each daemon's own {@link Pacing}: a daemon whose batch has run longer than its
+     * {@code stall} ({@code "daemon <name>"}), or that has found work waiting at every frame for longer than its
+     * {@code busy} ({@code "daemon <name> (busy every frame)"}). Each stall's {@code delivery} names the batch, or the
+     * run of busy frames, so the watchdog says each once.
+     */
+    public List<Lanes.Stall> stalled() {
+        long now = System.nanoTime();
+        List<Lanes.Stall> found = new ArrayList<>(0);
+        for (Daemon d : all()) {
+            long batch = d.batchSince;
+            if (batch != Daemon.IDLE && now - batch >= d.pacing.stall().toNanos()) {
+                found.add(new Lanes.Stall("daemon " + d.name, now - batch, d.batches));
+            }
+            long busy = d.busySince;
+            if (busy != Daemon.IDLE && now - busy >= d.pacing.busy().toNanos()) {
+                found.add(new Lanes.Stall("daemon " + d.name + " (busy every frame)", now - busy, d.busyRuns));
+            }
+        }
+        return found;
+    }
+
+    /** The shortest of the watchdog's timeouts over every daemon, for how often it looks; zero with no daemons. */
+    public long shortestTimeoutNanos() {
+        long shortest = 0;
+        for (Daemon d : all()) {
+            long t = Math.min(d.pacing.stall().toNanos(), d.pacing.busy().toNanos());
+            shortest = shortest == 0 ? t : Math.min(shortest, t);
+        }
+        return shortest;
     }
 
     /** The daemon that runs on the main thread, or null. */
@@ -351,10 +427,25 @@ public final class Daemons implements AutoCloseable {
 
     /** One daemon: its name, its mailbox, and the thread that owns both. An executor for its hooks. */
     public static final class Daemon implements Executor, Superseded {
+        private static final long IDLE = Long.MIN_VALUE;
+        /** The next frame has not been set: the daemon parks on its mailbox, not on the timer. */
+        private static final long NO_FRAME = Long.MIN_VALUE;
+
         private final String name;
         private final Pump pump;
         private final boolean mainThread;
+        private final Pacing pacing;
         private final Cause.Source cause;
+        /** When the batch in progress began, or {@link #IDLE}. Written by its thread, read by the watchdog's. */
+        private volatile long batchSince = IDLE;
+        /** How many batches it has taken. */
+        private volatile long batches;
+        /** When its run of frames each with work waiting began, or {@link #IDLE}. */
+        private volatile long busySince = IDLE;
+        /** How many such runs it has had. */
+        private volatile long busyRuns;
+        /** When its timed park ends: a frame after its last batch began. Its thread only. */
+        private long nextFrame = NO_FRAME;
         private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
         private final Object gate = new Object();
         private volatile boolean open;
@@ -367,10 +458,11 @@ public final class Daemons implements AutoCloseable {
         /** Whether its bindings asked for a flush that no batch has given them yet. */
         private volatile boolean owed;
 
-        private Daemon(String name, Pump pump, boolean mainThread) {
+        private Daemon(String name, Pump pump, boolean mainThread, Pacing pacing) {
             this.name = name;
             this.pump = pump;
             this.mainThread = mainThread;
+            this.pacing = pacing;
             this.cause = Cause.source("daemon " + name, Cause.Kind.OTHER);
         }
 
@@ -390,6 +482,75 @@ public final class Daemons implements AutoCloseable {
         /** Its name: {@code vexel-daemon-<name>}'s. */
         public String name() {
             return name;
+        }
+
+        /** How it is paced. */
+        public Pacing pacing() {
+            return pacing;
+        }
+
+        /** How many batches it has taken. */
+        public long batches() {
+            return batches;
+        }
+
+        /** A delivery begins: the first of a batch marks the batch's beginning, for the watchdog and the frame. */
+        private void delivering() {
+            if (batchSince == IDLE) {
+                batches++;
+                batchSince = System.nanoTime();
+            }
+        }
+
+        /**
+         * One batch: at most the batch limit, parking on the mailbox for at most {@code parkNanos} when nothing is
+         * queued. Returns how many were delivered, and sets the next frame from when the batch began.
+         */
+        private int batch(long parkNanos) {
+            int delivered;
+            try {
+                delivered = pump.drain(parkNanos, pacing.drainLimit());
+            } finally {
+                long began = batchSince;
+                batchSince = IDLE;
+                if (began != IDLE && !pacing.backToBack()) {
+                    nextFrame = began + pacing.frame().toNanos();
+                }
+            }
+            if (bindings != null && (delivered > 0 || owed) && !superseding) {
+                flush();
+            }
+            return delivered;
+        }
+
+        /** The paced step: a timed park until the frame, a batch at the frame, or a park on the mailbox. */
+        private void step() throws InterruptedException {
+            if (pacing.backToBack()) {
+                batch(PARK_NANOS);
+                return;
+            }
+            if (nextFrame != NO_FRAME) {
+                long left = nextFrame - System.nanoTime();
+                if (left > 0) {
+                    synchronized (gate) {   // a task or the close wakes this park; a message does not
+                        if (tasks.isEmpty() && !finishing && !superseding) {
+                            TimeUnit.NANOSECONDS.timedWait(gate, left);
+                        }
+                    }
+                    return;
+                }
+                nextFrame = NO_FRAME;
+                if (batch(0) == 0) {
+                    busySince = IDLE;       // a quiet frame: the next message is heard at once
+                }
+                return;
+            }
+            long before = batches;
+            batch(PARK_NANOS);
+            if (batches != before) {        // woken on its mailbox: perhaps the first of a busy run
+                busyRuns++;
+                busySince = System.nanoTime();
+            }
         }
 
         /** Whether this daemon runs on the main thread instead of a thread of its own. */
@@ -489,10 +650,7 @@ public final class Daemons implements AutoCloseable {
                         continue;
                     }
                     if (open && !superseding) {
-                        int delivered = pump.drain(PARK_NANOS);
-                        if (bindings != null && (delivered > 0 || owed) && !superseding) {
-                            flush();
-                        }
+                        step();
                     } else {
                         synchronized (gate) {
                             if (tasks.isEmpty() && !finishing) {

@@ -2,9 +2,12 @@ package dev.vexelray.runtime.host;
 
 import dev.vexelray.runtime.api.Stability;
 import dev.vexelray.runtime.core.Faults;
+import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.core.Launch;
 import dev.vexelray.runtime.core.Lifecycle;
+import dev.vexelray.runtime.core.Pacing;
 import dev.vexelray.runtime.core.RuntimeInfo;
+import dev.vexelray.runtime.core.Stalled;
 import dev.vexelray.runtime.core.Wiring;
 import sibarum.probe.Log;
 
@@ -66,6 +69,15 @@ public final class Headless {
 
     /** How long the lanes may go without progress before the watchdog reports a stall. */
     public static final Duration STALL_THRESHOLD = Duration.ofSeconds(10);
+
+    /** The setting for how often the watchdog logs its heartbeat, as {@link Pacing#duration} reads it; 0 for never. */
+    public static final String HEARTBEAT = "vexelray.watchdog.heartbeat";
+
+    /** The heartbeat's default: once a minute. */
+    public static final String DEFAULT_HEARTBEAT = "60s";
+
+    /** The prefix of the shared pacing's settings: {@code vexelray.daemons.frame}, {@code .batch} and so on. */
+    public static final String PACING = "vexelray.daemons.";
 
     /** The points of a headless run at which extra stages fire, in the order they come. */
     public enum Point {
@@ -153,13 +165,19 @@ public final class Headless {
         }, "vexel-signal");
         Runtime.getRuntime().addShutdownHook(hook);
         try {
+            host.daemons().pacing(sharedPacing(host));
             fire(host, Point.LAUNCHED);
             wiring.config(host);
             fire(host, Point.CONFIGURED);
             wiring.run(host);
             fire(host, Point.BUILT);
             host.start();
-            host.watchdog().start(STALL_THRESHOLD.toNanos());
+            host.bus().subscribe(Stalled.TOPIC, s -> LOG.warn("{} stalled: {} ms", s.lane(),
+                    s.stalledFor().toMillis()));
+            host.watchdog()
+                    .watch(host.daemons()::stalled, host.daemons().shortestTimeoutNanos())
+                    .heartbeat(Pacing.duration(host.setting(HEARTBEAT, DEFAULT_HEARTBEAT)).toNanos())
+                    .start(STALL_THRESHOLD.toNanos());
             fire(host, Point.RUNNING);
         } catch (Lifecycle.HaltedStage e) {
             LOG.error("{} could not start: {}", info.name(), e.getMessage());
@@ -185,6 +203,20 @@ public final class Headless {
             return CLOSE_FAILED;
         }
         return 0;
+    }
+
+    /**
+     * The runtime's shared pacing: {@link Pacing#HEADLESS}, with what the settings {@code vexelray.daemons.frame},
+     * {@code .batch}, {@code .stall} and {@code .busy} change (as {@code -D} or a stored setting). Each {@code @Daemon}
+     * changes it further for itself.
+     */
+    static Pacing sharedPacing(Host host) {
+        Pacing p = Pacing.HEADLESS
+                .frame(host.setting(PACING + "frame", ""))
+                .stall(host.setting(PACING + "stall", ""))
+                .busy(host.setting(PACING + "busy", ""));
+        int batch = host.setting(PACING + "batch", 0);
+        return batch == 0 ? p : p.batch(batch);
     }
 
     private void fire(HeadlessHost host, Point at) {

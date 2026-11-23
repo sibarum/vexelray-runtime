@@ -3,6 +3,7 @@ package dev.vexelray.runtime.core;
 
 import dev.vexelray.runtime.api.Stability;
 import sibarum.atchung.Atchung;
+import sibarum.probe.Log;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * A thread that belongs to no lane, and so cannot be wedged by one: it notices a lane that has stopped draining,
@@ -51,6 +53,8 @@ import java.util.function.Predicate;
 @Stability(Stability.Level.EXPERIMENTAL)
 public final class Watchdog implements AutoCloseable {
 
+    private static final Log LOG = Log.of("runtime.watchdog");
+
     /** The exit status of a halt: 1, which the launcher reserves for <i>it went wrong</i>. */
     public static final int HALT_STATUS = 1;
 
@@ -72,6 +76,11 @@ public final class Watchdog implements AutoCloseable {
     private final Consumer<String> report;
     private final Object lock = new Object();
     private final Map<String, Long> reported = new HashMap<>();
+    /** What else is watched beside the lanes: the daemons, each by its own timeouts. Set before start. */
+    private final List<Supplier<List<Lanes.Stall>>> watched = new ArrayList<>();
+    private long watchedShortest;
+    /** How often to say it is alive; zero for never. Set before start. */
+    private long heartbeatNanos;
 
     private Thread thread;
     private boolean closed;
@@ -119,6 +128,35 @@ public final class Watchdog implements AutoCloseable {
     }
 
     /**
+     * Watch {@code stalls} as well as the lanes, before {@link #start}: what it answers is already past its own
+     * timeouts, the shortest of which is {@code shortestNanos}, so the watchdog looks at least that often. A runtime's
+     * daemons are watched so ({@link Daemons#stalled()}), each by its own {@link Pacing}. Each is published as a
+     * {@link Stalled}, once per {@link Lanes.Stall#delivery()}, as a lane's is.
+     */
+    public synchronized Watchdog watch(Supplier<List<Lanes.Stall>> stalls, long shortestNanos) {
+        if (thread != null) {
+            throw new IllegalStateException("what the watchdog watches is set before it starts");
+        }
+        watched.add(stalls);
+        if (shortestNanos > 0) {
+            watchedShortest = watchedShortest == 0 ? shortestNanos : Math.min(watchedShortest, shortestNanos);
+        }
+        return this;
+    }
+
+    /**
+     * Say every {@code everyNanos}, in the log, that the watchdog is looking and what is stalled, if anything: the
+     * heartbeat a headless runtime's operator reads to know it is alive. Before {@link #start}; zero for none.
+     */
+    public synchronized Watchdog heartbeat(long everyNanos) {
+        if (thread != null) {
+            throw new IllegalStateException("the heartbeat is set before the watchdog starts");
+        }
+        this.heartbeatNanos = Math.max(0, everyNanos);
+        return this;
+    }
+
+    /**
      * Start watching: any lane inside one delivery for {@code thresholdNanos} is published as a {@link Stalled},
      * once per delivery. The lane recovering and stalling again is a second report; still stalled is not.
      *
@@ -132,6 +170,12 @@ public final class Watchdog implements AutoCloseable {
             return this;
         }
         long shortest = beat == null ? thresholdNanos : Math.min(thresholdNanos, mainThreshold);
+        if (watchedShortest > 0) {
+            shortest = Math.min(shortest, watchedShortest);
+        }
+        if (heartbeatNanos > 0) {
+            shortest = Math.min(shortest, heartbeatNanos);
+        }
         long period = Math.max(MIN_PERIOD_NANOS, Math.min(shortest / 4, MAX_PERIOD_NANOS));
         thread = new Thread(() -> watch(thresholdNanos, period), "vexel-watchdog");
         thread.setDaemon(true);
@@ -215,6 +259,7 @@ public final class Watchdog implements AutoCloseable {
 
     private void watch(long thresholdNanos, long periodNanos) {
         long nextCheck = System.nanoTime() + periodNanos;
+        long nextBeat = System.nanoTime() + heartbeatNanos;
         while (true) {
             synchronized (lock) {
                 while (!closed) {
@@ -246,8 +291,12 @@ public final class Watchdog implements AutoCloseable {
                 }
             }
             if (System.nanoTime() - nextCheck >= 0) {
-                check(thresholdNanos);
+                int stalled = check(thresholdNanos);
                 checkMain(periodNanos);
+                if (heartbeatNanos > 0 && System.nanoTime() - nextBeat >= 0) {
+                    LOG.info("heartbeat: {}", stalled == 0 ? "nothing stalled" : stalled + " stalled");
+                    nextBeat = System.nanoTime() + heartbeatNanos;
+                }
                 nextCheck = System.nanoTime() + periodNanos;
             }
         }
@@ -353,8 +402,17 @@ public final class Watchdog implements AutoCloseable {
         return out.toString();
     }
 
-    private void check(long thresholdNanos) {
-        for (Lanes.Stall stall : lanes.stalled(thresholdNanos)) {
+    /** Publish each stall not yet said; returns how many there are, said or not. */
+    private int check(long thresholdNanos) {
+        List<Lanes.Stall> stalls = new ArrayList<>(lanes.stalled(thresholdNanos));
+        for (Supplier<List<Lanes.Stall>> more : watched) {
+            try {
+                stalls.addAll(more.get());
+            } catch (RuntimeException e) {
+                e.printStackTrace();   // the watchdog is the one thread that may not stop
+            }
+        }
+        for (Lanes.Stall stall : stalls) {
             Long seen = reported.get(stall.lane());
             if (seen != null && seen == stall.delivery()) {
                 continue;
@@ -368,5 +426,6 @@ public final class Watchdog implements AutoCloseable {
                 e.printStackTrace();
             }
         }
+        return stalls.size();
     }
 }

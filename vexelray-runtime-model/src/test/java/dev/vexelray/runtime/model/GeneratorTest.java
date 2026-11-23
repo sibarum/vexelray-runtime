@@ -13,6 +13,7 @@ import static dev.vexelray.runtime.model.ModelTest.SAVE;
 import static dev.vexelray.runtime.model.ModelTest.STORE;
 import static dev.vexelray.runtime.model.ModelTest.binding;
 import static dev.vexelray.runtime.model.ModelTest.component;
+import static dev.vexelray.runtime.model.ModelTest.daemon;
 import static dev.vexelray.runtime.model.ModelTest.guarded;
 import static dev.vexelray.runtime.model.ModelTest.model;
 import static dev.vexelray.runtime.model.ModelTest.p;
@@ -82,6 +83,18 @@ final class GeneratorTest {
                 + " host.setting(\"store.name\", \"a \\\"b\\\"\"), host.settingList(\"store.paths\"))"), src);
         assertTrue(src.contains("java.util.Set.of(\"store.size\", \"store.ratio\", \"store.name\", \"store.paths\")"),
                 src);
+    }
+
+    /** A daemon's own pacing is the shared one with what its {@code @Daemon} changes; none, the shorter call. */
+    @Test
+    void aDaemonIsDeclaredWithWhatItChangesOfTheSharedPacing() {
+        Part.Daemon shared = daemon(Type.of("app.Slow"), List.of());
+        Part.Daemon fast = daemon(Type.of("app.Fast"), List.of())
+                .paced(new Part.Daemon.Pace("5ms", 256, "", "2s"));
+        String src = source(model().part(shared).part(fast).build());
+        assertTrue(src.contains("Daemons.Daemon slowDaemon = host.daemons().daemon(\"slow\", false);"), src);
+        assertTrue(src.contains("Daemons.Daemon fastDaemon = host.daemons().daemon(\"fast\", false,"
+                + " host.daemons().pacing().frame(\"5ms\").batch(256).busy(\"2s\"));"), src);
     }
 
     @Test

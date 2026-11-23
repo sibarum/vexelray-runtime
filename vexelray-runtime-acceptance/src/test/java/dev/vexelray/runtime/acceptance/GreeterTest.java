@@ -1,27 +1,55 @@
 package dev.vexelray.runtime.acceptance;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.net.InetAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The greeter as a JVM program: the wiring the processor wrote, run by {@code Headless} in a process of its own. */
+/**
+ * The greeter as a JVM program: the wiring the processor wrote, run by {@code Headless} in a process of its own, from
+ * its start to its close on a signal (clean-slate plan R3, R4).
+ */
 final class GreeterTest {
+
+    @TempDir
+    Path dir;
+
+    /**
+     * The settings every run is given: the heartbeat every 200 ms, so a short run sees it, and the console at INFO, where
+     * the heartbeat is logged. A native binary is a release run to probe's logging, whose console shows WARN and above.
+     */
+    static List<String> properties() {
+        return List.of("-Dvexelray.watchdog.heartbeat=200ms", "-Dlog.console=info");
+    }
 
     static List<String> java(String... args) {
         List<String> command = new ArrayList<>(List.of(
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-cp", System.getProperty("java.class.path"), Greeter.class.getName()));
+                Path.of(System.getProperty("java.home"), "bin", "java").toString()));
+        command.addAll(properties());
+        command.addAll(List.of("-cp", System.getProperty("java.class.path"), Greeter.class.getName()));
         command.addAll(List.of(args));
         return command;
     }
 
-    /** What every run prints, whatever starts it: the program's whole behaviour, end to end. */
-    static void runsTheProgram(List<String> command) throws Exception {
+    /**
+     * What every run does, whatever starts it: the program's whole behaviour, end to end. It starts its daemons in
+     * order, answers on its socket, logs the watchdog's heartbeat, and on a signal runs the stopping hooks in reverse
+     * order of the started ones, the journal flushing what the socket was told.
+     */
+    static void runsTheProgram(List<String> command, Path journal) throws Exception {
         try (Running greeter = new Running(command)) {
             assertTrue(greeter.await("tally 1", 30), "no tally; it printed:\n" + greeter.lines());
             List<String> lines = greeter.lines();
@@ -29,17 +57,63 @@ final class GreeterTest {
             assertTrue(lines.contains("shelf left,right"), "All<Piece> in its providers' order: " + lines);
             assertTrue(lines.contains("started on vexel-daemon-printer"), "the hook ran on the daemon: " + lines);
             assertTrue(lines.contains("shouted HEY!"), "the job answered the daemon: " + lines);
+            assertTrue(lines.contains("started journal on vexel-daemon-journal"), lines.toString());
+            assertTrue(lines.contains("started listener on vexel-daemon-listener"), lines.toString());
+
+            int port = Integer.parseInt(greeter.awaitPrefix("listening on ", 10).substring("listening on ".length()));
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), port);
+                 BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(),
+                         StandardCharsets.UTF_8));
+                 PrintWriter out = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8)) {
+                assertEquals("journal " + journal.getFileName(), in.readLine(), "built from the journal's file");
+                out.println("first");
+                assertEquals("ok first", in.readLine());
+                out.println("second");
+                assertEquals("ok second", in.readLine());
+            }
+            String beat = greeter.awaitContaining("heartbeat: nothing stalled", 10);
+            assertTrue(beat != null, "no heartbeat; it printed:\n" + greeter.lines());
+
+            int status = greeter.interrupt(30);
+            // What a JVM ends with on a signal: 128 + SIGINT (Ctrl+C) or + SIGTERM. An orderly close, not a halt (1).
+            assertTrue(status == 130 || status == 143, "ended by its signal: " + status);
+            lines = greeter.lines();
+            List<String> started = order(lines, "started ");
+            List<String> stopping = order(lines, "stopping");
+            assertEquals(3, started.size(), "every daemon started: " + lines);
+            assertEquals(started.reversed(), stopping, "stopping in reverse of starting: " + lines);
+            assertEquals(List.of("first", "second"), Files.readAllLines(journal),
+                    "the journal flushed what it was told before it stopped");
         }
     }
 
+    /** Which daemon each line starting with {@code prefix} names, in the order printed. */
+    private static List<String> order(List<String> lines, String prefix) {
+        List<String> out = new ArrayList<>();
+        for (String l : lines) {
+            if (!l.startsWith(prefix)) {
+                continue;
+            }
+            for (String daemon : List.of("printer", "journal", "listener")) {
+                if (l.contains(daemon)) {
+                    out.add(daemon);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
     @Test
-    void theGreeterRunsOnTheJvm() throws Exception {
-        runsTheProgram(java("--greeter.greeting=hey"));
+    void theGreeterRunsOnTheJvmAndStopsInOrderOnASignal() throws Exception {
+        Path journal = dir.resolve("greeter.journal");
+        runsTheProgram(java("--greeter.greeting=hey", "--greeter.journal=" + journal), journal);
     }
 
     @Test
     void aRecipeOnlyForTheSessionModeIsNotBuiltInTheFixedOne() throws Exception {
-        try (Running greeter = new Running(java("--greeter.greeting=hey", "--mode=fixed"))) {
+        try (Running greeter = new Running(java("--greeter.greeting=hey", "--mode=fixed",
+                "--greeter.journal=" + dir.resolve("fixed.journal")))) {
             assertTrue(greeter.await("tally 1", 30), "no tally; it printed:\n" + greeter.lines());
             assertFalse(greeter.lines().stream().anyMatch(l -> l.startsWith("banner")), greeter.lines().toString());
         }

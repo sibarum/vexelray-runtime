@@ -84,6 +84,10 @@
                             <imageName>${native.image}</imageName>
                             <mainClass>dev.vexelray.runtime.acceptance.Greeter</mainClass>
                             <fallback>false</fallback>
+                            <buildArgs>
+                                <!-- SIGTERM and Ctrl+C run the shutdown hooks, so the close is orderly (R4). -->
+                                <buildArg>--install-exit-handlers</buildArg>
+                            </buildArgs>
                             <metadataRepository>
                                 <enabled>false</enabled>
                             </metadataRepository>

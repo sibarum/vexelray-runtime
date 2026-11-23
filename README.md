@@ -19,7 +19,7 @@ departs, is in [docs/copied.md](docs/copied.md).
 | `vexelray-runtime-processor` | The annotation processor (`RuntimeProcessor`): reads declarations into the wiring model, reports its refusals at their Java elements, and writes the runtime's wiring. Also the profile loader and the built-in headless profile. |
 | `vexelray-runtime-host` | `Headless`: runs a wiring, gives the main thread to a main-thread daemon, closes in order on a signal, and fires extra stages at named points. |
 | `vexelray-runtime-testing` | For profile and runtime authors' tests: `Compilation` (compile with the processors, read diagnostics back by line), `Golden`, `ProfileTableTest`, `Models`. |
-| `vexelray-runtime-acceptance` | The `greeter` runtime, compiled by the processor, run as a JVM program by its tests and, with `-Pnative`, as a native binary. |
+| `vexelray-runtime-acceptance` | The `greeter` runtime, compiled by the processor: three daemons, one writing a file and one on a loopback socket. Its tests run it as a JVM program and, with `-Pnative`, as a native binary, and stop it with a signal (Ctrl+C on Windows). |
 | `vexelray-runtime-architecture` | Constant-pool guards and the headless profile's table test. Test scope only. |
 
 ## Build
@@ -28,7 +28,8 @@ departs, is in [docs/copied.md](docs/copied.md).
 mvn install
 ```
 
-Needs JDK 25, and `atchung` 1.5-SNAPSHOT and `intrabuf-runtime` 0.1.3 in the local repository.
+Needs JDK 25, and `atchung` 1.5-SNAPSHOT (with `Pump.drain(max)`) and `intrabuf-runtime` 0.1.3 in the local
+repository.
 
 ```bash
 mvn -Pnative verify -pl vexelray-runtime-acceptance

@@ -5,6 +5,7 @@
 package dev.vexelray.runtime.model;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,6 +45,129 @@ final class Network {
         jobs();
         portability();
         bindings();
+        daemons();
+    }
+
+    // --- daemons: pacing, bounded mailboxes, loops between them (clean-slate plan Q20, R4) ------------------------
+
+    private static final java.util.regex.Pattern DURATION = java.util.regex.Pattern.compile("0|\\d+(ns|us|ms|s|m)");
+
+    private void daemons() {
+        for (Part.Daemon d : model.parts(Part.Daemon.class)) {
+            String who = "@Daemon " + d.name();
+            Part.Daemon.Pace pace = d.pace();
+            duration(d, who, "frame", pace.frame(), true);
+            duration(d, who, "stall", pace.stall(), false);
+            duration(d, who, "busy", pace.busy(), false);
+            if (pace.batch() < Part.Daemon.Pace.MAILBOXES) {
+                error(d.where(), who + " limits a batch to " + pace.batch() + " deliveries. A batch is at least one"
+                        + " delivery, or MAILBOXES for no limit beyond what its mailboxes hold");
+            }
+            for (Mailbox m : d.mailboxes()) {
+                if (m.capacity() < 0 || m.capacity() == Integer.MAX_VALUE) {
+                    error(m.where(), who + "'s mailbox " + m.method() + " has no bound (capacity " + m.capacity()
+                            + "). A daemon takes at most what its mailboxes hold in one batch, so each holds a finite"
+                            + " number: give it a capacity, or leave the default of 64 (clean-slate plan Q20)");
+                }
+            }
+        }
+        loops();
+    }
+
+    private void duration(Part.Daemon d, String who, String what, String written, boolean zeroAllowed) {
+        if (written.isEmpty()) {
+            return;
+        }
+        if (!DURATION.matcher(written).matches()) {
+            error(d.where(), who + "'s " + what + " is '" + written + "', which is not a duration: a whole number and a"
+                    + " unit (ns, us, ms, s or m), such as 50ms or 2s");
+        } else if (!zeroAllowed && written.equals("0")) {
+            error(d.where(), who + "'s " + what + " is 0, and a watchdog timeout of nothing reports every batch");
+        }
+    }
+
+    /**
+     * Loops of topics between daemons: a daemon that sends what another hears, round to itself. The bus graph is fixed
+     * at compile time, so every such loop is known here (Q20, item 5). Each is said once, as a note: paced, a loop
+     * answers once a frame and the watchdog reports it busy. One whose every daemon runs back to back would spin its
+     * threads flat out, and is refused.
+     */
+    private void loops() {
+        List<Part.Daemon> daemons = model.parts(Part.Daemon.class);
+        Map<Part.Daemon, List<Part.Daemon>> to = new LinkedHashMap<>();
+        Map<Part.Daemon, Map<Part.Daemon, Type>> via = new HashMap<>();
+        for (Part.Daemon from : daemons) {
+            List<Part.Daemon> next = new ArrayList<>();
+            for (Param p : from.params()) {
+                Type sent = p.sends();
+                if (sent == null || sent.equals(Type.UNKNOWN)) {
+                    continue;
+                }
+                for (Part.Daemon hearer : daemons) {
+                    for (Mailbox m : hearer.mailboxes()) {
+                        if (m.payload().equals(sent) && !next.contains(hearer)) {
+                            next.add(hearer);
+                            via.computeIfAbsent(from, k -> new HashMap<>()).put(hearer, sent);
+                        }
+                    }
+                }
+            }
+            to.put(from, next);
+        }
+        Set<Part.Daemon> said = new HashSet<>();
+        for (Part.Daemon start : daemons) {
+            if (said.contains(start)) {
+                continue;
+            }
+            List<Part.Daemon> loop = shortestLoop(start, to);
+            if (loop == null) {
+                continue;
+            }
+            said.addAll(loop);
+            StringBuilder chain = new StringBuilder(loop.get(0).name());
+            for (int i = 0; i < loop.size(); i++) {
+                Part.Daemon a = loop.get(i);
+                Part.Daemon b = loop.get((i + 1) % loop.size());
+                chain.append(" -").append(via.get(a).get(b).simple()).append("-> ").append(b.name());
+            }
+            if (loop.stream().allMatch(d -> d.pace().backToBack())) {
+                error(start.where(), "Daemons answer each other in a loop, " + chain + ", and every one runs back to"
+                        + " back (frame = \"0\"), so nothing paces the loop and it can spin their threads flat out:"
+                        + " let one of them keep a frame (clean-slate plan Q20)");
+            } else {
+                note(start.where(), "Daemons answer each other in a loop, " + chain + ". It is paced to their"
+                        + " frames, and the watchdog reports a daemon found busy at every frame (clean-slate plan Q20)");
+            }
+        }
+    }
+
+    /** The shortest loop from {@code start} back to it, in order from it, or null. Breadth first. */
+    private static List<Part.Daemon> shortestLoop(Part.Daemon start, Map<Part.Daemon, List<Part.Daemon>> to) {
+        Map<Part.Daemon, Part.Daemon> parent = new HashMap<>();
+        java.util.ArrayDeque<Part.Daemon> queue = new java.util.ArrayDeque<>(to.get(start));
+        for (Part.Daemon n : to.get(start)) {
+            parent.putIfAbsent(n, start);
+        }
+        while (!queue.isEmpty()) {
+            Part.Daemon at = queue.poll();
+            if (at == start) {
+                List<Part.Daemon> loop = new ArrayList<>();
+                Part.Daemon back = parent.get(start);
+                loop.add(start);
+                while (back != start) {
+                    loop.add(1, back);
+                    back = parent.get(back);
+                }
+                return loop;
+            }
+            for (Part.Daemon n : to.get(at)) {
+                if (!parent.containsKey(n)) {
+                    parent.put(n, at);
+                    queue.add(n);
+                }
+            }
+        }
+        return null;
     }
 
     // --- T4.1, T4.8, T2.4 ----------------------------------------------------------------------------------------

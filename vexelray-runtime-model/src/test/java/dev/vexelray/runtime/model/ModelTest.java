@@ -263,6 +263,70 @@ final class ModelTest {
         error(out, "asks @Job Finder with Lookup, which carries no deadline");
     }
 
+    // --- daemons: pacing, bounded mailboxes, loops (Q20, R4) ------------------------------------------------------
+
+    @Test
+    void aDaemonsPaceIsSpeltAsDurationsAndABatchOfAtLeastOne() {
+        Part.Daemon bad = daemon(Type.of("app.Fast"), List.of())
+                .paced(new Part.Daemon.Pace("5 ms", -2, "0", "1.5s"));
+        Model.Outcome out = model().part(bad).build().check();
+        error(out, "@Daemon Fast's frame is '5 ms', which is not a duration");
+        error(out, "@Daemon Fast's stall is 0");
+        error(out, "@Daemon Fast's busy is '1.5s', which is not a duration");
+        error(out, "limits a batch to -2 deliveries");
+        clean(model().part(daemon(Type.of("app.Fast"), List.of())
+                .paced(new Part.Daemon.Pace("0", Part.Daemon.Pace.MAILBOXES, "2s", "1m"))).build().check());
+    }
+
+    @Test
+    void aDaemonsMailboxHasABound() {
+        Type ping = Type.of("app.Ping");
+        Model.Outcome out = model().value(Value.wire(ping, false, true)).channel(Channel.edge(ping, "app.Ping.TOPIC"))
+                .part(daemon(Type.of("app.Sink"), List.of(new Mailbox("ping", ping, Integer.MAX_VALUE, List.of(),
+                        Where.named("Sink.ping")))))
+                .build().check();
+        assertEquals("Sink.ping", error(out, "@Daemon Sink's mailbox ping has no bound").where().name());
+    }
+
+    /** Ping and Pong answer each other: a note, said once at the first; refused only when nothing paces it. */
+    @Test
+    void aLoopOfTopicsBetweenDaemonsIsSaidOnceAndRefusedWhenNothingPacesIt() {
+        Type ping = Type.of("app.Ping");
+        Type pong = Type.of("app.Pong");
+        Part.Daemon a = daemon(Type.of("app.A"), List.of(Mailbox.of("ping", ping)), p("pong", sender(pong)));
+        Part.Daemon b = daemon(Type.of("app.B"), List.of(Mailbox.of("pong", pong)), p("ping", sender(ping)));
+        Part.Daemon c = daemon(Type.of("app.C"), List.of(Mailbox.of("ping", ping)));     // hears, answers nothing
+        java.util.function.Function<List<Part.Daemon>, Model.Outcome> check = parts -> {
+            Model.Builder m = model().value(Value.wire(ping, false, true)).value(Value.wire(pong, false, true))
+                    .channel(Channel.edge(ping, "app.Ping.TOPIC")).channel(Channel.edge(pong, "app.Pong.TOPIC"));
+            parts.forEach(m::part);
+            return m.build().check();
+        };
+
+        Model.Outcome paced = check.apply(List.of(a, b, c));
+        clean(paced);
+        List<Problem> notes = paced.problems().stream().filter(p -> p.message().contains("in a loop")).toList();
+        assertEquals(1, notes.size(), notes.toString());
+        assertEquals("Daemons answer each other in a loop, A -Pong-> B -Ping-> A. It is paced to their frames, and"
+                + " the watchdog reports a daemon found busy at every frame (clean-slate plan Q20)",
+                notes.get(0).message());
+        assertEquals("A", notes.get(0).where().name());
+
+        Part.Daemon.Pace fast = new Part.Daemon.Pace("0", 0, "", "");
+        clean(check.apply(List.of(a.paced(fast), b, c)));       // one keeps a frame: still paced
+        error(check.apply(List.of(a.paced(fast), b.paced(fast), c)), "every one runs back to back");
+    }
+
+    @Test
+    void aDaemonAnsweringItselfIsALoopOfOne() {
+        Type tick = Type.of("app.Tick");
+        Part.Daemon clock = daemon(Type.of("app.Clock"), List.of(Mailbox.of("tick", tick)), p("tick", sender(tick)));
+        Model.Outcome out = model().value(Value.wire(tick, false, true)).channel(Channel.edge(tick, "app.Tick.TOPIC"))
+                .part(clock).build().check();
+        assertTrue(out.problems().stream().anyMatch(p -> p.message().contains("in a loop, Clock -Tick-> Clock.")),
+                out.problems().toString());
+    }
+
     // --- hooks ---------------------------------------------------------------------------------------------------
 
     @Test

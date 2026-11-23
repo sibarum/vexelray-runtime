@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -45,6 +46,34 @@ final class WatchdogTest {
             assertEquals(1, seen.size(), "one stalled delivery is one report, not one per check");
             assertEquals("compose", seen.get(0).lane());
             assertTrue(seen.get(0).stalledFor().toNanos() >= 50 * MS);
+        }
+    }
+
+    /**
+     * What else is watched (a runtime's daemons, by their own timeouts) is reported as a lane is, once per delivery,
+     * and looked at as often as its shortest timeout asks, not the lanes' threshold.
+     */
+    @Test
+    void whatElseIsWatchedIsReportedOnceAtItsOwnPace() throws Exception {
+        CopyOnWriteArrayList<Stalled> seen = new CopyOnWriteArrayList<>();
+        CountDownLatch reported = new CountDownLatch(1);
+        Atchung bus = Atchung.create();
+        bus.subscribe(Stalled.TOPIC, stall -> {
+            seen.add(stall);
+            reported.countDown();
+        });
+        java.util.concurrent.atomic.AtomicReference<java.util.List<Lanes.Stall>> now =
+                new java.util.concurrent.atomic.AtomicReference<>(java.util.List.of());
+        try (Lanes lanes = new Lanes(); Watchdog dog = new Watchdog(lanes, bus, status -> { })
+                .watch(now::get, 40 * MS).start(java.time.Duration.ofMinutes(1).toNanos())) {
+            long start = System.nanoTime();
+            now.set(java.util.List.of(new Lanes.Stall("daemon store", 50 * MS, 7)));
+            assertTrue(reported.await(5, TimeUnit.SECONDS), "a stalled daemon was never reported");
+            assertTrue(System.nanoTime() - start < 1_000 * MS, "looked at by its own timeout, not the lanes' minute");
+            Thread.sleep(200);
+            assertEquals(1, seen.size(), "once per delivery");
+            assertEquals("daemon store", seen.get(0).lane());
+            assertThrows(IllegalStateException.class, () -> dog.watch(java.util.List::of, MS));
         }
     }
 

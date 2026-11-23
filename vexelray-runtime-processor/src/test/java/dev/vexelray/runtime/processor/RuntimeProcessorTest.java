@@ -137,6 +137,57 @@ final class RuntimeProcessorTest {
         c.errorAt("names the mode 'windowed'", "public final class Panel");
     }
 
+    static final String PING = IMPORTS + "@sibarum.intrabuf.annotation.IntrabufMessage(name = \"app.Ping\")\n"
+            + "public record Ping(@IdempotencyKey String id) {\n"
+            + "    public static final Topic<Ping> TOPIC = Topic.edge(Ping.class);\n}\n";
+
+    static final String PONG = IMPORTS + "@sibarum.intrabuf.annotation.IntrabufMessage(name = \"app.Pong\")\n"
+            + "public record Pong(@IdempotencyKey String id) {\n"
+            + "    public static final Topic<Pong> TOPIC = Topic.edge(Pong.class);\n}\n";
+
+    @Test
+    void aDaemonsPaceIsReadAndWrittenIntoItsDeclaration() throws IOException {
+        Compiled c = compile(ENTRY, PING,
+                IMPORTS + "@Daemon(frame = \"5ms\", batch = 256, busy = \"2s\")\npublic final class Fast {\n"
+                        + "    @Subscribe(capacity = 512) public void ping(Ping p) {}\n}\n");
+        assertTrue(c.ok(), c.toString());
+        String src = Files.readString(c.generated().resolve("app/AppWiring.java"));
+        assertTrue(src.contains("host.daemons().daemon(\"fast\", false,"
+                + " host.daemons().pacing().frame(\"5ms\").batch(256).busy(\"2s\"));"), src);
+    }
+
+    @Test
+    void aMisspeltPaceIsReportedAtTheDaemon() throws IOException {
+        Compiled c = compile(ENTRY, IMPORTS + "@Daemon(frame = \"5 ms\")\npublic final class Fast {}\n");
+        c.errorAt("frame is '5 ms', which is not a duration", "public final class Fast");
+    }
+
+    @Test
+    void anUnboundedMailboxOnADaemonIsReportedAtIt() throws IOException {
+        Compiled c = compile(ENTRY, PING, IMPORTS + "@Daemon\npublic final class Sink {\n"
+                + "    @Subscribe(capacity = Integer.MAX_VALUE)\n    public void ping(Ping p) {}\n}\n");
+        c.errorAt("mailbox ping has no bound", "public void ping");
+    }
+
+    @Test
+    void aLoopBetweenDaemonsIsANoteAndRefusedWhenEveryOneRunsBackToBack() throws IOException {
+        String a = "@Daemon%s\npublic final class A {\n    private final Sender<Pong> pong;\n"
+                + "    public A(Sender<Pong> pong) { this.pong = pong; }\n"
+                + "    @Subscribe public void ping(Ping p) { pong.send(new Pong(p.id())); }\n}\n";
+        String b = "@Daemon%s\npublic final class B {\n    private final Sender<Ping> ping;\n"
+                + "    public B(Sender<Ping> ping) { this.ping = ping; }\n"
+                + "    @Subscribe public void pong(Pong p) { ping.send(new Ping(p.id())); }\n}\n";
+        Compiled paced = compile(ENTRY, PING, PONG, IMPORTS + a.formatted(""), IMPORTS + b.formatted(""));
+        assertTrue(paced.ok(), paced.toString());
+        assertTrue(paced.notes().stream().anyMatch(d -> d.getMessage(null).contains("A -Pong-> B -Ping-> A")),
+                paced.toString());
+
+        String fast = "(frame = Daemon.BACK_TO_BACK)";
+        Compiled spun = Compilation.of(ENTRY, PING, PONG, IMPORTS + a.formatted(fast), IMPORTS + b.formatted(fast))
+                .processors(new RuntimeProcessor()).in(out.resolve("spun")).run();
+        spun.errorAt("every one runs back to back", "public final class A");
+    }
+
     // --- the reader's own refusals ---------------------------------------------------------------------------------
 
     @Test
