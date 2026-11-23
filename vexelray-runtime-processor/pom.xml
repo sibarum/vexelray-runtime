@@ -32,5 +32,10 @@
             <artifactId>intrabuf-runtime</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-testing</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

@@ -33,8 +33,12 @@
         <module>vexelray-runtime-spi</module>
         <!-- The processor path: the profile loader and the built-in headless profile. Never on a runtime path. -->
         <module>vexelray-runtime-processor</module>
+        <!-- For profile and runtime authors' tests: compile harness, golden files, table test base, model factories. -->
+        <module>vexelray-runtime-testing</module>
         <!-- The headless host: runs a wiring, owns the main thread, turns a signal into an orderly close. -->
         <module>vexelray-runtime-host</module>
+        <!-- The acceptance runtime, compiled with the processor; -Pnative builds and runs its binary. -->
+        <module>vexelray-runtime-acceptance</module>
         <!-- Guards by constant pool: no GUI, engine or framework name anywhere in the runtime. Test scope only. -->
         <module>vexelray-runtime-architecture</module>
     </modules>
@@ -88,6 +92,11 @@
             <dependency>
                 <groupId>dev.vexelray.runtime</groupId>
                 <artifactId>vexelray-runtime-processor</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.vexelray.runtime</groupId>
+                <artifactId>vexelray-runtime-testing</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

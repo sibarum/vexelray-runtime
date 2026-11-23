@@ -182,11 +182,6 @@ final class Reader {
         Type t = type(type.asType());
         Where where = where(type, simple(type));
         Set<String> modes = strings(find(type, ON_MODE), "value");
-        if (has(type, DESTINATION)) {
-            error(type, "@Destination " + simple(type) + ": the processor does not read destinations yet, since how one"
-                    + " opens, writes and closes is not on the wiring model. Wire it by hand for now");
-            return null;
-        }
         ExecutableElement constructor = constructor(type);
         if (constructor == null) {
             return null;
@@ -197,6 +192,9 @@ final class Reader {
             return new Part.Daemon(t, has(type, MAIN_THREAD), params, mailboxes(type), List.of(), hooks(type), modes,
                     where, id.isEmpty() ? simple(type).toLowerCase(Locale.ROOT) : id);
         }
+        if (has(type, DESTINATION)) {
+            return destination(type, t, params, modes, where);
+        }
         if (has(type, JOB) || has(type, SOURCE)) {
             boolean source = has(type, SOURCE);
             ExecutableElement run = run(type, source);
@@ -205,6 +203,8 @@ final class Reader {
             }
             Type request = payload(run.getParameters().get(0).asType());
             Type reply = run.getReturnType().getKind() == TypeKind.VOID ? null : payload(run.getReturnType());
+            boolean closer = run.getParameters().size() == 2;
+            Type stop = source ? stop(type, SOURCE) : null;
             List<Param> fields = new ArrayList<>();
             for (VariableElement f : ElementFilter.fieldsIn(type.getEnclosedElements())) {
                 if (!f.getModifiers().contains(Modifier.STATIC)) {
@@ -214,7 +214,7 @@ final class Reader {
             }
             String lane = source ? Part.Job.SHARED_LANE : string(find(type, JOB), "lane");
             return new Part.Job(t, source ? Part.Job.Kind.SOURCE : Part.Job.Kind.JOB, request, reply, params, fields,
-                    hooks(type), modes, where, lane.isEmpty() ? Part.Job.SHARED_LANE : lane);
+                    hooks(type), modes, where, lane.isEmpty() ? Part.Job.SHARED_LANE : lane, stop, closer, null);
         }
         boolean view = has(type, VIEW);
         String lane = view ? Part.Component.DEFAULT_LANE : string(find(type, COMPONENT), "lane");
@@ -303,6 +303,84 @@ final class Reader {
         return found.get(0);
     }
 
+    /**
+     * A destination ({@code docs/components.md} section 12): {@code open()} for one connection at start, or
+     * {@code open(Q)} for one per key of its request; {@code write(C, M)} for each message it writes; {@code close(C)};
+     * and, when it is also a {@code @Source}, {@code run(Q, C)} reading from the connection and answering.
+     */
+    private Part.Job destination(TypeElement type, Type t, List<Param> params, Set<String> modes, Where where) {
+        String who = "@Destination " + simple(type);
+        ExecutableElement open = null;
+        ExecutableElement close = null;
+        ExecutableElement run = null;
+        List<ExecutableElement> writes = new ArrayList<>();
+        for (ExecutableElement m : methods(type)) {
+            if (m.getModifiers().contains(Modifier.STATIC)) {
+                continue;
+            }
+            switch (m.getSimpleName().toString()) {
+                case "open" -> open = m;
+                case "close" -> close = m;
+                case "run" -> run = m;
+                case "write" -> writes.add(m);
+                default -> { }
+            }
+        }
+        if (open == null || open.getParameters().size() > 1 || open.getReturnType().getKind() != TypeKind.DECLARED) {
+            error(type, who + " needs an open() or open(request) returning its connection");
+            return null;
+        }
+        TypeMirror connection = open.getReturnType();
+        if (close == null || close.getParameters().size() != 1
+                || !types.isSameType(close.getParameters().get(0).asType(), connection)) {
+            error(type, who + " needs a close(" + element(connection).getSimpleName() + ") for the connection it opens");
+            return null;
+        }
+        List<Mailbox> written = new ArrayList<>();
+        for (ExecutableElement w : writes) {
+            if (w.getParameters().size() != 2 || !types.isSameType(w.getParameters().get(0).asType(), connection)) {
+                error(w, who + ".write takes the connection and one message: write("
+                        + element(connection).getSimpleName() + ", Message)");
+                return null;
+            }
+            written.add(new Mailbox("write", payload(w.getParameters().get(1).asType()), 0, List.of(),
+                    where(w, simple(type) + ".write(" + element(w.getParameters().get(1).asType()) + ")")));
+        }
+        if (written.isEmpty()) {
+            error(type, who + " writes nothing: it has no write(" + element(connection).getSimpleName()
+                    + ", Message) method");
+            return null;
+        }
+        Type request = open.getParameters().isEmpty() ? null : payload(open.getParameters().get(0).asType());
+        boolean reads = has(type, SOURCE);
+        Type reply = null;
+        if (reads) {
+            if (request == null || run == null || run.getParameters().size() != 2
+                    || run.getReturnType().getKind() == TypeKind.VOID) {
+                error(type, "@Source @Destination " + simple(type) + " reads its connection with run(request,"
+                        + " connection) returning what it read, and opens one per request with open(request)");
+                return null;
+            }
+            reply = payload(run.getReturnType());
+        }
+        Type stop = stop(type, DESTINATION);
+        if (stop == null && reads) {
+            stop = stop(type, SOURCE);
+        }
+        use(connection);
+        return new Part.Job(t, Part.Job.Kind.DESTINATION, request, reply, params, List.of(), hooks(type), modes, where,
+                Part.Job.SHARED_LANE, stop, false, new Part.Job.Connection(type(connection), written, reads));
+    }
+
+    /** The payload {@code stop = ...} names on {@code annotation}, or {@code null} when it names none. */
+    private Type stop(TypeElement type, String annotation) {
+        Object v = value(find(type, annotation), "stop");
+        if (v instanceof TypeMirror m && m.getKind() == TypeKind.DECLARED) {
+            return payload(m);
+        }
+        return null;
+    }
+
     /** A job's {@code run}: one request (a source's may take a {@code Closer} after it). */
     private ExecutableElement run(TypeElement type, boolean source) {
         for (ExecutableElement m : methods(type)) {
@@ -312,11 +390,6 @@ final class Reader {
             int n = m.getParameters().size();
             boolean closer = n == 2 && source && isType(m.getParameters().get(1).asType(), CLOSER);
             if (n == 1 || closer) {
-                if (closer) {
-                    error(m, simple(type) + ".run(request, closer): the processor writes a source's run with its"
-                            + " request alone for now");
-                    return null;
-                }
                 return m;
             }
         }

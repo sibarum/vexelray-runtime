@@ -11,8 +11,9 @@ final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
 
     private final dev.vexelray.runtime.host.sample.SampleConfig sampleConfig = new dev.vexelray.runtime.host.sample.SampleConfig();
     private dev.vexelray.runtime.host.sample.Counter counter;
-    private dev.vexelray.runtime.host.sample.Shouter shouter;
     private dev.vexelray.runtime.host.sample.Journal journal;
+    private dev.vexelray.runtime.host.sample.Ledger ledger;
+    private dev.vexelray.runtime.host.sample.Shouter shouter;
     private dev.vexelray.runtime.host.sample.Store store;
     private dev.vexelray.runtime.host.sample.Greeting greeting;
     private dev.vexelray.runtime.host.sample.Piece left;
@@ -45,14 +46,19 @@ final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
         return counter;
     }
 
-    /** The {@code shouter} this wiring built; null before its phase, or in a mode that does not build it. */
-    dev.vexelray.runtime.host.sample.Shouter shouter() {
-        return shouter;
-    }
-
     /** The {@code journal} this wiring built; null before its phase, or in a mode that does not build it. */
     dev.vexelray.runtime.host.sample.Journal journal() {
         return journal;
+    }
+
+    /** The {@code ledger} this wiring built; null before its phase, or in a mode that does not build it. */
+    dev.vexelray.runtime.host.sample.Ledger ledger() {
+        return ledger;
+    }
+
+    /** The {@code shouter} this wiring built; null before its phase, or in a mode that does not build it. */
+    dev.vexelray.runtime.host.sample.Shouter shouter() {
+        return shouter;
     }
 
     /** The {@code store} this wiring built; null before its phase, or in a mode that does not build it. */
@@ -91,23 +97,42 @@ final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
         counter = new dev.vexelray.runtime.host.sample.Counter(dev.vexelray.runtime.core.Inboxes.sender(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", dev.vexelray.runtime.host.sample.Counted.TOPIC));
         dev.vexelray.runtime.core.Inboxes.mailbox(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", "dev.vexelray.runtime.host.sample.Counter#stored", dev.vexelray.runtime.host.sample.Stored.TOPIC, counter::stored, 64);
         dev.vexelray.runtime.core.Inboxes.mailbox(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", "dev.vexelray.runtime.host.sample.Counter#shouted", dev.vexelray.runtime.host.sample.Shouted.TOPIC, counter::shouted, 64);
-        shouter = new dev.vexelray.runtime.host.sample.Shouter();
-        dev.vexelray.runtime.core.Jobs.reply(host, "dev.vexelray.runtime.host.sample.Shouter", dev.vexelray.runtime.host.sample.Shout.TOPIC, shouter::run, dev.vexelray.runtime.host.sample.Shouted.TOPIC);
         journal = sampleConfig.journal();
         if (journal != null) {
             host.disposer().register(journal);
+        } else {
+            dev.vexelray.runtime.core.Absences.provided("SampleConfig.journal()", "Journal", "Ledger", "Store", "SampleConfig.announce()");
         }
+        ledger = new dev.vexelray.runtime.host.sample.Ledger(journal);
+        dev.vexelray.runtime.core.Destinations.<dev.vexelray.runtime.host.sample.Tape>atStart(host, "dev.vexelray.runtime.host.sample.Ledger", "ledger", () -> ledger.open(), c -> ledger.close(c), java.util.List.of(dev.vexelray.runtime.core.Destinations.<dev.vexelray.runtime.host.sample.Tape, dev.vexelray.runtime.host.sample.Stored>write(dev.vexelray.runtime.host.sample.Stored.TOPIC, (c, m) -> ledger.write(c, m))));
+        shouter = new dev.vexelray.runtime.host.sample.Shouter();
+        dev.vexelray.runtime.core.Jobs.reply(host, "dev.vexelray.runtime.host.sample.Shouter", dev.vexelray.runtime.host.sample.Shout.TOPIC, shouter::run, dev.vexelray.runtime.host.sample.Shouted.TOPIC);
         dev.vexelray.runtime.core.Daemons.Daemon storeDaemon = host.daemons().daemon("store", false);
         store = new dev.vexelray.runtime.host.sample.Store(journal, host.daemons().sender(storeDaemon, dev.vexelray.runtime.host.sample.Stored.TOPIC));
         host.daemons().mailbox(storeDaemon, "dev.vexelray.runtime.host.sample.Store#put", dev.vexelray.runtime.host.sample.Put.TOPIC, (message, superseded) -> store.put(message), 64);
         host.daemons().hook(host.lifecycle(), storeDaemon, "started", store::open);
         host.daemons().hook(host.lifecycle(), storeDaemon, "stopping", store::flush);
         greeting = sampleConfig.greeting(host.setting("sample.greeting", "hello"));
+        if (greeting == null) {
+            dev.vexelray.runtime.core.Absences.provided("SampleConfig.greeting()", "Greeting", "SampleConfig.banner()", "SampleConfig.announce()");
+        }
         left = sampleConfig.left();
+        if (left == null) {
+            dev.vexelray.runtime.core.Absences.provided("SampleConfig.left()", "Piece", "SampleConfig.shelf()");
+        }
         right = sampleConfig.right();
+        if (right == null) {
+            dev.vexelray.runtime.core.Absences.provided("SampleConfig.right()", "Piece", "SampleConfig.shelf()");
+        }
         shelf = sampleConfig.shelf(dev.vexelray.runtime.api.All.<dev.vexelray.runtime.host.sample.Piece>of(left, right));
+        if (shelf == null) {
+            dev.vexelray.runtime.core.Absences.provided("SampleConfig.shelf()", "Shelf");
+        }
         if ("session".equals(mode)) {
             banner = sampleConfig.banner(greeting);
+            if (banner == null) {
+                dev.vexelray.runtime.core.Absences.provided("SampleConfig.banner()", "Banner");
+            }
         }
         sampleConfig.announce(journal, greeting);
     }

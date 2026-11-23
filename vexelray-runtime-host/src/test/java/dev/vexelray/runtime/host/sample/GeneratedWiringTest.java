@@ -14,6 +14,7 @@ import dev.vexelray.runtime.model.Type;
 import dev.vexelray.runtime.model.Value;
 import dev.vexelray.runtime.model.Where;
 import dev.vexelray.runtime.processor.HeadlessProfile;
+import dev.vexelray.runtime.testing.Golden;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -21,7 +22,6 @@ import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,7 +34,6 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * The sample runtime built through a hand-written model, with no annotations and no javac front end: its wiring is
@@ -83,6 +82,10 @@ final class GeneratedWiringTest {
                         List.of(Param.of("counted", sender(counted))),
                         List.of(Mailbox.of("stored", stored), Mailbox.of("shouted", shouted)), List.of(), List.of(),
                         Set.of(), Where.named("Counter")))
+                .part(new Part.Job(t("Ledger"), Part.Job.Kind.DESTINATION, null, null,
+                        List.of(Param.of("journal", journal)), List.of(), List.of(), Set.of(), Where.named("Ledger"),
+                        Part.Job.SHARED_LANE, null, false,
+                        new Part.Job.Connection(t("Tape"), List.of(Mailbox.of("write", stored)), false)))
                 .part(new Part.Job(t("Shouter"), Part.Job.Kind.JOB, shout, shouted, List.of(), List.of(), List.of(),
                         Set.of(), Where.named("Shouter")))
                 .part(new Part.Daemon(t("Store"), false,
@@ -111,19 +114,8 @@ final class GeneratedWiringTest {
         return result.source();
     }
 
-    static String golden() throws IOException {
-        try (InputStream in = GeneratedWiringTest.class.getResourceAsStream(GOLDEN)) {
-            return in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
-        }
-    }
-
-    static void matchesGolden(String actual, String what) throws IOException {
-        if (!actual.replace("\r\n", "\n").equals(golden())) {
-            Path out = Paths.get("target", GOLDEN + "." + what);
-            Files.writeString(out, actual);
-            fail("the wiring " + what + " differs from " + GOLDEN + " (or it is missing); it is in "
-                    + out.toAbsolutePath() + ". If the change is meant, copy it over the golden file");
-        }
+    static void matchesGolden(String actual, String what) {
+        Golden.assertMatches(GeneratedWiringTest.class, GOLDEN, actual, what);
     }
 
     /** The hand-written model generates the golden wiring: the model is the contract. */
@@ -193,7 +185,10 @@ final class GeneratedWiringTest {
         List<String> lines = journal.lines();
         assertEquals("announce hi", lines.get(0));
         assertEquals("open on vexel-daemon-store", lines.get(1));
-        assertEquals(List.of("first line", "flush"), lines.subList(2, lines.size()));
+        assertEquals(List.of("first line", "flush"), lines.subList(2, lines.size()).stream()
+                .filter(l -> !l.startsWith("ledger")).toList());
+        assertTrue(lines.contains("ledger first line"), "the destination wrote what was stored: " + lines);
+        assertTrue(lines.indexOf("ledger closed") > lines.indexOf("ledger first line"), lines.toString());
         assertTrue(journal.closed(), "the disposer closed the journal");
     }
 }

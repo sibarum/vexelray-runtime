@@ -1,28 +1,17 @@
 package dev.vexelray.runtime.processor;
 
+import dev.vexelray.runtime.testing.Compilation;
+import dev.vexelray.runtime.testing.Compilation.Compiled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import javax.tools.Diagnostic;
-import javax.tools.DiagnosticCollector;
-import javax.tools.JavaCompiler;
-import javax.tools.JavaFileObject;
-import javax.tools.SimpleJavaFileObject;
-import javax.tools.StandardJavaFileManager;
-import javax.tools.ToolProvider;
 import java.io.IOException;
-import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * The processor surfaces each of the model's refusals at the Java element it is about (clean-slate plan R3: "the
@@ -35,66 +24,8 @@ final class RuntimeProcessorTest {
     @TempDir
     Path out;
 
-    /** One compilation: what it said, and the sources by name, to read a diagnostic's line from. */
-    record Compiled(boolean ok, List<Diagnostic<? extends JavaFileObject>> diagnostics, Map<String, String> sources,
-                    Path out) {
-
-        List<Diagnostic<? extends JavaFileObject>> errors() {
-            return diagnostics.stream().filter(d -> d.getKind() == Diagnostic.Kind.ERROR).toList();
-        }
-
-        /** The one error containing {@code fragment}, asserted to sit on the line containing {@code line}. */
-        void errorAt(String fragment, String line) {
-            List<Diagnostic<? extends JavaFileObject>> found = errors().stream()
-                    .filter(d -> d.getMessage(null).contains(fragment)).toList();
-            if (found.size() != 1) {
-                fail("expected one error with '" + fragment + "', got " + found.size() + ":\n" + this);
-            }
-            Diagnostic<? extends JavaFileObject> d = found.get(0);
-            String file = d.getSource().getName();
-            String source = sources.get(file.substring(file.lastIndexOf('/') + 1).replace(".java", ""));
-            String at = source.lines().toList().get((int) d.getLineNumber() - 1);
-            assertTrue(at.contains(line), "'" + fragment + "' was reported at '" + at.strip() + "', not at '" + line
-                    + "'");
-        }
-
-        @Override
-        public String toString() {
-            StringBuilder s = new StringBuilder();
-            for (Diagnostic<? extends JavaFileObject> d : diagnostics) {
-                s.append(d.getKind()).append(' ').append(d.getLineNumber()).append(": ").append(d.getMessage(null))
-                        .append('\n');
-            }
-            return s.toString();
-        }
-    }
-
-    Compiled compile(String... classes) throws IOException {
-        Map<String, String> sources = new LinkedHashMap<>();
-        List<JavaFileObject> files = new ArrayList<>();
-        for (String source : classes) {
-            String name = source.replaceAll("(?s).*?(?:class|record|@interface) (\\w+).*", "$1");
-            sources.put(name, source);
-            files.add(new SimpleJavaFileObject(URI.create("string:///app/" + name + ".java"),
-                    JavaFileObject.Kind.SOURCE) {
-                @Override
-                public CharSequence getCharContent(boolean ignore) {
-                    return source;
-                }
-            });
-        }
-        JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
-        DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
-        Path classesOut = Files.createDirectories(out.resolve("classes"));
-        Path generated = Files.createDirectories(out.resolve("generated"));
-        try (StandardJavaFileManager fm = javac.getStandardFileManager(diagnostics, null, null)) {
-            JavaCompiler.CompilationTask task = javac.getTask(null, fm, diagnostics,
-                    List.of("-classpath", System.getProperty("java.class.path"), "-d", classesOut.toString(),
-                            "-s", generated.toString()), null, files);
-            task.setProcessors(List.of(new RuntimeProcessor()));
-            boolean ok = task.call();
-            return new Compiled(ok, diagnostics.getDiagnostics(), sources, generated);
-        }
+    Compiled compile(String... classes) {
+        return Compilation.of(classes).processors(new RuntimeProcessor()).in(out).run();
     }
 
     static final String IMPORTS = "package app;\nimport dev.vexelray.runtime.api.*;\nimport sibarum.atchung.*;\n";
@@ -112,7 +43,7 @@ final class RuntimeProcessorTest {
                         + " return new Name(text); }\n}\n",
                 IMPORTS + "@Component\npublic final class Greeter {\n    public Greeter(Name name) {}\n}\n");
         assertTrue(c.ok(), c.toString());
-        Path wiring = c.out().resolve("app/AppWiring.java");
+        Path wiring = c.generated().resolve("app/AppWiring.java");
         assertTrue(Files.exists(wiring), c.toString());
         String src = Files.readString(wiring);
         assertTrue(src.contains("name = config.name(host.setting(\"app.name\", \"x\"));"), src);
@@ -124,7 +55,7 @@ final class RuntimeProcessorTest {
         Compiled c = compile(IMPORTS + "public record Name(String text) {}\n",
                 IMPORTS + "@Component\npublic final class Greeter {\n    public Greeter(Name name) {}\n}\n");
         assertTrue(c.ok(), c.toString());
-        assertFalse(Files.exists(c.out().resolve("app/AppWiring.java")));
+        assertFalse(Files.exists(c.generated().resolve("app/AppWiring.java")));
     }
 
     // --- the model's refusals, at their elements ------------------------------------------------------------------
@@ -230,12 +161,30 @@ final class RuntimeProcessorTest {
     }
 
     @Test
+    void aSourceWhoseRunTakesACloserIsReadWithItsStop() throws IOException {
+        Compiled c = compile(ENTRY,
+                IMPORTS + "public record Dial(String host) {\n"
+                        + "    public static final Topic<Dial> TOPIC = Topic.edge(Dial.class);\n}\n",
+                IMPORTS + "public record Hangup(String host) {\n"
+                        + "    public static final Topic<Hangup> TOPIC = Topic.edge(Hangup.class);\n}\n",
+                IMPORTS + "public record Heard(String line) {\n"
+                        + "    public static final Topic<Heard> TOPIC = Topic.edge(Heard.class);\n}\n",
+                IMPORTS + "@Source(stop = Hangup.class)\npublic final class Line {\n"
+                        + "    public Heard run(Dial d, Closer closer) { return new Heard(d.host()); }\n}\n",
+                IMPORTS + "@Component\npublic final class Ear {\n    @Subscribe public void heard(Heard h) {}\n}\n");
+        assertTrue(c.ok(), c.toString());
+        String src = Files.readString(c.generated().resolve("app/AppWiring.java"));
+        assertTrue(src.contains("Sources.run(host, \"app.Line\", \"line\", app.Dial.TOPIC, line::run, app.Heard.TOPIC,"
+                + " app.Hangup.TOPIC);"), src);
+    }
+
+    @Test
     void aStaticRecipeIsCalledOnItsClass() throws IOException {
         Compiled c = compile(ENTRY, IMPORTS + "public record Name(String text) {}\n",
                 IMPORTS + "@Configuration\npublic final class Config {\n    private Config() {}\n"
                         + "    @Provides public static Name name() { return new Name(\"n\"); }\n}\n");
         assertTrue(c.ok(), c.toString());
-        String src = Files.readString(c.out().resolve("app/AppWiring.java"));
+        String src = Files.readString(c.generated().resolve("app/AppWiring.java"));
         assertTrue(src.contains("name = app.Config.name();"), src);
         assertFalse(src.contains("new app.Config()"), src);
     }

@@ -84,7 +84,12 @@ final class Network {
                 }
             }
             if (p instanceof Part.Job j) {
-                declared(j.kind() + " " + j.name() + " runs on " + j.request().simple(), j.request(), j.where());
+                if (j.request() != null) {
+                    declared(j.kind() + " " + j.name() + " runs on " + j.request().simple(), j.request(), j.where());
+                }
+                if (j.stop() != null) {
+                    declared(j.kind() + " " + j.name() + " stops on " + j.stop().simple(), j.stop(), j.where());
+                }
                 if (j.reply() != null) {
                     declared(j.kind() + " " + j.name() + " answers with " + j.reply().simple(), j.reply(), j.where());
                 }
@@ -132,7 +137,7 @@ final class Network {
     private void jobs() {
         Map<Type, Part.Job> byRequest = new LinkedHashMap<>();
         for (Part.Job j : model.parts(Part.Job.class)) {
-            Part.Job first = byRequest.putIfAbsent(j.request(), j);
+            Part.Job first = j.request() == null ? null : byRequest.putIfAbsent(j.request(), j);
             if (first != null) {
                 error(j.where(), j.kind() + " " + j.name() + " and " + first.kind() + " " + first.name() + " both run"
                         + " on " + j.request().simple() + ". A request has one part that answers it: give each a"
@@ -217,7 +222,7 @@ final class Network {
 
     private Part.Job jobOn(Type request) {
         for (Part.Job j : model.parts(Part.Job.class)) {
-            if (j.request().equals(request)) {
+            if (request.equals(j.request())) {
                 return j;
             }
         }

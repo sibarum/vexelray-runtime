@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>dev.vexelray.runtime</groupId>
+        <artifactId>vexelray-runtime</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>vexelray-runtime-testing</artifactId>
+
+    <description>
+        For profile and runtime authors' tests (clean-slate plan §3.1): a harness that compiles sources with the
+        processors on the class path and reads back what they said, line by line; a golden-file assertion; the base
+        of a profile's table test; and factories for a hand-written wiring model. Test scope in whatever uses it.
+    </description>
+
+    <dependencies>
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-spi</artifactId>
+        </dependency>
+        <!-- Compile scope here: the table test's base and the assertions are JUnit's. -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-api</artifactId>
+        </dependency>
+    </dependencies>
+</project>

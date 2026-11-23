@@ -364,7 +364,7 @@ final class Resolution {
                 continue;
             }
             if (parameter.sends() != null) {
-                if (job.job() != Part.Job.Kind.SOURCE) {
+                if (!job.sends()) {
                     error(parameter.where(), who + " takes " + parameter.name() + ", a Sender. A job answers with"
                             + " its reply, which the wiring publishes, and sends nothing else: a request that leads to"
                             + " more is a component's to follow, and reading that keeps sending is a @Source");

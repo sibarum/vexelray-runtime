@@ -64,6 +64,9 @@ final class GeneratorTest {
         assertTrue(src.contains("        String mode = host.launch().mode();\n"
                 + "        if (\"fixed\".equals(mode)) {\n"
                 + "            store = appConfig.store();\n"
+                + "            if (store == null) {\n"
+                + "                dev.vexelray.runtime.core.Absences.provided(\"AppConfig.store()\", \"Store\");\n"
+                + "            }\n"
                 + "        }\n"), src);
     }
 
@@ -86,7 +89,8 @@ final class GeneratorTest {
         String src = source(model().part(provider("store", STORE))
                 .part(provider("announce", Type.VOID, p("store", STORE))).build());
         assertTrue(src.contains("        appConfig.announce(store);\n"), src);
-        assertFalse(src.contains("announce()"), src);
+        assertFalse(src.contains(" announce;"), src);
+        assertTrue(src.contains("Absences.provided(\"AppConfig.store()\", \"Store\", \"AppConfig.announce()\");"), src);
     }
 
     @Test
@@ -99,14 +103,58 @@ final class GeneratorTest {
 
     @Test
     void whatIsNotWrittenYetIsRefusedByName() {
-        Part.Job destination = new Part.Job(Type.of("app.Sink"), Part.Job.Kind.DESTINATION, SAVE, null, List.of(),
-                List.of(), List.of(), Set.of(), Where.named("Sink"));
+        Part.Job source = new Part.Job(Type.of("app.Reader"), Part.Job.Kind.SOURCE, SAVE, null, List.of(),
+                List.of(), List.of(), Set.of(), Where.named("Reader"));
         Model m = model().channel(Channel.edge(SAVE, "app.Save.TOPIC")).channel(Channel.state(DOC, "app.Doc.TOPIC"))
-                .part(destination).part(binding(STORE, Bound.owns(DOC))).part(component(CACHE)).build();
+                .part(source).part(binding(STORE, Bound.owns(DOC))).part(component(CACHE)).build();
         Generator.Result r = write(m);
         assertTrue(r.failed());
         assertEquals(2, r.problems().size(), r.problems().toString());
-        assertTrue(r.problems().get(0).message().contains("does not write destinations yet"));
+        assertTrue(r.problems().get(0).message().contains("answers with nothing"));
         assertTrue(r.problems().get(1).message().contains("bindings plan B2"));
+    }
+
+    static final Type LINE = Type.of("app.Line");
+    static final Type CONN = Type.of("java.io.Writer");
+
+    @Test
+    void aDestinationOpenedAtStartWritesEachMessageToItsOneConnection() {
+        Part.Job sink = new Part.Job(Type.of("app.Sink"), Part.Job.Kind.DESTINATION, null, null, List.of(), List.of(),
+                List.of(), Set.of(), Where.named("Sink"), Part.Job.SHARED_LANE, null, false,
+                new Part.Job.Connection(CONN, List.of(Mailbox.of("write", LINE)), false));
+        String src = source(model().channel(Channel.edge(LINE, "app.Line.TOPIC")).part(sink).build());
+        assertTrue(src.contains("dev.vexelray.runtime.core.Destinations.<java.io.Writer>atStart(host, \"app.Sink\","
+                + " \"sink\", () -> sink.open(), c -> sink.close(c), java.util.List.of("
+                + "dev.vexelray.runtime.core.Destinations.<java.io.Writer, app.Line>write(app.Line.TOPIC,"
+                + " (c, m) -> sink.write(c, m))));"), src);
+    }
+
+    @Test
+    void aDestinationThatReadsOpensAConnectionPerKeyAndStopsOnItsStop() {
+        Type stop = Type.of("app.Hangup");
+        Part.Job socket = new Part.Job(Type.of("app.Socket"), Part.Job.Kind.DESTINATION, SAVE, DOC, List.of(),
+                List.of(), List.of(), Set.of(), Where.named("Socket"), Part.Job.SHARED_LANE, stop, false,
+                new Part.Job.Connection(CONN, List.of(Mailbox.of("write", LINE)), true));
+        String src = source(model().channel(Channel.edge(LINE, "app.Line.TOPIC"))
+                .channel(Channel.edge(SAVE, "app.Save.TOPIC")).channel(Channel.state(DOC, "app.Doc.TOPIC"))
+                .channel(Channel.edge(stop, "app.Hangup.TOPIC"))
+                .part(socket).part(ModelTest.listening(EDITOR, List.of(Mailbox.of("doc", DOC)))).build());
+        assertTrue(src.contains("dev.vexelray.runtime.core.Destinations.<app.Save, java.io.Writer, app.Doc>keyed(host,"
+                + " \"app.Socket\", \"socket\", app.Save.TOPIC, q -> socket.open(q), (q, c) -> socket.run(q, c),"
+                + " app.Doc.TOPIC, app.Hangup.TOPIC, c -> socket.close(c), java.util.List.of("
+                + "dev.vexelray.runtime.core.Destinations.<java.io.Writer, app.Line>write(app.Line.TOPIC,"
+                + " (c, m) -> socket.write(c, m))));"), src);
+    }
+
+    @Test
+    void aSourceWhoseRunTakesACloserIsHandedItsRunAndItsStop() {
+        Type stop = Type.of("app.Hangup");
+        Part.Job reader = new Part.Job(Type.of("app.Reader"), Part.Job.Kind.SOURCE, SAVE, DOC, List.of(), List.of(),
+                List.of(), Set.of(), Where.named("Reader"), Part.Job.SHARED_LANE, stop, true, null);
+        String src = source(model().channel(Channel.edge(SAVE, "app.Save.TOPIC"))
+                .channel(Channel.state(DOC, "app.Doc.TOPIC")).channel(Channel.edge(stop, "app.Hangup.TOPIC"))
+                .part(reader).part(ModelTest.listening(EDITOR, List.of(Mailbox.of("doc", DOC)))).build());
+        assertTrue(src.contains("dev.vexelray.runtime.core.Sources.run(host, \"app.Reader\", \"reader\", app.Save.TOPIC,"
+                + " reader::run, app.Doc.TOPIC, app.Hangup.TOPIC);"), src);
     }
 }

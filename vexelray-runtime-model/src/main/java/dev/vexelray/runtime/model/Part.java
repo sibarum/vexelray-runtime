@@ -135,15 +135,43 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
      * by its request's channel.
      *
      * @param job     which of the three
-     * @param request what it runs on (a destination: what it writes)
+     * @param request what it runs on; for a destination, what opens a connection per key, or {@code null} for one
+     *                connection opened at start
      * @param reply   what it answers with, or {@code null}
      * @param fields  its instance fields, held to what a parameter would be: a job keeps no state of its own
      * @param lane    the named job lane it runs on, or {@link #SHARED_LANE}
+     * @param stop    for a source or destination, the payload whose message stops its key ({@code stop = ...}), or
+     *                {@code null}
+     * @param closer  for a source, whether its {@code run} takes a {@code Closer} after the request
+     * @param connection for a destination, its connection; {@code null} otherwise
      */
     record Job(Type type, Kind job, Type request, Type reply, List<Param> params, List<Param> fields,
-               List<Hook> hooks, Set<String> modes, Where where, String lane) implements Part {
+               List<Hook> hooks, Set<String> modes, Where where, String lane, Type stop, boolean closer,
+               Connection connection) implements Part {
 
         public enum Kind { JOB, SOURCE, DESTINATION }
+
+        /**
+         * A destination's connection: what its {@code open} returns, what it writes to it ({@code write(C, M)}, one
+         * mailbox per message type), and whether it also reads from it ({@code @Source}'s {@code run(Q, C)},
+         * answering with the job's reply).
+         *
+         * @param type   the connection's type
+         * @param writes each {@code write} method, by the message it writes
+         * @param reads  whether the part is also a source
+         */
+        public record Connection(Type type, List<Mailbox> writes, boolean reads) {
+            public Connection {
+                Objects.requireNonNull(type, "type");
+                writes = List.copyOf(writes);
+            }
+        }
+
+        /** On a named lane, with no stop, closer or connection. */
+        public Job(Type type, Kind job, Type request, Type reply, List<Param> params, List<Param> fields,
+                   List<Hook> hooks, Set<String> modes, Where where, String lane) {
+            this(type, job, request, reply, params, fields, hooks, modes, where, lane, null, false, null);
+        }
 
         /** The shared job lane, as {@code Job.SHARED_LANE}. */
         public static final String SHARED_LANE = "<jobs>";
@@ -151,13 +179,18 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
         /** On the shared job lane. */
         public Job(Type type, Kind job, Type request, Type reply, List<Param> params, List<Param> fields,
                    List<Hook> hooks, Set<String> modes, Where where) {
-            this(type, job, request, reply, params, fields, hooks, modes, where, SHARED_LANE);
+            this(type, job, request, reply, params, fields, hooks, modes, where, SHARED_LANE, null, false, null);
         }
 
         public Job {
             Objects.requireNonNull(type, "type");
             Objects.requireNonNull(job, "job");
-            Objects.requireNonNull(request, "request");
+            if (request == null && !(job == Kind.DESTINATION && connection != null)) {
+                throw new IllegalArgumentException(type + ": only a destination opened at start has no request");
+            }
+            if ((job == Kind.DESTINATION) != (connection != null)) {
+                throw new IllegalArgumentException(type + ": a destination, and only a destination, has a connection");
+            }
             params = List.copyOf(params);
             fields = List.copyOf(fields);
             hooks = List.copyOf(hooks);
@@ -169,6 +202,17 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
         @Override
         public String name() {
             return type.simple();
+        }
+
+        /** A destination's {@code write} methods: what it hears. */
+        @Override
+        public List<Mailbox> mailboxes() {
+            return connection == null ? List.of() : connection.writes();
+        }
+
+        /** Whether it sends as it goes: a source, or a destination that also reads. */
+        public boolean sends() {
+            return job == Kind.SOURCE || connection != null && connection.reads();
         }
 
         @Override

@@ -34,6 +34,8 @@ public final class Generator {
     static final String INBOXES = CORE + "Inboxes";
     static final String JOBS = CORE + "Jobs";
     static final String SOURCES = CORE + "Sources";
+    static final String DESTINATIONS = CORE + "Destinations";
+    static final String ABSENCES = CORE + "Absences";
     static final String RUNTIME_INFO = CORE + "RuntimeInfo";
     /** A {@code @Subscribe}'s capacity when it names none, as the annotation's default. */
     static final int CAPACITY = 64;
@@ -130,10 +132,6 @@ public final class Generator {
     }
 
     private void refuseWhatIsNotWrittenYet(Part p) {
-        if (p instanceof Part.Job j && j.job() == Part.Job.Kind.DESTINATION) {
-            error(p.where(), "@Destination " + p.name() + ": the generator does not write destinations yet, since how"
-                    + " one opens, writes and closes is not on the model. Wire it by hand for now");
-        }
         if (p instanceof Part.Job j && j.job() == Part.Job.Kind.SOURCE && j.reply() == null) {
             error(p.where(), "@Source " + p.name() + " answers with nothing, and the generator writes a source only"
                     + " with the payload it sends");
@@ -336,7 +334,7 @@ public final class Generator {
             after.add("host.disposer().register(" + field + ");");
         }
         String name = p.type().name();
-        for (Mailbox m : p.mailboxes()) {
+        for (Mailbox m : p instanceof Part.Job ? List.<Mailbox>of() : p.mailboxes()) {
             String topic = model.channel(m.payload()).expression();
             int capacity = m.capacity() > 0 ? m.capacity() : CAPACITY;
             String mailbox = literal(name + "#" + m.method());
@@ -354,11 +352,15 @@ public final class Generator {
             }
         }
         if (p instanceof Part.Job j) {
-            String request = model.channel(j.request()).expression();
+            String request = j.request() == null ? null : model.channel(j.request()).expression();
             String reply = j.reply() == null ? null : model.channel(j.reply()).expression();
-            if (j.job() == Part.Job.Kind.SOURCE) {
+            String stop = j.stop() == null ? "null" : model.channel(j.stop()).expression();
+            if (j.job() == Part.Job.Kind.DESTINATION) {
+                after.add(destination(j, field, request, reply, stop));
+            } else if (j.job() == Part.Job.Kind.SOURCE) {
+                String run = j.closer() ? field + "::run" : "(request, closer) -> " + field + ".run(request)";
                 after.add(SOURCES + ".run(host, " + literal(name) + ", " + literal(threadName(j)) + ", " + request
-                        + ", (request, closer) -> " + field + ".run(request), " + reply + ", null);");
+                        + ", " + run + ", " + reply + ", " + stop + ");");
             } else {
                 String lane = j.lane().equals(Part.Job.SHARED_LANE) ? "" : literal(j.lane()) + ", ";
                 after.add(reply == null
@@ -374,8 +376,10 @@ public final class Generator {
                     : "host.lifecycle().on(" + literal(h.stage()) + ", " + literal(name) + ", " + field + "::"
                       + h.method() + ");");
         }
+        // A recipe may answer null, which means absent: nothing is then subscribed, closed or handed back, and it is
+        // reported once, here, naming what is built with the null (Provides). A constructor cannot return null.
+        String absent = p instanceof Part.Provider ? absence(p, handBack != null) : null;
         if (!after.isEmpty()) {
-            // A recipe may answer null, which means absent: nothing is then subscribed, closed or handed back.
             boolean nullable = p instanceof Part.Provider;
             String inner = nullable ? indent + "    " : indent;
             if (nullable) {
@@ -385,10 +389,68 @@ public final class Generator {
                 src.append(inner).append(line).append('\n');
             }
             if (nullable) {
-                src.append(indent).append("}\n");
+                src.append(indent).append(absent != null ? "} else {\n" : "}\n");
             }
+        } else if (absent != null) {
+            src.append(indent).append("if (").append(field).append(" == null) {\n");
+        }
+        if (absent != null) {
+            src.append(indent).append("    ").append(absent).append('\n').append(indent).append("}\n");
         }
         close(guard, src);
+    }
+
+    /**
+     * The call reporting that recipe {@code p} answered null: its name, its type, and every part built with what it
+     * provides. A primitive is never absent.
+     */
+    private String absence(Part p, boolean handedBack) {
+        if (p.type().primitive()) {
+            return null;
+        }
+        StringBuilder call = new StringBuilder(ABSENCES).append(handedBack ? ".handedBack(" : ".provided(")
+                .append(literal(p.name())).append(", ").append(literal(p.type().simple()));
+        for (Plan.Step s : plan.steps()) {
+            for (Plan.Arg a : s.args()) {
+                boolean takes = a instanceof Plan.Arg.Built b && b.writers().contains(p)
+                        || a instanceof Plan.Arg.Every e && e.providers().contains(p)
+                        || a instanceof Plan.Arg.Maybe m && m.writers().contains(p);
+                if (takes) {
+                    call.append(", ").append(literal(s.part().name()));
+                    break;
+                }
+            }
+        }
+        return call.append(");").toString();
+    }
+
+    /**
+     * A destination on its topics (Destinations): a connection per key of its request, or one opened at start, written
+     * by its {@code write} methods, read by its {@code run} when it is also a source, and closed by its {@code close}.
+     */
+    private String destination(Part.Job j, String field, String request, String reply, String stop) {
+        Part.Job.Connection c = j.connection();
+        String connection = c.type().toString();
+        StringBuilder writes = new StringBuilder("java.util.List.of(");
+        for (int i = 0; i < c.writes().size(); i++) {
+            Mailbox w = c.writes().get(i);
+            writes.append(i == 0 ? "" : ", ").append(DESTINATIONS).append(".<").append(connection).append(", ")
+                    .append(w.payload()).append(">write(").append(model.channel(w.payload()).expression())
+                    .append(", (c, m) -> ").append(field).append(".").append(w.method()).append("(c, m))");
+        }
+        writes.append(")");
+        String name = literal(j.type().name());
+        String thread = literal(threadName(j));
+        String close = "c -> " + field + ".close(c)";
+        if (request == null) {
+            return DESTINATIONS + ".<" + connection + ">atStart(host, " + name + ", " + thread + ", () -> " + field
+                    + ".open(), " + close + ", " + writes + ");";
+        }
+        String replyType = j.reply() == null ? "java.lang.Object" : j.reply().toString();
+        return DESTINATIONS + ".<" + j.request() + ", " + connection + ", " + replyType + ">keyed(host, " + name + ", "
+                + thread + ", " + request + ", q -> " + field + ".open(q), "
+                + (c.reads() ? "(q, c) -> " + field + ".run(q, c), " + reply : "null, null") + ", " + stop + ", "
+                + close + ", " + writes + ");";
     }
 
     private static void close(boolean guard, StringBuilder src) {
