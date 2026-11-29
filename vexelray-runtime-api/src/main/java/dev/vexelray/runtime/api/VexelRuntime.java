@@ -8,10 +8,11 @@ import java.lang.annotation.Target;
 /**
  * Marks a headless runtime's entry class, and carries what every runtime needs and nothing a window does.
  *
- * <p><b>Proposed, not ruled</b> (clean-slate plan Q10). Modelled member for member on {@code @VexelApp}'s
+ * <p><b>Ruled</b> (clean-slate plan Q10, 2026-11-28). Modelled member for member on {@code @VexelApp}'s
  * {@code name}, {@code formerNames} and {@code starters}, which the GUI entry keeps beside its window facts, so that
  * when vexelray-framework migrates, the processor reads the same three members off whichever entry the compilation
- * has. The other shape on the table, the identity members on a {@link Configuration}, would also keep these names.
+ * has. The identity members are not put on a {@link Configuration}, which says how parts are built, not which
+ * runtime they make.
  *
  * <pre>{@code
  * @VexelRuntime(name = "shard", starters = StorageStarter.class)

@@ -1,6 +1,6 @@
 # `vexelray-runtime`: the runtime model, clean slate
 
-Status: **R0 and most of R1 built; R2 drafted for ruling; R3 and R4 built** (2026-11-23, §4.0 has the detail). The author chose the repository name and ruled on `@Daemon` and the runtime model, and chose a clean-slate design over an
+Status: **R0 and most of R1 built; R2 ruled (2026-11-28); R3 and R4 built** (2026-11-23, §4.0 has the detail). The author chose the repository name and ruled on `@Daemon` and the runtime model, and chose a clean-slate design over an
 in-place extraction, on 2026-11-17. Nothing in `vexelray-framework` has changed.
 
 The compile-time wiring in `vexelray-framework`, the `-api` vocabulary and the `-processor` that reads it, was written for a
@@ -540,7 +540,7 @@ There are three ways out:
 - (b) Each profile ships its own mode enum and its own `@OnMode`-shaped annotation.
 - (c) The runtime fixes a small universal set (`NORMAL`, `HEADLESS`, `FIXED`) that profiles map.
 
-(a) is recommended. It keeps one annotation and one rule, and the house rule (*a compile error beats a startup
+(a) is ruled (the author, 2026-11-28). It keeps one annotation and one rule, and the house rule (*a compile error beats a startup
 error*) still holds. The GUI profile's `modes()` is `WINDOWED, FRAMES`.
 
 ---
@@ -556,7 +556,7 @@ exists, against the milestones below:
 |---|---|---|
 | **R0** | Parent POM and modules `-api`, `-core`, `-spi`, `-processor`, `-host`, `-architecture`; the no-LWJGL enforcer rule; the guards, each shown red on a planted violation (`GuardsTest`) | `-link`, `-testing`, `-acceptance` modules; `vexelray-build` stamping; the `vexelray-bom` entry and `bootstrap.sh`; the native build |
 | **R1** | `-core`'s copies with their tests (81 copied tests pass on `Host`); `docs/copied.md` | The processor's generic classes and their tests |
-| **R2** (drafts for ruling) | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)` | The design document and the author's ruling; `@MainThread`'s text; Q15, Q16 |
+| **R2** | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)`, `@Local`/`@Deadline`/`@IdempotencyKey` (Q16). **2026-11-28:** ruled by the author, each as drafted (*R2's rulings*, below); `@MainThread`'s text rewritten as the profile's flag; Q3, Q10, Q11, Q15, Q16 closed | What Q11's ruling adds and nothing builds yet: a profile's stage carrying a payload, and a daemon waiting for another's *started*. The framework annotations R2 keeps as they were are not re-read one by one |
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime. **Later on 2026-11-21:** the generator (`Generator`, `GeneratorTest`), and a sample built through a hand-written model whose wiring is held to a golden file, compiled with `-Xlint:all -Werror`, and run on a real `Host` (`-host`'s `GeneratedWiringTest`: a daemon with hooks, a component, a job, `All<T>`, a setting, a session-only recipe, a closeable) . **2026-11-23:** the annotation processor (`RuntimeProcessor`, `Reader`): the sample, annotated, is compiled by `-host`'s build with the processor and generates the same golden wiring as the hand-built model, which then runs; each refusal is shown at its Java element (`RuntimeProcessorTest`, 14); static `@Provides`, named job lanes, `@Daemon(name)`; Q16's spellings drafted as `@Local`, `@Deadline`, `@IdempotencyKey` . **Later on 2026-11-23:** destinations (at start, or a connection per key, reading too when also a `@Source`), a source's `run(request, closer)` and `stop`, `Absences` for a recipe answering null; `-testing` (`Compilation`, `Golden`, `ProfileTableTest`, `Models`), which the processor's, the sample's and the headless table tests now use; `-acceptance`'s greeter, compiled by the processor, run as a JVM program and, with `-Pnative`, as a 15 MB native binary built in 21 s with no reachability config, both by test | Bound state (bindings B2); the Java-body checks (`StepCheck`) and deep immutability (`Shareable`), which are R1's copies not yet made; `vexelray-build` stamping |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9). **2026-11-23:** Q20's pacing (`Pacing`: the frame gap with its two parks, a batch limit on atchung's new `Pump.drain(max)`, back to back as the opt-out), shown by `DaemonPacingTest` (a lone message at once, a storm a batch a frame, a batch limit in order, a ping-pong paced to the frame and spinning without it); the watchdog's per-daemon timeouts (`stall`, `busy`) and its heartbeat; `@Daemon(frame, batch, stall, busy)`, read by the processor and written into the daemon's declaration; the model refuses a misspelt pace and an unbounded mailbox on a daemon, and reports each loop of topics between daemons, refusing one that nothing paces; `-acceptance`'s greeter grows a journal daemon (a file opened while starting, flushed while stopping) and a listener on a loopback socket built from the journal's own file, and its tests check, on the JVM and as a native binary with empty reachability config, that it starts its daemons, answers on its socket, logs the watchdog's heartbeat, and on Ctrl+C (SIGTERM elsewhere) runs the stopping hooks in reverse order and exits 130 | The shared frame clock and staggered frames (Q20's item 1: each daemon has its own clock); the static analysis past loops (what each loop writes, and conflicting writes, Q20's item 5); the SIGTERM run on Linux, which the tests do but this machine cannot |
 
@@ -640,6 +640,36 @@ depends on it.
 - **`Pump.drain(max)` is an ordered pump's only**: a plain pump drains mailbox by mailbox, and a limit there would
   starve the later mailboxes. What a limited drain leaves is the next drain's, first, and still counts for
   `hasQueued`. tactroller's suite passes on it.
+
+#### R2's rulings (the author, 2026-11-28)
+
+Each draft was put to the author beside its alternatives. Each was ruled as drafted, and two of Q11's open points
+were ruled in besides.
+
+- **`@Daemon`'s pacing is spelled as drafted**: a duration is a string, a whole number and a unit (`"5ms"`, `"2s"`),
+  checked by the processor; `BACK_TO_BACK`, `SHARED` and `MAILBOXES` stay. The alternatives were two members per
+  duration (a number and a `TimeUnit`) and the frame as a rate in hertz.
+- **`Superseded`** and **`@Job(lane)`**: as drafted.
+- **Q10, the headless entry: `@VexelRuntime`**, an annotation of its own carrying `@VexelApp`'s `name`,
+  `formerNames` and `starters`, not identity members on a `@Configuration`.
+- **Q11, lifecycle hooks**: the three stages and their names (`started`, `stopping`, `stopped`; `@Started`,
+  `@Stopping`, `@Stopped`) as drafted, and two additions ruled in:
+  - **a profile's stage may carry a payload**, such as a `window-opened` hook taking the window's key. The built-in
+    three stay without one.
+  - **a daemon may wait for another's *started*** before its first delivery, so construction order is not the only
+    start order.
+
+  Neither addition is built. Their spelling is the next API work.
+- **Q16, the portability rules: annotations**, as drafted: `@Local` on a daemon's parameter, `@Deadline` and
+  `@IdempotencyKey` on a record component, not record types the runtime defines.
+- **Q3, `@View.window()`: a GUI annotation** beside `@View` (such as `@InWindow("tools")`), the GUI profile's. The
+  runtime's `@View` names no place.
+- **Q15: separate kinds.** Component, job, source, destination, view and daemon stay kinds of their own, one class
+  one kind. Reading the others as daemons can come later without touching application code.
+- **§3.3, run modes: option (a)**, `@OnMode(String[])` checked against `Profile.modes()`.
+- **`@MainThread`: the shape §2.3 proposed.** Where the profile lets application code own the main thread, at most
+  one daemon is `@MainThread`, the host runs its mailbox on the main thread, and it is never portable. The
+  one-direction rule stays, and the GUI profile keeps refusing it in application code (T7.1).
 
 ### 4.1 Building `vexelray-runtime`
 
@@ -808,7 +838,8 @@ the migration is designed against a finished API and not alongside one. What tha
 - **Q2: May application code own the main thread outside the GUI? Closed** (2026-11-17): a headless runtime gives
   the main thread to its host, and headless code may own it (§2.3). The shape, at most one `@MainThread` daemon run
   by the host, is this plan's proposal.
-- **Q3: Where does `@View.window()` go?** It could go into a GUI annotation beside `@View` (for example
+- **Q3: Where does `@View.window()` go? Closed** (the author, 2026-11-28): into a GUI annotation beside `@View`
+  (§4.0, *R2's rulings*). The question was: It could go into a GUI annotation beside `@View` (for example
   `@InWindow("tools")`), into `@View` as a generic `String place()` that each binding interprets, or away into
   the view binding entirely.
 - **Q4: Embedded mode.** §2.7 has `knowledge-embedded` as a runtime spawned in the host application's JVM and
@@ -827,12 +858,14 @@ the migration is designed against a finished API and not alongside one. What tha
 - **Q9: One logic, two hosts.** This plan says one entry per compilation. A multi-module application whose `-core`
   is shared by a windowed runtime and a headless one would compile `-core` with no entry, and each host module with
   its own. Confirm that is the intended shape.
-- **Q10: The headless runtime's entry.** It needs one (§2.4): something carries `name`, `formerNames` and
+- **Q10: The headless runtime's entry. Closed** (the author, 2026-11-28): `@VexelRuntime` (§4.0, *R2's rulings*).
+  The question was: It needs one (§2.4): something carries `name`, `formerNames` and
   `starters`, and is the handle a parent spawns. It can't be `@VexelApp` (the windowed runtime's) or `@Daemon`
   (the unit). Its name and shape are open. One option is an annotation of its own in `-runtime-api`. Another is
   for the entry to be the `@Configuration` that lists the runtime's daemons, with the identity members added there.
   The author's call.
-- **Q11: Lifecycle hooks.** §2.9 proposes stages declared by the profile, hooks as annotations meta-annotated
+- **Q11: Lifecycle hooks. Closed** (the author, 2026-11-28): the three stages as drafted, a profile's stage may carry
+  a payload, and a daemon may wait for another's *started* (§4.0, *R2's rulings*). The question was: §2.9 proposes stages declared by the profile, hooks as annotations meta-annotated
   `@Hook`, inheritance from abstract daemons with override-by-stage, and three built-in stages (`started`,
   `stopping`, `stopped`). Still open: the names, whether a stage may carry a payload (a `window-opened` hook taking
   the window's key), and whether start order by construction is enough, or a daemon may wait for another's
@@ -847,10 +880,12 @@ the migration is designed against a finished API and not alongside one. What tha
   halt as a message on a topic the parent hears; the parent's watchdog treats a dead child as a stall; or a halt
   in the child halts the parent, as a halt in a lane does today. It depends on Q12, since a child process can be
   restarted and an in-JVM runtime that halts has probably taken the JVM with it.
-- **Q15: Components and jobs under the daemon as the unit.** If the daemon is the runtime's basic unit, is a
+- **Q15: Components and jobs under the daemon as the unit. Closed** (the author, 2026-11-28): separate kinds (§4.0,
+  *R2's rulings*). The question was: If the daemon is the runtime's basic unit, is a
   `@Component` a daemon that shares the logic lane's tick, and a `@Job` a daemon-owned pool? Or do they stay
   separate kinds beside it? R2 rules it.
-- **Q16: Spelling the portability rules.** How a payload carries its deadline and its idempotency key (a typed
+- **Q16: Spelling the portability rules. Closed** (the author, 2026-11-28): `@Local`, `@Deadline` and
+  `@IdempotencyKey` (§4.0, *R2's rulings*). The question was: How a payload carries its deadline and its idempotency key (a typed
   record component the runtime defines, or an annotation on a component), and how a provided value is marked
   local to its runtime (an annotation on the provider, on the type, or a root's flag only).
 - **Q17: Programs with many daemons. Closed** (the author, 2026-11-17): *"Correct, and we don't gatekeep this

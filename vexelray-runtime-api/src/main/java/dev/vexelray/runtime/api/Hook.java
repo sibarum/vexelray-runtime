@@ -31,8 +31,13 @@ import java.lang.annotation.Target;
  * per class. It is found on superclasses too; a subclass's hook for the same stage overrides the inherited one, as a
  * Java method would, and calls {@code super} if it wants both.
  *
- * <p><b>Checked and generated: not yet</b> (R3/R4). {@code Lifecycle} and {@code Daemons} in
- * {@code vexelray-runtime-core} run hooks from a hand-written wiring today.
+ * <p><b>Checked and generated</b> (R3/R4). {@code vexelray-runtime-processor} reads hook methods, on superclasses
+ * too, into the wiring model, which refuses a stage the profile does not declare at the hook; the generated wiring
+ * registers each with {@code Lifecycle}, and {@code Daemons} runs a daemon's on its own thread.
+ *
+ * <p><b>Ruled, not built</b> (plan Q11, 2026-11-28): a profile's stage may carry a payload (a {@code window-opened}
+ * hook taking the window's key), and a daemon may wait for another's {@code started} before its first delivery. The
+ * runtime's three stages stay without a payload. Neither is spelled here yet.
  */
 @Target(ElementType.ANNOTATION_TYPE)
 @Retention(RetentionPolicy.CLASS)

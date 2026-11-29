@@ -19,7 +19,8 @@ import java.lang.annotation.Target;
  * <p><b>When and where it runs is the profile's.</b> Its {@link Subscribe} methods are not mailboxes on a lane of its
  * own: the profile's view binding drains them. In a windowed runtime that is the GUI thread, in each frame's widget
  * tick; on a headless profile it can be per request, on the thread of the daemon that accepted it. The runtime does
- * not say which, so a view written against it says nothing about windows.
+ * not say which, so a view written against it says nothing about windows. Which window a GUI view lands in is said by
+ * a GUI-profile annotation beside this one ({@code @InWindow("tools")}; plan Q3, ruled 2026-11-28).
  *
  * <p><b>Presentation only.</b> A view decides nothing that belongs to the application's logic, takes no {@link Job},
  * no inbox and no component on another lane, and nothing that is not a view may take it: the processor refuses each.

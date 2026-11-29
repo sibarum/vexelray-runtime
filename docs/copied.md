@@ -25,14 +25,14 @@ These are mechanical and are not repeated per file:
 
 | File | Source | Departs |
 |---|---|---|
-| `All`, `Closer`, `Component`, `ConditionalOnType`, `Destination`, `Hears`, `MainThread`, `Provides`, `Publishes`, `Setting`, `Source`, `Stability`, `Subscribe`, `Withers` | `-api` | Repackaged only. `MainThread`'s javadoc still states the GUI's refusal (T7.1); R2 rewrites it as the profile's flag. |
+| `All`, `Closer`, `Component`, `ConditionalOnType`, `Destination`, `Hears`, `MainThread`, `Provides`, `Publishes`, `Setting`, `Source`, `Stability`, `Subscribe`, `Withers` | `-api` | Repackaged only. `MainThread`'s javadoc is rewritten as the profile's flag (R2, ruled 2026-11-28). |
 | `Configuration`, `package-info` | `-api` | Links point at `@VexelRuntime`; `package-info` says "hook registrations" where it said "a frame-stage array". `Configuration` gains `daemons()`, beside `components()`. |
 | `Default` | `-api` | Says "run mode" where it linked `RunMode`. |
 | `OnMode` | `-api` | `RunMode[] value()` → `String[] value()`, checked against `Profile.modes()` (plan §3.3, option a). |
 | `Job` | `-api` | `lane()` added, for named job lanes (components.md §14, question 2). |
 | `View` | `-api` | `window()` and the frame-tick wording moved to the GUI profile's view binding (plan §2.3, Q3). `LANE` is `"<view>"`, not `"<gui>"`. |
 | *Not copied:* `RunMode`, `VexelApp`, `Draw`, `BeforeFrame`, `FrameStage` | | GUI (plan §1.1). |
-| *New:* `VexelRuntime`, `Daemon`, `Superseded`, `Hook`, `Started`, `Stopping`, `Stopped` | | Proposed for R2's ruling (Q10, Q11). `VexelRuntime` mirrors `@VexelApp`'s `name`/`formerNames`/`starters`. |
+| *New:* `VexelRuntime`, `Daemon`, `Superseded`, `Hook`, `Started`, `Stopping`, `Stopped` | | Ruled as drafted, 2026-11-28 (Q10, Q11). So are `Local`, `Deadline` and `IdempotencyKey` (Q16). `VexelRuntime` mirrors `@VexelApp`'s `name`/`formerNames`/`starters`. |
 | *New:* `Bindable`, `Owned`, `Live`, `Derive`, `Changed` | | Bindings plan §2, drafts for ruling (BQ8 on the names). |
 | *New:* `Local`, `Deadline`, `IdempotencyKey` | | Clean-slate plan §2.5's spellings, drafts for ruling (Q16), so the processor has something to read. |
 
