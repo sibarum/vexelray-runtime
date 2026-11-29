@@ -32,6 +32,7 @@ final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
     public java.util.List<sibarum.atchung.Topic<?>> topics() {
         return java.util.List.of(
                 dev.vexelray.runtime.host.sample.Counted.TOPIC,
+                dev.vexelray.runtime.host.sample.Heard.TOPIC,
                 dev.vexelray.runtime.host.sample.Level.TOPIC,
                 dev.vexelray.runtime.host.sample.Mark.TOPIC,
                 dev.vexelray.runtime.host.sample.Put.TOPIC,
@@ -117,7 +118,7 @@ final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
         boardBindings.onChanged(boardMark, now -> board.show(now));
         var counterBindings = dev.vexelray.runtime.core.Bindings.component(host, "dev.vexelray.runtime.host.sample.Counter", "<default>");
         var counterTotal = counterBindings.owned(dev.vexelray.runtime.host.sample.Total.TOPIC, dev.vexelray.runtime.host.sample.Total.INITIAL);
-        counter = new dev.vexelray.runtime.host.sample.Counter(dev.vexelray.runtime.core.Inboxes.sender(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", dev.vexelray.runtime.host.sample.Counted.TOPIC), counterTotal);
+        counter = new dev.vexelray.runtime.host.sample.Counter(dev.vexelray.runtime.core.Inboxes.sender(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", dev.vexelray.runtime.host.sample.Counted.TOPIC), dev.vexelray.runtime.core.Inboxes.sender(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", dev.vexelray.runtime.host.sample.Heard.TOPIC), counterTotal);
         dev.vexelray.runtime.core.Inboxes.mailbox(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", "dev.vexelray.runtime.host.sample.Counter#stored", dev.vexelray.runtime.host.sample.Stored.TOPIC, counter::stored, 64);
         dev.vexelray.runtime.core.Inboxes.mailbox(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", "dev.vexelray.runtime.host.sample.Counter#shouted", dev.vexelray.runtime.host.sample.Shouted.TOPIC, counter::shouted, 64);
         var gaugeBindings = dev.vexelray.runtime.core.Bindings.component(host, "dev.vexelray.runtime.host.sample.Gauge", "<default>");

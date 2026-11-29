@@ -198,6 +198,18 @@ final class GeneratorTest {
         assertTrue(src.contains("host.daemons().after(host.lifecycle(), listenerDaemon, \"journal\");"), src);
     }
 
+    /** A daemon's delivery that asks whether it is superseded is handed the delivery's {@code Superseded}. */
+    @Test
+    void aDaemonsMailboxTakingSupersededIsHandedIt() {
+        Type put = Type.of("app.Put");
+        Part.Daemon d = ModelTest.daemon(STORE, List.of(Mailbox.of("put", put).takingSuperseded(), Mailbox.of("get", SAVE)));
+        String src = source(model().channel(Channel.edge(put, "app.Put.TOPIC"))
+                .channel(Channel.edge(SAVE, "app.Save.TOPIC"))
+                .value(Value.wire(put, false, true)).value(Value.wire(SAVE, false, true)).part(d).build());
+        assertTrue(src.contains("(message, superseded) -> store.put(message, superseded), 64);"), src);
+        assertTrue(src.contains("(message, superseded) -> store.get(message), 64);"), src);
+    }
+
     /** Plan §2.9.1, A4: a component's hook for a stage that fires each time is a mailbox on its inbox; once, as before. */
     @Test
     void aComponentsHookForAStageThatFiresEachTimeIsWrittenOnItsInbox() {

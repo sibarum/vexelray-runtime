@@ -6,18 +6,19 @@ import dev.vexelray.runtime.api.Subscribe;
 import sibarum.atchung.Sender;
 
 /**
- * A component on the logic lane: counts what is stored, keeps the last shout, and owns the total, the first link of the
- * sample's binding chain (Total, then the gauge's Level, then the board's Mark).
+ * A component on the logic lane: counts what is stored, says what shout it heard, and owns the total, the first link of
+ * the sample's binding chain (Total, then the gauge's Level, then the board's Mark).
  */
 @Component
 public final class Counter {
     private final Sender<Counted> counted;
+    private final Sender<Heard> heard;
     private final Owned<Total> total;
     private int n;
-    private volatile String lastShout;
 
-    public Counter(Sender<Counted> counted, Owned<Total> total) {
+    public Counter(Sender<Counted> counted, Sender<Heard> heard, Owned<Total> total) {
         this.counted = counted;
+        this.heard = heard;
         this.total = total;
     }
 
@@ -29,10 +30,6 @@ public final class Counter {
 
     @Subscribe
     public void shouted(Shouted shouted) {
-        lastShout = shouted.text();
-    }
-
-    public String lastShout() {
-        return lastShout;
+        heard.send(new Heard(shouted.text()));
     }
 }

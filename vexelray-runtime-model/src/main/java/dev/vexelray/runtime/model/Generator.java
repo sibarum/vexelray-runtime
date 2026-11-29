@@ -353,7 +353,8 @@ public final class Generator {
             String mailbox = literal(name + "#" + m.method());
             if (p instanceof Part.Daemon) {
                 after.add("host.daemons().mailbox(" + daemon + ", " + mailbox + ", " + topic + ", (message, superseded)"
-                        + " -> " + field + "." + m.method() + "(message), " + capacity + ");");
+                        + " -> " + field + "." + m.method() + (m.superseded() ? "(message, superseded), " : "(message), ")
+                        + capacity + ");");
             } else {
                 StringBuilder keys = new StringBuilder();
                 for (String k : m.keys()) {

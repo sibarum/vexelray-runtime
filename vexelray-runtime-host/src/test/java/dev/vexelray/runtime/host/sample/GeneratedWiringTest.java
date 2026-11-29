@@ -33,7 +33,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -91,11 +90,12 @@ final class GeneratedWiringTest {
                 .channel(Channel.edge(shout, PKG + "Shout.TOPIC"))
                 .channel(Channel.edge(shouted, PKG + "Shouted.TOPIC"))
                 .channel(Channel.state(counted, PKG + "Counted.TOPIC"))
+                .channel(Channel.state(t("Heard"), PKG + "Heard.TOPIC"))
                 .value(Value.wire(put, false, true))
                 .value(Value.wire(stored, false, false))
                 .value(Value.closeable(journal))
                 .part(new Part.Component(t("Counter"), Part.Component.DEFAULT_LANE, false, List.of(),
-                        List.of(Param.of("counted", sender(counted)),
+                        List.of(Param.of("counted", sender(counted)), Param.of("heard", sender(t("Heard"))),
                                 Param.of("total", Type.of(Environment.OWNED, total))),
                         List.of(Mailbox.of("stored", stored), Mailbox.of("shouted", shouted)),
                         List.of(Bound.owns(total)), List.of(), Set.of(), Where.named("Counter")))
@@ -178,15 +178,15 @@ final class GeneratedWiringTest {
         CountDownLatch shouted = new CountDownLatch(1);
         host.bus().subscribe(Counted.TOPIC, c -> counted.countDown());
         host.bus().subscribe(Shouted.TOPIC, s -> shouted.countDown());
+        java.util.concurrent.CompletableFuture<String> heard = new java.util.concurrent.CompletableFuture<>();
+        host.bus().subscribe(Heard.TOPIC, h -> heard.complete(h.text()));
         Journal journal;
-        Counter counter;
         Board board;
         try {
             wiring.config(host);
             wiring.run(host);
             host.start();
             journal = wiring.journal();
-            counter = wiring.counter();
             assertEquals(new Shelf(List.of("left", "right")), wiring.shelf());
             assertEquals(new Banner("HI"), wiring.banner());
 
@@ -196,14 +196,13 @@ final class GeneratedWiringTest {
             assertTrue(shouted.await(5, TimeUnit.SECONDS), "the job answered");
             board = wiring.board();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while ((counter.lastShout() == null || board.marks().isEmpty()) && System.nanoTime() < deadline) {
+            while (board.marks().isEmpty() && System.nanoTime() < deadline) {
                 Thread.onSpinWait();
             }
         } finally {
             host.close();
         }
-        assertNotNull(counter);
-        assertEquals("HEY!", counter.lastShout());
+        assertEquals("HEY!", heard.get(5, TimeUnit.SECONDS), "the counter said the shout it heard");
         // The binding chain: the counter's Total, the gauge's derived Level, the board's derived Mark, shown on the
         // board daemon's own thread, and not for the initial value (bindings plan BQ9).
         assertEquals(List.of("[1 line] on vexel-daemon-board"), board.marks());

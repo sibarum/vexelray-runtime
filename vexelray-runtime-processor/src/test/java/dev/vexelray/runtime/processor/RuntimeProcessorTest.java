@@ -165,6 +165,18 @@ final class RuntimeProcessorTest {
         c.errorAt("comes after Cache, which is not a @Daemon of this runtime", "public final class Listener");
     }
 
+    // --- a type that does not resolve (Unresolved, FN-30) --------------------------------------------------------
+
+    /** Said once at the signature, with the usual fix, and nothing else checked or written for the build. */
+    @Test
+    void aTypeThatDoesNotResolveIsSaidOnceAndNothingIsWritten() throws IOException {
+        Compiled c = compile(ENTRY,
+                IMPORTS + "@Component\npublic final class Greeter {\n    public Greeter(Gone gone) {}\n}\n");
+        c.errorAt("Greeter's constructor names Gone, which does not resolve, so the wiring is neither checked nor"
+                + " written in this build", "public Greeter(Gone gone)");
+        assertFalse(c.wasGenerated("app/AppWiring.java"), c.toString());
+    }
+
     // --- deep immutability (Shareable, T2.4 and T2.6) -----------------------------------------------------------
 
     /** A component hearing {@code Note}, declared by {@code note}. */

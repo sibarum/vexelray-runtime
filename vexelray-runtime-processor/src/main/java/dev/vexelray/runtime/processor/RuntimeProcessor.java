@@ -85,9 +85,23 @@ public final class RuntimeProcessor extends AbstractProcessor {
 
     @Override
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+        // Written in the round the record is seen, so javac compiles the interface with it (RecordWithers).
+        TypeElement withers = processingEnv.getElementUtils().getTypeElement(Reader.API + "Withers");
+        if (withers != null) {
+            RecordWithers writer = new RecordWithers(processingEnv.getMessager(), processingEnv.getFiler());
+            for (TypeElement record : ElementFilter.typesIn(round.getElementsAnnotatedWith(withers))) {
+                writer.write(record);
+            }
+        }
         if (done) {
             return false;
         }
+        // A type the wiring reads that does not resolve: said once, and nothing else checked or written (Unresolved).
+        if (new Unresolved(processingEnv.getMessager(), processingEnv.getElementUtils()).report(round)) {
+            done = true;
+            return false;
+        }
+        declarations(round);
         for (TypeElement a : annotations) {
             String name = a.getQualifiedName().toString();
             Set<TypeElement> annotated = new LinkedHashSet<>(ElementFilter.typesIn(round.getElementsAnnotatedWith(a)));
@@ -107,6 +121,56 @@ public final class RuntimeProcessor extends AbstractProcessor {
             library();
         }
         return false;
+    }
+
+    /** The checks one declaration settles alone, each reported where it is found, in the round it is found in. */
+    private void declarations(RoundEnvironment round) {
+        Declarations declarations = new Declarations(processingEnv.getMessager());
+        Set<TypeElement> parts = new LinkedHashSet<>();
+        for (String kind : PARTS) {
+            parts.addAll(ElementFilter.typesIn(annotated(round, kind)));
+        }
+        for (TypeElement type : parts) {
+            declarations.kinds(type);
+        }
+        for (String kind : List.of(Reader.COMPONENT, Reader.VIEW, Reader.DAEMON)) {
+            for (TypeElement type : ElementFilter.typesIn(annotated(round, kind))) {
+                if (!(kind.equals(Reader.VIEW) && Reader.has(type, Reader.COMPONENT))
+                        && !(kind.equals(Reader.DAEMON) && (Reader.has(type, Reader.COMPONENT)
+                        || Reader.has(type, Reader.VIEW)))) {
+                    declarations.component(type);
+                }
+            }
+        }
+        for (TypeElement type : ElementFilter.typesIn(annotated(round, Reader.JOB))) {
+            declarations.job(type);
+        }
+        for (TypeElement type : ElementFilter.typesIn(annotated(round, Reader.SOURCE))) {
+            declarations.source(type);
+        }
+        for (TypeElement type : ElementFilter.typesIn(annotated(round, Reader.CONFIGURATION))) {
+            declarations.configuration(type);
+            declarations.listed(type);
+        }
+        for (var m : ElementFilter.methodsIn(annotated(round, Reader.PROVIDES))) {
+            declarations.provides(m);
+        }
+        for (var m : ElementFilter.methodsIn(annotated(round, Reader.DEFAULT))) {
+            declarations.orphanDefault(m);
+        }
+        for (var p : annotated(round, Reader.SETTING)) {
+            if (p instanceof javax.lang.model.element.VariableElement v) {
+                declarations.setting(v);
+            }
+        }
+        for (var m : ElementFilter.methodsIn(annotated(round, Reader.SUBSCRIBE))) {
+            declarations.subscribe(m);
+        }
+    }
+
+    private Set<? extends Element> annotated(RoundEnvironment round, String annotation) {
+        TypeElement a = processingEnv.getElementUtils().getTypeElement(annotation);
+        return a == null ? Set.of() : round.getElementsAnnotatedWith(a);
     }
 
     /** The compilation holds an entry: the whole program is in view, so it is checked as one and its wiring written. */

@@ -78,6 +78,7 @@ final class Reader {
     static final String OWNED = API + "Owned";
     static final String LIVE = API + "Live";
     static final String CLOSER = API + "Closer";
+    static final String SUPERSEDED = API + "Superseded";
     static final String DERIVE = API + "Derive";
     static final String CHANGED = API + "Changed";
     static final String TOPIC = "sibarum.atchung.Topic";
@@ -551,15 +552,25 @@ final class Reader {
             if (subscribe == null) {
                 continue;
             }
-            if (m.getParameters().size() != 1) {
-                error(m, "@Subscribe " + simple(type) + "." + m.getSimpleName() + "() takes "
-                        + m.getParameters().size() + " parameters, and a mailbox delivers one message");
+            int count = m.getParameters().size();
+            boolean superseded = count == 2 && isType(m.getParameters().get(1).asType(), SUPERSEDED);
+            if (superseded && !has(type, DAEMON)) {
+                error(m, "@Subscribe " + simple(type) + "." + m.getSimpleName() + "() takes a Superseded, which is a"
+                        + " daemon's: only a daemon's delivery can be superseded by a newer message for its key, a"
+                        + " stop, or the close");
+                continue;
+            }
+            if (count != 1 && !superseded) {
+                error(m, "@Subscribe " + simple(type) + "." + m.getSimpleName() + "() takes " + count + " parameters,"
+                        + " and a mailbox delivers one message" + (has(type, DAEMON)
+                        ? ", with a daemon's Superseded after it if it asks" : ""));
                 continue;
             }
             Type payload = payload(m.getParameters().get(0).asType());
             Object capacity = value(subscribe, "capacity");
             out.add(new Mailbox(m.getSimpleName().toString(), payload, capacity == null ? 0 : (Integer) capacity,
-                    new ArrayList<>(strings(subscribe, "key")), where(m, simple(type) + "." + m.getSimpleName() + "()")));
+                    new ArrayList<>(strings(subscribe, "key")), where(m, simple(type) + "." + m.getSimpleName() + "()"),
+                    superseded));
         }
         return out;
     }
