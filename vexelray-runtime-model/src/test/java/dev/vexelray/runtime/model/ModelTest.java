@@ -348,9 +348,12 @@ final class ModelTest {
         assertTrue(out.notes().stream().anyMatch(n -> n.message().contains("overrides the inherited baseFlush()")));
     }
 
-    /** Plan §2.9.1, A2 and A4: a hook takes its stage's payload or nothing; a stage that fires each time is a daemon's. */
+    /**
+     * Plan §2.9.1, A2 and A4: a hook takes its stage's payload or nothing; a stage that fires each time is a daemon's or
+     * a component's, heard in a mailbox, and not a source's or a view's.
+     */
     @Test
-    void aHookTakesItsStagesPayloadOrNothingAndOnlyADaemonHooksAStageThatFiresEachTime() {
+    void aHookTakesItsStagesPayloadOrNothingAndOnlyADaemonOrAComponentHooksAStageThatFiresEachTime() {
         Type args = Type.of("app.Args");
         Type peer = Type.of("app.Peer");
         Part.Daemon d = new Part.Daemon(Type.of("app.Cli"), false, List.of(), List.of(), List.of(),
@@ -362,10 +365,13 @@ final class ModelTest {
                 Set.of(), Where.named("Other"));
         Part.Component c = new Part.Component(EDITOR, Part.Component.DEFAULT_LANE, false, List.of(), List.of(),
                 List.of(), List.of(), List.of(Hook.of("peer-lost", "lost", peer)), Set.of(), Where.named("Editor"));
-        Model.Outcome out = model().part(d).part(wrong).part(c).build().check();
+        Part.Job source = new Part.Job(Type.of("app.Feed"), Part.Job.Kind.SOURCE, SAVE, null, List.of(), List.of(),
+                List.of(Hook.of("peer-lost", "lost", peer)), Set.of(), Where.named("Feed"));
+        Model.Outcome out = model().channel(Channel.edge(SAVE, "app.Save.TOPIC"))
+                .part(d).part(wrong).part(c).part(source).build().check();
         error(out, "Cli.bound() takes Args, and the stage 'listening' hands nothing");
         error(out, "Other.parsed() takes Peer, and the stage 'args-parsed' hands app.Args");
-        error(out, "Editor.lost() hooks 'peer-lost', which fires each time");
+        error(out, "Feed.lost() hooks 'peer-lost', which fires each time");
         assertEquals(3, out.errors().size(), out.problems().toString());
     }
 

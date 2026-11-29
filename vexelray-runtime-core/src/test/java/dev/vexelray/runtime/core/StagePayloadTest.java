@@ -132,6 +132,47 @@ final class StagePayloadTest {
     }
 
     @Test
+    void aComponentHearsAStageThatFiresEachTimeOnItsLaneInArrivalOrderWithItsMail() throws Exception {
+        List<String> said = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch heard = new CountDownLatch(4);
+        String lane = dev.vexelray.runtime.api.Component.DEFAULT_LANE;
+        try (Host host = host()) {
+            host.lifecycle().declare(WINDOW_OPENED);
+            Inboxes.of(host, "app.Tabs", lane, Put.TOPIC);       // @Hears(Put): the stage's topic is not listed
+            Inboxes.mailbox(host, "app.Tabs", lane, "app.Tabs#put", Put.TOPIC, put -> {
+                said.add("put " + put.value() + " on " + Thread.currentThread().getName());
+                heard.countDown();
+            }, Daemons.CAPACITY);
+            Inboxes.hook(host, "app.Tabs", lane, "window-opened", WindowKey.class, key -> {
+                said.add("opened " + key.id() + " on " + Thread.currentThread().getName());
+                heard.countDown();
+            });
+            host.start();
+            host.bus().publish(Put.TOPIC, new Put("one"));
+            host.lifecycle().fire("window-opened", new WindowKey("main"));
+            host.bus().publish(Put.TOPIC, new Put("two"));
+            host.lifecycle().fire("window-opened", new WindowKey("tools"));
+            await(heard);
+        }
+        assertEquals(List.of("put one on vexel-logic", "opened main on vexel-logic",
+                "put two on vexel-logic", "opened tools on vexel-logic"), said);
+    }
+
+    @Test
+    void aComponentsHookForAStageThatFiresOnceIsRegisteredAsBefore() {
+        List<String> said = new ArrayList<>();
+        try (Host host = host()) {
+            host.lifecycle().declare(ARGS_PARSED);
+            String lane = dev.vexelray.runtime.api.Component.DEFAULT_LANE;
+            Inboxes.hook(host, "app.Cli", lane, "args-parsed", Args.class, a -> said.add("parsed " + a.file()));
+            Inboxes.hook(host, "app.Cli", lane, "started", () -> said.add("started"));
+            host.start();
+            host.lifecycle().fire("args-parsed", new Args("a.txt"));
+        }
+        assertEquals(List.of("started", "parsed a.txt"), said);
+    }
+
+    @Test
     void aStageThatFiresEachTimeIsNotRegisteredAndNotFiredBeforeStarted() {
         Lifecycle lc = new Lifecycle(Duration.ofSeconds(5), sibarum.atchung.Atchung.create()).declare(WINDOW_OPENED);
         assertThrows(IllegalArgumentException.class, () -> lc.on("window-opened", "tools", () -> { }));

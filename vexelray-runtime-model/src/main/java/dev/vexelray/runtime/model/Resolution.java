@@ -570,9 +570,10 @@ final class Resolution {
             error(h.where(), who + " takes " + h.takes().simple() + ", and the stage '" + stage.name() + "' hands "
                     + stage.payload() + ". A hook takes the stage's payload, or nothing");
         }
-        if (stage.each() && !(p instanceof Part.Daemon)) {
+        boolean hears = p instanceof Part.Daemon || p instanceof Part.Component c && !c.view();
+        if (stage.each() && !hears) {
             error(h.where(), who + " hooks '" + stage.name() + "', which fires each time and so arrives as a message"
-                    + " in a daemon's mailbox. Only a @Daemon hooks it yet; a " + p.kind() + " hears a topic instead");
+                    + " in a mailbox. A @Daemon or a @Component hooks it; a " + p.kind() + " hears a topic instead");
         }
     }
 

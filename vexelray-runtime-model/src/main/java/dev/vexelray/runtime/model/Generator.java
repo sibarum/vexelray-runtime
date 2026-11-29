@@ -372,11 +372,18 @@ public final class Generator {
         }
         for (Hook h : p.hooks()) {
             String payload = h.takes() == null ? "" : h.takes().name() + ".class, ";
-            after.add(p instanceof Part.Daemon
-                    ? "host.daemons().hook(host.lifecycle(), " + daemon + ", " + literal(h.stage()) + ", " + payload
-                      + field + "::" + h.method() + ");"
-                    : "host.lifecycle().on(" + literal(h.stage()) + ", " + literal(name) + ", " + payload + field
-                      + "::" + h.method() + ");");
+            Environment.Stage stage = env.stage(h.stage());
+            if (p instanceof Part.Daemon) {
+                after.add("host.daemons().hook(host.lifecycle(), " + daemon + ", " + literal(h.stage()) + ", "
+                        + payload + field + "::" + h.method() + ");");
+            } else if (p instanceof Part.Component c && stage != null && stage.each()) {
+                // A message on the component's inbox, heard on its lane with its mail (plan §2.9.1, A4).
+                after.add(INBOXES + ".hook(host, " + literal(name) + ", " + literal(c.lane()) + ", "
+                        + literal(h.stage()) + ", " + payload + field + "::" + h.method() + ");");
+            } else {
+                after.add("host.lifecycle().on(" + literal(h.stage()) + ", " + literal(name) + ", " + payload + field
+                        + "::" + h.method() + ");");
+            }
         }
         if (p instanceof Part.Daemon d && !d.after().isEmpty()) {
             StringBuilder names = new StringBuilder();

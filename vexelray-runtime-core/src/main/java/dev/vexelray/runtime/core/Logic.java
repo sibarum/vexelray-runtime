@@ -342,7 +342,8 @@ public final class Logic implements WakeSource, AutoCloseable {
         for (Map.Entry<String, Set<String>> e : declared.entrySet()) {
             Set<String> heard = new TreeSet<>();
             for (Topic<?> t : inboxes.get(e.getKey()).topics()) {
-                if (t.payloadType() != Step.Transaction.class) {
+                // A ledger's own topic, and a lifecycle stage's (a hook, not something @Hears lists), are the runtime's.
+                if (t.payloadType() != Step.Transaction.class && !Lifecycle.isStageTopic(t)) {
                     heard.add(t.name());
                 }
             }

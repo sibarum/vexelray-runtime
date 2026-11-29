@@ -67,6 +67,42 @@ public final class Inboxes {
     }
 
     /**
+     * A component's hook for {@code stage}, handed its payload: the generated call for a hook method on a component
+     * that takes the stage's payload. For a stage that fires once it is registered with the lifecycle, run on the
+     * thread that fires it. For one that fires each time it is a mailbox on the component's inbox: heard on its lane in
+     * arrival order with the rest of its mail, one delivery at a time, and a hook that throws is a fault, as a delivery
+     * that throws is (clean-slate plan §2.9.1, A4).
+     */
+    public static <P> void hook(Host shell, String component, String lane, String stage, Class<P> payload,
+                                java.util.function.Consumer<P> hook) {
+        Lifecycle lifecycle = shell.lifecycle();
+        if (lifecycle.stage(stage).fires() == Lifecycle.Fires.EACH) {
+            mailbox(shell, component, lane, component + "#stage:" + stage, lifecycle.topic(stage, payload),
+                    hook::accept, Daemons.CAPACITY);
+        } else {
+            lifecycle.on(stage, component, payload, hook);
+        }
+    }
+
+    /** As {@link #hook(Host, String, String, String, Class, java.util.function.Consumer)}, for a hook that takes nothing. */
+    public static void hook(Host shell, String component, String lane, String stage, Runnable hook) {
+        Lifecycle lifecycle = shell.lifecycle();
+        Lifecycle.Stage s = lifecycle.stage(stage);
+        if (s.fires() == Lifecycle.Fires.EACH) {
+            each(shell, component, lane, s, hook);
+        } else {
+            lifecycle.on(stage, component, hook);
+        }
+    }
+
+    private static <P> void each(Host shell, String component, String lane, Lifecycle.Stage s, Runnable hook) {
+        @SuppressWarnings("unchecked")
+        Class<P> payload = (Class<P>) s.payload();
+        mailbox(shell, component, lane, component + "#stage:" + s.name(), shell.lifecycle().topic(s.name(), payload),
+                p -> hook.run(), Daemons.CAPACITY);
+    }
+
+    /**
      * A sender on {@code topic} for a component: what it sends through it is its own, queued for the round after the
      * one it was sent in, in the order it sent (ROADMAP fork 5: a send is declared by taking the sender). The topic is
      * the payload's own declared constant, which is how the processor found it from the sender's type.

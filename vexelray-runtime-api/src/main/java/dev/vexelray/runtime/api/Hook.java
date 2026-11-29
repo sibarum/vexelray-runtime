@@ -38,9 +38,9 @@ import java.lang.annotation.Target;
  * <p><b>Payloads, and stages that fire each time</b> (plan Q11 and §2.9.1, ruled and built 2026-11-28). A profile's
  * stage may carry a payload, declared once on the stage ({@code Profile.stages()}), and a hook takes it or nothing:
  * {@code @WindowOpened void opened(WindowKey key)}. A stage that happens many times, a window opened or a peer lost, is
- * an <i>each</i> stage: it fires after {@code started} any number of times, and a daemon's hook for it is a mailbox,
- * heard in arrival order with its mail. Only a daemon hooks one yet. The order between daemons' hooks is
- * {@code @Daemon(after = ...)}.
+ * an <i>each</i> stage: it fires after {@code started} any number of times, and a daemon's or a component's hook for it
+ * is a mailbox, heard on its own thread or lane in arrival order with its mail. A source, destination or view does not
+ * hook one. The order between daemons' hooks is {@code @Daemon(after = ...)}.
  */
 @Target(ElementType.ANNOTATION_TYPE)
 @Retention(RetentionPolicy.CLASS)

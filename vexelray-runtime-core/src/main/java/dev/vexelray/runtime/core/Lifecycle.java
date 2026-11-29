@@ -51,7 +51,7 @@ import java.util.regex.Pattern;
  * <p><b>Once, or each time</b> ({@link Fires}). A {@link Fires#ONCE} stage fires at most once: a point in a runtime's
  * life. A {@link Fires#EACH} stage, a window opened or a peer lost, is a message: it fires after {@code started} any
  * number of times, each with its payload, published on the stage's {@link #topic}, and a hook for it is a mailbox
- * ({@link Daemons#hook(Lifecycle, Daemons.Daemon, String, Class, Consumer)}), heard in arrival order with the rest of the
+ * ({@link Daemons#hook(Lifecycle, Daemons.Daemon, String, Class, Consumer)}, {@link Inboxes#hook}), heard in arrival order with the rest of the
  * part's mail and not waited for.
  */
 @Stability(Stability.Level.EXPERIMENTAL)
@@ -248,9 +248,20 @@ public final class Lifecycle {
         }
         hooks.putIfAbsent(stage.name(), new ArrayList<>());
         if (stage.fires() == Fires.EACH) {
-            topics.computeIfAbsent(stage.name(), n -> Topic.edge("stage " + n, stage.payload()));
+            topics.computeIfAbsent(stage.name(), n -> Topic.edge(STAGE_TOPIC + n, stage.payload()));
         }
         return this;
+    }
+
+    /** What a stage's topic is named by: {@code "stage window-opened"}. */
+    private static final String STAGE_TOPIC = "stage ";
+
+    /**
+     * Whether {@code topic} is a stage's that fires each time: the runtime's, heard by a hook, so not one a component's
+     * {@code @Hears} lists.
+     */
+    public static boolean isStageTopic(Topic<?> topic) {
+        return topic.name().startsWith(STAGE_TOPIC);
     }
 
     /** The declared stages, built-in first, in the order they were declared. */

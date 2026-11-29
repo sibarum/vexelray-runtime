@@ -191,4 +191,16 @@ final class GeneratorTest {
                 + " app.Peer.class, listener::lost);"), src);
         assertTrue(src.contains("host.daemons().after(host.lifecycle(), listenerDaemon, \"journal\");"), src);
     }
+
+    /** Plan §2.9.1, A4: a component's hook for a stage that fires each time is a mailbox on its inbox; once, as before. */
+    @Test
+    void aComponentsHookForAStageThatFiresEachTimeIsWrittenOnItsInbox() {
+        Part.Component c = new Part.Component(EDITOR, Part.Component.DEFAULT_LANE, false, List.of(), List.of(),
+                List.of(), List.of(), List.of(Hook.of("peer-lost", "lost", Type.of("app.Peer")),
+                Hook.of("started", "open")), Set.of(), Where.named("Editor"));
+        String src = source(model().part(c).build());
+        assertTrue(src.contains("dev.vexelray.runtime.core.Inboxes.hook(host, \"app.Editor\", \"" + Part.Component.DEFAULT_LANE
+                + "\", \"peer-lost\", app.Peer.class, editor::lost);"), src);
+        assertTrue(src.contains("host.lifecycle().on(\"started\", \"app.Editor\", editor::open);"), src);
+    }
 }
