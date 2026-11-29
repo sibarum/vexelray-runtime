@@ -37,7 +37,9 @@ import java.lang.annotation.Target;
  *
  * <p><b>Ruled, not built</b> (plan Q11, 2026-11-28): a profile's stage may carry a payload (a {@code window-opened}
  * hook taking the window's key), and a daemon may wait for another's {@code started} before its first delivery. The
- * runtime's three stages stay without a payload. Neither is spelled here yet.
+ * runtime's three stages stay without a payload. Their design is ruled (plan §2.9.1): the payload is the stage's and a
+ * hook takes it or nothing; a stage that fires many times is an <i>each</i> stage, delivered in the part's mailbox; and
+ * the wait is {@code @Daemon(after = ...)}. None of it is spelled here yet.
  */
 @Target(ElementType.ANNOTATION_TYPE)
 @Retention(RetentionPolicy.CLASS)
