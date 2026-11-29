@@ -140,6 +140,10 @@ final class Planner {
         if (sent != null) {
             return new Plan.Arg.Sends(model.channel(sent), n.part);
         }
+        Type bound = parameter.binds();
+        if (bound != null) {
+            return new Plan.Arg.Binds(bound, parameter.owns());
+        }
         Type all = type.piece(Environment.ALL);
         if (all != null) {
             List<Part> pieces = new ArrayList<>();

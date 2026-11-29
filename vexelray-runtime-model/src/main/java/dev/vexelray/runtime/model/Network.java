@@ -371,6 +371,14 @@ final class Network {
                     error(b.where(), p.name() + " binds " + b.state().simple() + ", and " + c.expression() + " is an"
                             + " edge channel. A binding keeps a value, and only a state has one to keep: an edge is"
                             + " heard in a @Subscribe method");
+                } else if (c != null && c.keyed()) {
+                    error(b.where(), p.name() + " binds " + b.state().simple() + ", and " + c.expression() + " is"
+                            + " keyed, so it holds one value per key. Bindings are unkeyed in v1 (bindings plan BQ1):"
+                            + " hear it in a @Subscribe method, or bind an unkeyed state");
+                }
+                if (c == null) {
+                    error(b.where(), p.name() + " binds " + b.state().simple() + ", which declares no Topic. A"
+                            + " bound state is published on its own static final Topic<" + b.state().simple() + ">");
                 }
                 if (b.writes()) {
                     Part first = writers.putIfAbsent(b.state(), p);

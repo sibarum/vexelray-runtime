@@ -60,7 +60,7 @@ public interface Profile {
     SettingSource settings();
 
     /** How a {@code @View} is driven. */
-    ViewBinding views();
+    ViewDriver views();
 
     /** Value types accepted as shareable on their own contract, as {@code Feed} and {@code Paint} are. Local by nature. */
     Set<String> trustedValues();

@@ -97,7 +97,7 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
      * A {@code @Component}, or a {@code @View}.
      *
      * @param lane  its lane: {@link #DEFAULT_LANE} for the logic lane's own share
-     * @param view  a {@code @View}: presentation, driven by the profile's view binding
+     * @param view  a {@code @View}: presentation, driven by the profile's view driver
      * @param hears what {@code @Hears} lists, for a component that takes its inbox
      */
     record Component(Type type, String lane, boolean view, List<Type> hears, List<Param> params,

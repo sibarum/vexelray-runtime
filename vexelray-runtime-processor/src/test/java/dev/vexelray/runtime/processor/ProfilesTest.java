@@ -6,7 +6,7 @@ import dev.vexelray.runtime.spi.Profile;
 import dev.vexelray.runtime.spi.Root;
 import dev.vexelray.runtime.spi.SettingSource;
 import dev.vexelray.runtime.spi.Stage;
-import dev.vexelray.runtime.spi.ViewBinding;
+import dev.vexelray.runtime.spi.ViewDriver;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -66,8 +66,8 @@ final class ProfilesTest {
             return SettingSource.HOST;
         }
 
-        public ViewBinding views() {
-            return ViewBinding.NONE;
+        public ViewDriver views() {
+            return ViewDriver.NONE;
         }
 
         public Set<String> trustedValues() {

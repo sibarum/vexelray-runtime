@@ -28,9 +28,9 @@ import java.lang.annotation.Target;
  * <p><b>Derivations form no cycle,</b> through any number of parts: a feedback loop goes through a handler or a
  * {@link Changed} hook writing an {@link Owned}, where it is visible and paced by the batch.
  *
- * <p><b>Runtime half built, processor half not yet.</b> A hand-written wiring registers each derivation with the
- * part's {@code Bindings}; the runtime refuses a cycle when it starts. Purity and the compile-time cycle check are the
- * processor's (bindings plan B1, B2).
+ * <p><b>Checked and generated</b> (bindings plan B1, B2): a derivation that is not static, takes nothing or returns
+ * nothing, and a cycle of them, are compile errors, and the wiring calls the method directly. An input the part does not
+ * otherwise bind is read for it. <b>Purity is not checked yet</b>: that needs the body reader R1 has still to copy.
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.CLASS)

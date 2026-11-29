@@ -10,7 +10,9 @@ final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
     private static final dev.vexelray.runtime.core.RuntimeInfo INFO = new dev.vexelray.runtime.core.RuntimeInfo("sample", java.util.Set.of("sample.greeting"));
 
     private final dev.vexelray.runtime.host.sample.SampleConfig sampleConfig = new dev.vexelray.runtime.host.sample.SampleConfig();
+    private dev.vexelray.runtime.host.sample.Board board;
     private dev.vexelray.runtime.host.sample.Counter counter;
+    private dev.vexelray.runtime.host.sample.Gauge gauge;
     private dev.vexelray.runtime.host.sample.Journal journal;
     private dev.vexelray.runtime.host.sample.Ledger ledger;
     private dev.vexelray.runtime.host.sample.Shouter shouter;
@@ -30,10 +32,13 @@ final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
     public java.util.List<sibarum.atchung.Topic<?>> topics() {
         return java.util.List.of(
                 dev.vexelray.runtime.host.sample.Counted.TOPIC,
+                dev.vexelray.runtime.host.sample.Level.TOPIC,
+                dev.vexelray.runtime.host.sample.Mark.TOPIC,
                 dev.vexelray.runtime.host.sample.Put.TOPIC,
                 dev.vexelray.runtime.host.sample.Shout.TOPIC,
                 dev.vexelray.runtime.host.sample.Shouted.TOPIC,
-                dev.vexelray.runtime.host.sample.Stored.TOPIC);
+                dev.vexelray.runtime.host.sample.Stored.TOPIC,
+                dev.vexelray.runtime.host.sample.Total.TOPIC);
     }
 
     @Override
@@ -41,9 +46,19 @@ final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
         return new SampleWiring();
     }
 
+    /** The {@code board} this wiring built; null before its phase, or in a mode that does not build it. */
+    dev.vexelray.runtime.host.sample.Board board() {
+        return board;
+    }
+
     /** The {@code counter} this wiring built; null before its phase, or in a mode that does not build it. */
     dev.vexelray.runtime.host.sample.Counter counter() {
         return counter;
+    }
+
+    /** The {@code gauge} this wiring built; null before its phase, or in a mode that does not build it. */
+    dev.vexelray.runtime.host.sample.Gauge gauge() {
+        return gauge;
     }
 
     /** The {@code journal} this wiring built; null before its phase, or in a mode that does not build it. */
@@ -94,9 +109,21 @@ final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
     @Override
     public void config(dev.vexelray.runtime.core.Host host) {
         String mode = host.launch().mode();
-        counter = new dev.vexelray.runtime.host.sample.Counter(dev.vexelray.runtime.core.Inboxes.sender(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", dev.vexelray.runtime.host.sample.Counted.TOPIC));
+        dev.vexelray.runtime.core.Daemons.Daemon boardDaemon = host.daemons().daemon("board", false);
+        var boardBindings = dev.vexelray.runtime.core.Bindings.daemon(host, boardDaemon);
+        var boardLevel = boardBindings.live(dev.vexelray.runtime.host.sample.Level.TOPIC, dev.vexelray.runtime.host.sample.Level.INITIAL);
+        var boardMark = boardBindings.derive(dev.vexelray.runtime.host.sample.Mark.TOPIC, dev.vexelray.runtime.host.sample.Mark.INITIAL, () -> dev.vexelray.runtime.host.sample.Board.mark(boardLevel.get()), boardLevel);
+        board = new dev.vexelray.runtime.host.sample.Board();
+        boardBindings.onChanged(boardMark, now -> board.show(now));
+        var counterBindings = dev.vexelray.runtime.core.Bindings.component(host, "dev.vexelray.runtime.host.sample.Counter", "<default>");
+        var counterTotal = counterBindings.owned(dev.vexelray.runtime.host.sample.Total.TOPIC, dev.vexelray.runtime.host.sample.Total.INITIAL);
+        counter = new dev.vexelray.runtime.host.sample.Counter(dev.vexelray.runtime.core.Inboxes.sender(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", dev.vexelray.runtime.host.sample.Counted.TOPIC), counterTotal);
         dev.vexelray.runtime.core.Inboxes.mailbox(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", "dev.vexelray.runtime.host.sample.Counter#stored", dev.vexelray.runtime.host.sample.Stored.TOPIC, counter::stored, 64);
         dev.vexelray.runtime.core.Inboxes.mailbox(host, "dev.vexelray.runtime.host.sample.Counter", "<default>", "dev.vexelray.runtime.host.sample.Counter#shouted", dev.vexelray.runtime.host.sample.Shouted.TOPIC, counter::shouted, 64);
+        var gaugeBindings = dev.vexelray.runtime.core.Bindings.component(host, "dev.vexelray.runtime.host.sample.Gauge", "<default>");
+        var gaugeTotal = gaugeBindings.live(dev.vexelray.runtime.host.sample.Total.TOPIC, dev.vexelray.runtime.host.sample.Total.INITIAL);
+        var gaugeLevel = gaugeBindings.derive(dev.vexelray.runtime.host.sample.Level.TOPIC, dev.vexelray.runtime.host.sample.Level.INITIAL, () -> dev.vexelray.runtime.host.sample.Gauge.level(gaugeTotal.get()), gaugeTotal);
+        gauge = new dev.vexelray.runtime.host.sample.Gauge();
         journal = sampleConfig.journal();
         if (journal != null) {
             host.disposer().register(journal);

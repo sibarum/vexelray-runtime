@@ -71,6 +71,44 @@ final class Resolution {
                 }
             }
             hooks(p);
+            bindsWhereItMay(p);
+        }
+    }
+
+    /**
+     * An {@code Owned<T>} or {@code Live<T>} is a logic component's or a daemon's, whose batch flushes it, typed by a
+     * declared state, and it matches the part's bound state (bindings plan §2.2, §2.3, B2).
+     */
+    private void bindsWhereItMay(Part p) {
+        boolean may = p instanceof Part.Daemon || p instanceof Part.Component c && !c.view();
+        for (Param parameter : p.params()) {
+            Type state = parameter.binds();
+            if (state == null) {
+                continue;
+            }
+            String what = (parameter.owns() ? "Owned<" : "Live<") + state.simple() + ">";
+            if (!may) {
+                error(parameter.where(), p.name() + " takes " + parameter.name() + ", an " + what + ". Bound state is"
+                        + " a @Component's or a @Daemon's, whose batch publishes it"
+                        + (p instanceof Part.Component ? "; a view's bindings are its driver's, not built yet" : ""));
+                continue;
+            }
+            if (state.equals(Type.UNKNOWN)) {
+                error(parameter.where(), parameter.name() + " is " + (parameter.owns() ? "an Owned" : "a Live")
+                        + " with no declared type argument. Bound state is declared by its type: "
+                        + (parameter.owns() ? "Owned" : "Live") + "<State>");
+                continue;
+            }
+            Bound.Kind kind = parameter.owns() ? Bound.Kind.OWNS : Bound.Kind.READS;
+            boolean matched = false;
+            for (Bound b : p.bound()) {
+                matched |= b.state().equals(state) && (b.kind() == kind || !parameter.owns()
+                        && b.kind() == Bound.Kind.DERIVES);
+            }
+            if (!matched) {
+                error(parameter.where(), p.name() + " takes " + parameter.name() + ", an " + what + ", that its"
+                        + " bound state does not list. The front end that read it left it out");
+            }
         }
     }
 
@@ -212,7 +250,7 @@ final class Resolution {
         boolean inbox = c.params().stream().anyMatch(Param::inbox);
         if (c.view() && env.viewFloor().isEmpty()) {
             error(c.where(), "@View " + name + ", and this kind of runtime has no way to drive a view: its profile"
-                    + " declares no view binding");
+                    + " declares no view driver");
         }
         if (!c.hears().isEmpty() && !inbox) {
             error(c.where(), name + " declares @Hears and takes no Inbox. @Hears lists what a component hears through"
@@ -240,7 +278,7 @@ final class Resolution {
                 }
                 continue;
             }
-            if (parameter.sends() != null) {
+            if (parameter.sends() != null || parameter.binds() != null) {
                 continue;
             }
             String main = c.view() ? null : whyOnMain(parameter.type());
@@ -435,7 +473,8 @@ final class Resolution {
                     + " (T7.1), so no daemon of the application's may own it");
         }
         for (Param parameter : d.params()) {
-            if (parameter.setting() != null || parameter.sends() != null || refused(who, parameter)) {
+            if (parameter.setting() != null || parameter.sends() != null || parameter.binds() != null
+                    || refused(who, parameter)) {
                 continue;
             }
             Part held = model.partOfClass(parameter.type());

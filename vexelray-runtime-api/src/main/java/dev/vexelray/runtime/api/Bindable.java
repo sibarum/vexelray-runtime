@@ -23,10 +23,9 @@ import java.lang.annotation.Target;
  *
  * <p>One part owns it: exactly one {@link Owned} of the type, or one {@link Derive} method returning it, in a runtime.
  *
- * <p><b>Runtime half built, processor half not yet.</b> {@code Bindings} in {@code vexelray-runtime-core} runs bindings
- * from a hand-written wiring, and refuses two owners and a cycle of derivations when the runtime starts. The compile
- * errors (an edge topic, no {@code INITIAL}, two owners, a cycle) are the processor's, with the wiring model (bindings
- * plan B1).
+ * <p><b>Checked and generated</b> (bindings plan B1, B2). {@code vexelray-runtime-processor} refuses an edge topic, a
+ * keyed topic (unkeyed only in v1, plan BQ1), no {@code INITIAL}, two owners and a cycle of derivations, and writes each
+ * part's {@code Bindings} calls into the wiring. A hand-written wiring may still call {@code Bindings} itself.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.CLASS)

@@ -6,7 +6,7 @@ import dev.vexelray.runtime.spi.Profile;
 import dev.vexelray.runtime.spi.Root;
 import dev.vexelray.runtime.spi.SettingSource;
 import dev.vexelray.runtime.spi.Stage;
-import dev.vexelray.runtime.spi.ViewBinding;
+import dev.vexelray.runtime.spi.ViewDriver;
 
 import java.util.List;
 import java.util.Map;
@@ -18,7 +18,7 @@ import java.util.Set;
  *
  * <p>Two phases, {@code config} and {@code run}: a storage or listening phase is a daemon starting in order. Its roots
  * are the generic {@code Host}'s, named by string as vexelray-framework's {@code Framework} table names {@code Shell}'s,
- * and checked against the real {@code Host} and {@code Wiring} by the architecture module's table test. No view binding
+ * and checked against the real {@code Host} and {@code Wiring} by the architecture module's table test. No view driver
  * yet (the per-request binding is designed with the knowledge engine's gateway), no stages beyond the built-in three,
  * and application code may own the main thread.
  */
@@ -86,8 +86,8 @@ public final class HeadlessProfile implements Profile {
     }
 
     @Override
-    public ViewBinding views() {
-        return ViewBinding.NONE;
+    public ViewDriver views() {
+        return ViewDriver.NONE;
     }
 
     @Override

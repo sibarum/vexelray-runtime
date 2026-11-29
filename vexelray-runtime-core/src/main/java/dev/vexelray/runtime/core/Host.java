@@ -310,6 +310,7 @@ public class Host implements AutoCloseable {
             @Override
             public <T> void hear(String mailbox, sibarum.atchung.Topic<T> topic, sibarum.atchung.Subscriber<T> s) {
                 Inboxes.mailbox(Host.this, component, lane, mailbox, topic, s, Daemons.CAPACITY);
+                l.bound(component, topic.name());
             }
 
             @Override

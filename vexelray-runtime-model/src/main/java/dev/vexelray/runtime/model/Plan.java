@@ -61,6 +61,9 @@ public record Plan(List<Step> steps) {
         /** A sender on a declared channel; {@code from} is the part sending, whose kind decides how it is built. */
         record Sends(Channel channel, Part from) implements Arg { }
 
+        /** A part's own {@code Owned<T>} or {@code Live<T>} of {@code state}, made by its bindings (bindings plan B2). */
+        record Binds(Type state, boolean owns) implements Arg { }
+
         /** A component's own inbox on its lane, subscribed to what {@code @Hears} lists. */
         record OwnInbox(String lane, List<Channel> hears) implements Arg {
             public OwnInbox {

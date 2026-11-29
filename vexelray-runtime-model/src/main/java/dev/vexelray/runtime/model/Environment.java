@@ -31,6 +31,10 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
     public static final String INBOX = "sibarum.atchung.Inbox";
     public static final String ALL = "dev.vexelray.runtime.api.All";
     public static final String OPTIONAL = "java.util.Optional";
+    /** The writer of a bound state (bindings plan §2.2). */
+    public static final String OWNED = "dev.vexelray.runtime.api.Owned";
+    /** A reader of a bound state (bindings plan §2.3). */
+    public static final String LIVE = "dev.vexelray.runtime.api.Live";
 
     /**
      * What no application part takes under any profile, each with its reason (clean-slate plan §2.2): a profile can add

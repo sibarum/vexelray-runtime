@@ -165,6 +165,76 @@ final class RuntimeProcessorTest {
         c.errorAt("comes after Cache, which is not a @Daemon of this runtime", "public final class Listener");
     }
 
+    // --- bound state (bindings plan B2) ---------------------------------------------------------------------------
+
+    static final String PREFS = IMPORTS + "@Bindable public record Prefs(boolean showPath) {\n"
+            + "    public static final Topic<Prefs> TOPIC = Topic.state(Prefs.class);\n"
+            + "    public static final Prefs INITIAL = new Prefs(false);\n}\n";
+
+    static final String STATUS = IMPORTS + "@Bindable public record Status(String text) {\n"
+            + "    public static final Topic<Status> TOPIC = Topic.state(Status.class);\n"
+            + "    public static final Status INITIAL = new Status(\"\");\n}\n";
+
+    @Test
+    void boundStateIsReadAndWrittenAsBindingsCalls() throws IOException {
+        Compiled c = compile(ENTRY, PREFS, STATUS,
+                IMPORTS + "@Component\npublic final class Settings {\n"
+                        + "    public Settings(Owned<Prefs> prefs) {}\n}\n",
+                IMPORTS + "@Component\npublic final class Bar {\n"
+                        + "    public Bar(Live<Status> status) {}\n"
+                        + "    @Derive static Status status(Prefs prefs) { return new Status(\"\" + prefs.showPath()); }\n"
+                        + "    @Changed void show(Status now) {}\n"
+                        + "    @Changed void diff(Status before, Status now) {}\n}\n");
+        assertTrue(c.ok(), c.toString());
+        String src = Files.readString(c.generated().resolve("app/AppWiring.java"));
+        assertTrue(src.contains("var settingsPrefs = settingsBindings.owned(app.Prefs.TOPIC, app.Prefs.INITIAL);"), src);
+        assertTrue(src.contains("settings = new app.Settings(settingsPrefs);"), src);
+        assertTrue(src.contains("var barPrefs = barBindings.live(app.Prefs.TOPIC, app.Prefs.INITIAL);"), src);
+        assertTrue(src.contains("var barStatus = barBindings.derive(app.Status.TOPIC, app.Status.INITIAL,"
+                + " () -> app.Bar.status(barPrefs.get()), barPrefs);"), src);
+        assertTrue(src.contains("bar = new app.Bar(barStatus);"), src);
+        assertTrue(src.contains("barBindings.onChanged(barStatus, now -> bar.show(now));"), src);
+        assertTrue(src.contains("barBindings.onChanged(barStatus, (before, now) -> bar.diff(before, now));"), src);
+    }
+
+    @Test
+    void aBoundStateWithNoInitialValueIsReportedAtTheParameter() throws IOException {
+        Compiled c = compile(ENTRY,
+                IMPORTS + "@Bindable public record Prefs(boolean showPath) {\n"
+                        + "    public static final Topic<Prefs> TOPIC = Topic.state(Prefs.class);\n}\n",
+                IMPORTS + "@Component\npublic final class Settings {\n    public Settings(\n"
+                        + "        Owned<Prefs> prefs) {}\n}\n");
+        c.errorAt("Prefs is bound here and has no initial value", "Owned<Prefs> prefs");
+    }
+
+    @Test
+    void aKeyedStateIsRefusedAsBoundStateInV1() throws IOException {
+        Compiled c = compile(ENTRY,
+                IMPORTS + "@Bindable public record Doc(String path) {\n"
+                        + "    public static final Topic<Doc> TOPIC = Topic.state(Doc.class, Doc::path);\n"
+                        + "    public static final Doc INITIAL = new Doc(\"\");\n}\n",
+                IMPORTS + "@Component\npublic final class Editor {\n    public Editor(\n"
+                        + "        Owned<Doc> doc) {}\n}\n");
+        c.errorAt("is keyed, so it holds one value per key", "Owned<Doc> doc");
+    }
+
+    @Test
+    void aDerivationThatIsNotStaticIsReportedAtTheMethod() throws IOException {
+        Compiled c = compile(ENTRY, PREFS, STATUS,
+                IMPORTS + "@Component\npublic final class Settings {\n    public Settings(Owned<Prefs> prefs) {}\n}\n",
+                IMPORTS + "@Component\npublic final class Bar {\n    public Bar() {}\n"
+                        + "    @Derive Status status(Prefs prefs) { return Status.INITIAL; }\n}\n");
+        c.errorAt("is not static", "Status status(Prefs prefs)");
+    }
+
+    @Test
+    void aJobTakingBoundStateIsRefused() throws IOException {
+        Compiled c = compile(ENTRY, PREFS, PING,
+                IMPORTS + "@Job\npublic final class Read {\n    public Read(\n        Live<Prefs> prefs) {}\n"
+                        + "    public void run(Ping p) {}\n}\n");
+        c.errorAt("Bound state is a @Component's or a @Daemon's", "Live<Prefs> prefs");
+    }
+
     @Test
     void aMisspeltModeIsReportedAtThePart() throws IOException {
         Compiled c = compile(ENTRY,

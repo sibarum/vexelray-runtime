@@ -50,6 +50,22 @@ public record Param(String name, Type type, Setting setting, boolean local, Wher
     }
 
     /**
+     * The state an {@code Owned<T>} or {@code Live<T>} binds, {@link Type#UNKNOWN} for a raw one, or {@code null} when
+     * it is neither (bindings plan §2.2, §2.3).
+     */
+    public Type binds() {
+        if (!type.name().equals(Environment.OWNED) && !type.name().equals(Environment.LIVE)) {
+            return null;
+        }
+        return type.args().size() == 1 && type.args().get(0).declared() ? type.args().get(0) : Type.UNKNOWN;
+    }
+
+    /** Whether it is an {@code Owned<T>}: the part writes the state. */
+    public boolean owns() {
+        return type.name().equals(Environment.OWNED);
+    }
+
+    /**
      * A {@code @Setting} binding.
      *
      * @param key the settings key

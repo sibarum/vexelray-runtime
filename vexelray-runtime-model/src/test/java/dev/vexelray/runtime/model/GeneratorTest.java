@@ -118,13 +118,19 @@ final class GeneratorTest {
     void whatIsNotWrittenYetIsRefusedByName() {
         Part.Job source = new Part.Job(Type.of("app.Reader"), Part.Job.Kind.SOURCE, SAVE, null, List.of(),
                 List.of(), List.of(), Set.of(), Where.named("Reader"));
+        Type prefs = Type.of("app.Prefs");
+        // A derivation a hand-built model names no method for: the generator has nothing to call.
+        Part.Component unnamed = new Part.Component(STORE, Part.Component.DEFAULT_LANE, false, List.of(), List.of(),
+                List.of(), List.of(Bound.owns(prefs), Bound.derives(DOC, prefs)), List.of(), Set.of(),
+                Where.named("Store"));
         Model m = model().channel(Channel.edge(SAVE, "app.Save.TOPIC")).channel(Channel.state(DOC, "app.Doc.TOPIC"))
-                .part(source).part(binding(STORE, Bound.owns(DOC))).part(component(CACHE)).build();
+                .channel(Channel.state(prefs, "app.Prefs.TOPIC"))
+                .part(source).part(unnamed).part(component(CACHE)).build();
         Generator.Result r = write(m);
         assertTrue(r.failed());
         assertEquals(2, r.problems().size(), r.problems().toString());
         assertTrue(r.problems().get(0).message().contains("answers with nothing"));
-        assertTrue(r.problems().get(1).message().contains("bindings plan B2"));
+        assertTrue(r.problems().get(1).message().contains("with no method named"));
     }
 
     static final Type LINE = Type.of("app.Line");

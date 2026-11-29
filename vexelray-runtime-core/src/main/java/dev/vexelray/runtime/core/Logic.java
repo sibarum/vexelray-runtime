@@ -332,6 +332,14 @@ public final class Logic implements WakeSource, AutoCloseable {
         declared.put(name, Set.copyOf(hears));
     }
 
+    /** Each inbox's topics its bindings hear ({@code Live}, a derivation's input): declared by the binding, not @Hears. */
+    private final Map<String, Set<String>> bound = new HashMap<>();
+
+    /** Record that the bindings of the component owning the inbox {@code name} hear {@code topic}. */
+    void bound(String name, String topic) {
+        bound.computeIfAbsent(name, n -> new java.util.HashSet<>()).add(topic);
+    }
+
     /**
      * Every declaring inbox is subscribed to exactly what it declared, besides its ledgers' own topics: a startup
      * error, not a compile one, because the subscriptions are calls in a constructor, which the processor does not
@@ -342,8 +350,10 @@ public final class Logic implements WakeSource, AutoCloseable {
         for (Map.Entry<String, Set<String>> e : declared.entrySet()) {
             Set<String> heard = new TreeSet<>();
             for (Topic<?> t : inboxes.get(e.getKey()).topics()) {
-                // A ledger's own topic, and a lifecycle stage's (a hook, not something @Hears lists), are the runtime's.
-                if (t.payloadType() != Step.Transaction.class && !Lifecycle.isStageTopic(t)) {
+                // A ledger's own topic, a lifecycle stage's (a hook), and one its bindings hear (a Live) are declared
+                // elsewhere than @Hears.
+                if (t.payloadType() != Step.Transaction.class && !Lifecycle.isStageTopic(t)
+                        && !bound.getOrDefault(e.getKey(), Set.of()).contains(t.name())) {
                     heard.add(t.name());
                 }
             }

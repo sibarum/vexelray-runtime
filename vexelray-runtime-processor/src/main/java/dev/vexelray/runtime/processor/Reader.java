@@ -7,6 +7,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.Trees;
+import dev.vexelray.runtime.model.Bound;
 import dev.vexelray.runtime.model.Channel;
 import dev.vexelray.runtime.model.Environment;
 import dev.vexelray.runtime.model.Hook;
@@ -77,6 +78,8 @@ final class Reader {
     static final String OWNED = API + "Owned";
     static final String LIVE = API + "Live";
     static final String CLOSER = API + "Closer";
+    static final String DERIVE = API + "Derive";
+    static final String CHANGED = API + "Changed";
     static final String TOPIC = "sibarum.atchung.Topic";
     static final String INTRABUF = "sibarum.intrabuf.annotation.IntrabufMessage";
 
@@ -198,8 +201,11 @@ final class Reader {
             for (TypeElement a : classes(daemon, "after")) {
                 after.add(type(a.asType()));
             }
-            return new Part.Daemon(t, has(type, MAIN_THREAD), params, mailboxes(type), List.of(), hooks(type), modes,
-                    where, id.isEmpty() ? simple(type).toLowerCase(Locale.ROOT) : id, pace, after);
+            return new Part.Daemon(t, has(type, MAIN_THREAD), params, mailboxes(type), bound(type, constructor),
+                    hooks(type), modes, where, id.isEmpty() ? simple(type).toLowerCase(Locale.ROOT) : id, pace, after);
+        }
+        if (has(type, VIEW) || !has(type, COMPONENT)) {
+            notBound(type);
         }
         if (has(type, DESTINATION)) {
             return destination(type, t, params, modes, where);
@@ -232,7 +238,7 @@ final class Reader {
             hears.add(payload(h.asType()));
         }
         return new Part.Component(t, lane.isEmpty() ? Part.Component.DEFAULT_LANE : lane, view, hears, params,
-                mailboxes(type), List.of(), hooks(type), modes, where);
+                mailboxes(type), view ? List.of() : bound(type, constructor), hooks(type), modes, where);
     }
 
     private Part.Provider provider(TypeElement configuration, ExecutableElement m) {
@@ -276,12 +282,6 @@ final class Reader {
     private List<Param> params(ExecutableElement executable) {
         List<Param> out = new ArrayList<>();
         for (VariableElement p : executable.getParameters()) {
-            TypeElement held = element(p.asType());
-            if (held != null && (held.getQualifiedName().contentEquals(OWNED)
-                    || held.getQualifiedName().contentEquals(LIVE))) {
-                error(p, p.getSimpleName() + " is bound state, which the processor reads from bindings plan B2 on."
-                        + " Wire its Bindings by hand for now");
-            }
             AnnotationMirror setting = find(p, SETTING);
             Param param = new Param(p.getSimpleName().toString(), use(p.asType()), null, has(p, LOCAL),
                     where(p, p.getSimpleName().toString()));
@@ -294,6 +294,144 @@ final class Reader {
             out.add(param);
         }
         return out;
+    }
+
+    // --- bound state (bindings plan B2) ----------------------------------------------------------------------------
+
+    /**
+     * A component's or daemon's bound state: each {@code Owned<T>} and {@code Live<T>} its constructor takes, each
+     * {@code @Derive} method, and each {@code @Changed} hook, attached to the state it watches. A derivation's input or
+     * a hook's state the part does not otherwise bind is read for it, as if it took a {@code Live} of it (§2.4, §2.5).
+     */
+    private List<Bound> bound(TypeElement type, ExecutableElement constructor) {
+        List<Bound> out = new ArrayList<>();
+        for (VariableElement p : constructor.getParameters()) {
+            TypeMirror state = boundArgument(p.asType(), OWNED);
+            if (state != null && initial(state, p)) {
+                Type s = payload(state);
+                out.add(new Bound(Bound.Kind.OWNS, s, List.of(), where(p, p.getSimpleName().toString())));
+            }
+        }
+        for (ExecutableElement m : methods(type)) {
+            if (!has(m, DERIVE)) {
+                continue;
+            }
+            String who = "@Derive " + simple(type) + "." + m.getSimpleName() + "()";
+            if (!m.getModifiers().contains(Modifier.STATIC)) {
+                error(m, who + " is not static. A derivation's inputs are exactly its parameters, so the part's fields"
+                        + " are kept out of reach: make it static");
+                continue;
+            }
+            if (m.getReturnType().getKind() == TypeKind.VOID || m.getParameters().isEmpty()) {
+                error(m, who + " takes nothing or returns nothing. A derivation computes one bound state from others");
+                continue;
+            }
+            if (!initial(m.getReturnType(), m)) {
+                continue;
+            }
+            List<Type> inputs = new ArrayList<>();
+            boolean ok = true;
+            for (VariableElement in : m.getParameters()) {
+                ok &= initial(in.asType(), in);
+                inputs.add(payload(in.asType()));
+            }
+            if (ok) {
+                out.add(new Bound(Bound.Kind.DERIVES, payload(m.getReturnType()), inputs,
+                        where(m, simple(type) + "." + m.getSimpleName() + "()"), m.getSimpleName().toString(),
+                        List.of()));
+            }
+        }
+        for (VariableElement p : constructor.getParameters()) {
+            TypeMirror state = boundArgument(p.asType(), LIVE);
+            if (state != null && initial(state, p)) {
+                read(out, payload(state), where(p, p.getSimpleName().toString()));
+            }
+        }
+        for (Bound b : List.copyOf(out)) {
+            for (Type in : b.inputs()) {
+                read(out, in, b.where());
+            }
+        }
+        for (ExecutableElement m : methods(type)) {
+            if (!has(m, CHANGED)) {
+                continue;
+            }
+            String who = "@Changed " + simple(type) + "." + m.getSimpleName() + "()";
+            List<? extends VariableElement> ps = m.getParameters();
+            if (m.getReturnType().getKind() != TypeKind.VOID || ps.isEmpty() || ps.size() > 2
+                    || ps.size() == 2 && !types.isSameType(ps.get(0).asType(), ps.get(1).asType())) {
+                error(m, who + " is not a hook: it takes the new value, or the value before and the new one, of one"
+                        + " bound state, and returns nothing");
+                continue;
+            }
+            if (!initial(ps.get(0).asType(), m)) {
+                continue;
+            }
+            Type s = payload(ps.get(0).asType());
+            Where w = where(m, simple(type) + "." + m.getSimpleName() + "()");
+            read(out, s, w);
+            for (int i = 0; i < out.size(); i++) {
+                if (out.get(i).state().equals(s)) {
+                    out.set(i, out.get(i).onChanged(new Bound.OnChanged(m.getSimpleName().toString(), ps.size() == 2,
+                            w)));
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    /** {@code state} read by the part, unless it binds it already. */
+    private static void read(List<Bound> out, Type state, Where where) {
+        for (Bound b : out) {
+            if (b.state().equals(state)) {
+                return;
+            }
+        }
+        out.add(new Bound(Bound.Kind.READS, state, List.of(), where));
+    }
+
+    /** The {@code T} of an {@code Owned<T>} or {@code Live<T>} ({@code holder}), or null for anything else. */
+    private TypeMirror boundArgument(TypeMirror mirror, String holder) {
+        if (mirror instanceof DeclaredType d && isType(d, holder) && d.getTypeArguments().size() == 1) {
+            return d.getTypeArguments().get(0);
+        }
+        return null;
+    }
+
+    /**
+     * Whether {@code state} has the initial value a bound state needs: a {@code public static final INITIAL} of its own
+     * type (bindings plan §2.1), said at {@code at} when it has none.
+     */
+    private boolean initial(TypeMirror state, Element at) {
+        TypeElement e = element(state);
+        if (e == null) {
+            return false;
+        }
+        for (VariableElement f : ElementFilter.fieldsIn(e.getEnclosedElements())) {
+            if (f.getSimpleName().contentEquals("INITIAL")
+                    && f.getModifiers().containsAll(Set.of(Modifier.PUBLIC, Modifier.STATIC, Modifier.FINAL))
+                    && types.isSameType(f.asType(), state)) {
+                return true;
+            }
+        }
+        error(at, e.getSimpleName() + " is bound here and has no initial value. A bound state declares"
+                + " public static final " + e.getSimpleName() + " INITIAL, so a bound value is never null and never"
+                + " pending (bindings plan §2.1)");
+        return false;
+    }
+
+    /** {@code @Derive} and {@code @Changed} are a logic component's or a daemon's: anywhere else, said at the method. */
+    private void notBound(TypeElement type) {
+        for (ExecutableElement m : methods(type)) {
+            for (String a : List.of(DERIVE, CHANGED)) {
+                if (has(m, a)) {
+                    error(m, "@" + a.substring(a.lastIndexOf('.') + 1) + " " + simple(type) + "." + m.getSimpleName()
+                            + "(): bound state is a @Component's or a @Daemon's, whose batch runs it"
+                            + (has(type, VIEW) ? "; a view's bindings are its driver's, not built yet" : ""));
+                }
+            }
+        }
     }
 
     /** The one non-private constructor, or {@code null} after saying there is not exactly one. */
@@ -482,7 +620,9 @@ final class Reader {
                 continue;
             }
             String expression = payload.getQualifiedName() + "." + f.getSimpleName();
-            model.channel(new Channel(t, expression, "state".equals(factory(f)), where(f, expression)));
+            String kind = factory(f);
+            model.channel(new Channel(t, expression, "state".equals(kind), where(f, expression),
+                    "state".equals(kind) && keyed(f)));
         }
     }
 
@@ -500,6 +640,25 @@ final class Reader {
             return member.getIdentifier().toString();
         }
         return select instanceof IdentifierTree id ? id.getName().toString() : null;
+    }
+
+    /**
+     * Whether a state topic's initializer gives it a key: {@code Topic.state(Doc.class, Doc::path)} and
+     * {@code Topic.state("doc", Doc.class, Doc::path)} do, {@code Topic.state(Doc.class)} and
+     * {@code Topic.state("doc", Doc.class)} do not. Its last argument is the payload's class unless there is a key.
+     */
+    private boolean keyed(VariableElement field) {
+        if (trees == null) {
+            return false;
+        }
+        Tree tree = trees.getTree(field);
+        if (!(tree instanceof VariableTree v) || !(v.getInitializer() instanceof MethodInvocationTree call)
+                || call.getArguments().isEmpty()) {
+            return false;
+        }
+        ExpressionTree last = call.getArguments().get(call.getArguments().size() - 1);
+        boolean classLiteral = last instanceof MemberSelectTree m && m.getIdentifier().contentEquals("class");
+        return !classLiteral;
     }
 
     private Value value(Type type, TypeElement element) {

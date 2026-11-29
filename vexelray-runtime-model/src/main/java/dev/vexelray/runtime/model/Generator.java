@@ -19,12 +19,12 @@ import java.util.Set;
  * the phase the plan put it in, in the plan's order, under an {@code if} on the run mode where the plan narrowed it.
  *
  * <p>The output is plain Java: constructor calls and method calls in dependency order, a few {@code if}s on the mode,
- * and the runtime's static doors ({@code Inboxes}, {@code Jobs}, {@code Sources}, {@code Daemons}), nothing else. So it
+ * and the runtime's static doors ({@code Inboxes}, {@code Jobs}, {@code Sources}, {@code Daemons}, {@code Bindings}), nothing else. So it
  * costs a native binary what a hand-written wiring costs, and nothing in it reflects. Names are fully qualified
  * throughout, because two parts from two packages can share a simple name.
  *
  * <p><b>What it does not write yet</b>, each refused by name rather than written half: a destination (its open, write
- * and close are not on the model), bound state (bindings plan B2), a view (no profile here drives one), and a source
+ * and close are not on the model), a view (no profile here drives one), and a source
  * with no reply.
  */
 public final class Generator {
@@ -139,9 +139,11 @@ public final class Generator {
         if (p instanceof Part.Component c && c.view()) {
             error(p.where(), "@View " + p.name() + ": the generator writes no view, since no profile here drives one");
         }
-        if (!p.bound().isEmpty()) {
-            error(p.where(), p.name() + " has bound state, which the generator writes from bindings plan B2 on. Wire"
-                    + " its Bindings by hand for now");
+        for (Bound b : p.bound()) {
+            if (b.kind() == Bound.Kind.DERIVES && b.method().isEmpty()) {
+                error(b.where(), p.name() + " derives " + b.state().simple() + " with no method named, and the"
+                        + " generator calls a derivation by its static method");
+            }
         }
     }
 
@@ -307,6 +309,7 @@ public final class Generator {
                     .append(literal(d.id())).append(", ").append(d.mainThread()).append(pacing(d.pace()))
                     .append(");\n");
         }
+        String bindings = bindings(p, field, daemon, indent, src);
         StringBuilder args = new StringBuilder();
         String sep = "";
         for (Plan.Arg a : s.args()) {
@@ -326,6 +329,15 @@ public final class Generator {
         }
 
         List<String> after = new ArrayList<>();
+        if (bindings != null) {
+            for (Bound b : p.bound()) {
+                for (Bound.OnChanged h : b.changed()) {
+                    after.add(bindings + ".onChanged(" + handle(field, b.state()) + ", " + (h.before()
+                            ? "(before, now) -> " + field + "." + h.method() + "(before, now)"
+                            : "now -> " + field + "." + h.method() + "(now)") + ");");
+                }
+            }
+        }
         Environment.HandBack handBack = env.handBack(p.type());
         if (handBack != null) {
             after.add("host." + handBack.method() + "(" + field + ");");
@@ -479,8 +491,68 @@ public final class Generator {
         }
     }
 
+    // --- bound state (bindings plan B2) ----------------------------------------------------------------------------
+
+    /**
+     * A part's bound state, before its constructor: its {@code Bindings}, then each {@code Owned} and {@code Live},
+     * then each derivation once its inputs are made, as locals the constructor and the {@code @Changed} hooks use.
+     * The name of the bindings local, or null when the part binds nothing.
+     */
+    private String bindings(Part p, String field, String daemon, String indent, StringBuilder src) {
+        if (p.bound().isEmpty() || field == null) {
+            return null;
+        }
+        String bindings = field + "Bindings";
+        String from = p instanceof Part.Component c
+                ? "component(host, " + literal(p.type().name()) + ", " + literal(c.lane()) + ")"
+                : "daemon(host, " + daemon + ")";
+        src.append(indent).append("var ").append(bindings).append(" = ").append(CORE).append("Bindings.")
+                .append(from).append(";\n");
+        List<Bound> left = new ArrayList<>(p.bound());
+        java.util.Set<Type> made = new java.util.HashSet<>();
+        while (!left.isEmpty()) {
+            Bound next = null;
+            for (Bound b : left) {
+                if (b.kind() != Bound.Kind.DERIVES || made.containsAll(b.inputs())) {
+                    next = b;
+                    break;
+                }
+            }
+            if (next == null) {         // the model refuses a cycle, so this is not reached
+                next = left.get(0);
+            }
+            left.remove(next);
+            made.add(next.state());
+            String topic = model.channel(next.state()).expression();
+            String initial = next.state().name() + ".INITIAL";
+            src.append(indent).append("var ").append(handle(field, next.state())).append(" = ").append(bindings);
+            switch (next.kind()) {
+                case OWNS -> src.append(".owned(").append(topic).append(", ").append(initial).append(");\n");
+                case READS -> src.append(".live(").append(topic).append(", ").append(initial).append(");\n");
+                case DERIVES -> {
+                    StringBuilder call = new StringBuilder();
+                    StringBuilder inputs = new StringBuilder();
+                    for (Type in : next.inputs()) {
+                        call.append(call.isEmpty() ? "" : ", ").append(handle(field, in)).append(".get()");
+                        inputs.append(", ").append(handle(field, in));
+                    }
+                    src.append(".derive(").append(topic).append(", ").append(initial).append(", () -> ")
+                            .append(p.type().name()).append('.').append(next.method()).append('(').append(call)
+                            .append(")").append(inputs).append(");\n");
+                }
+            }
+        }
+        return bindings;
+    }
+
+    /** The local holding a part's handle on a bound state: {@code editorDoc}. */
+    private static String handle(String field, Type state) {
+        return field + state.simple();
+    }
+
     private String expression(Plan.Arg a, Part p, String daemon) {
         return switch (a) {
+            case Plan.Arg.Binds b -> handle(fields.get(p), b.state());
             case Plan.Arg.FromHost h -> h.root().expression();
             case Plan.Arg.FromSetting s -> setting(s.setting(), s.type());
             case Plan.Arg.OwnInbox inbox -> {

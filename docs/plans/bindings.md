@@ -1,6 +1,6 @@
 # Bindings: state dependencies declared, wiring generated
 
-Status: **B0 built; B1's model half built; nothing ruled** (2026-11-21). The runtime half runs from
+Status: **B0 built; B1's model half built; BQ1–BQ10 ruled (2026-11-29, §8); B2's generation built (2026-11-29, §7.3)** (2026-11-21 for B0 and B1). The runtime half runs from
 hand-written wirings: `Owned`, `Live`, `@Bindable`, `@Derive` and `@Changed` in `-api` as drafts, and `Bindings` and
 `BindingGraph` in `-core`, flushed by daemons and the logic lane (§7.1 has what B0 found). The clean-slate plan's
 wiring model (§2.10, R3) now exists as `-model`, and most of §4.1's checks run on it (§7.2). Surfacing them at a Java
@@ -352,7 +352,7 @@ Each after the clean-slate milestone it needs. None changes `vexelray-framework`
 |---|---|---|---|
 | **B0** | `Owned`, `Live`, `Bindings` in `-core`; `-api` annotations as drafts for ruling | R4 (daemons batch) | Hand-written wirings: one publish per batch, once-per-batch derivation, topological order, `@Changed` after derivations, flush in `stopping`; a tick-consistent diamond on components; the daemon diamond glitch reproduced in a test (so BQ3 is decided against a real case) |
 | **B1** | State/derivation nodes on `-model` and the checks of §4.1 | R3 (`-model`) | Each refusal shown on a hand-built model, then surfaced at the right Java element by the processor |
-| **B2** | Generation, and the `@Derive` purity check | R3 (generator) | A headless sample with three parts and a derivation chain: golden wiring, JVM and native with empty reachability config |
+| **B2** | Generation (built 2026-11-29, §7.3), and the `@Derive` purity check (next) | R3 (generator) | A headless sample with three parts and a derivation chain: golden wiring, JVM and native with empty reachability config |
 | **B3** | `Timed<T>`, the kronometer adapter | the GUI profile (clean-slate §4.2) | A view animating a bound value on a timeline; `Kron.virtual()` test, no sleeps |
 | **B4** | Field-level dependencies | Q21's body reader | A derivation untouched by a change to a field it does not read, asserted in a test |
 
@@ -400,33 +400,68 @@ Also refused: a derivation whose input is not one of its own part's bound values
 it at run time; the model says it at build time). `BindingGraph`'s startup checks stay until the generator replaces
 hand-written wirings.
 
+### 7.3 B2's generation (2026-11-29)
+
+Built after BQ1–BQ10 were ruled. B2 was split in two (BQ scope, same day): **generation now, the `@Derive` purity
+check next**, with R1's copy of `StepCheck`'s body reader, which it needs.
+
+- **The processor reads bound state** (`Reader.bound`): an `Owned<T>` or `Live<T>` in a component's or daemon's
+  constructor, each `static @Derive` method, and each `@Changed` hook (one parameter, or two of one type for before
+  and after), attached to the state it watches. A derivation's input or a hook's state the part does not otherwise
+  bind is read for it: the "a `Live` for each input" of §2.4, and the read §2.5 says a hook's parameter is. A
+  `Live<T>` of a state the part derives is its own derived value, not a second read.
+- **Refused at the Java element:** a bound type with no `public static final INITIAL` of its own type (the half of
+  §4.1's *Bindable shape* that is a Java declaration's), a keyed state (BQ1; the processor reads the key from the
+  topic's initializer, and `Channel` now carries `keyed`), a bound state with no topic, a non-static or empty
+  derivation, a malformed `@Changed`, and bound state or `@Derive`/`@Changed` on a job, source, destination,
+  recipe or view (a view's bindings are its driver's).
+- **The generator writes it** before the part's constructor: `Bindings.component(...)` or `Bindings.daemon(...)`,
+  then each `owned` and `live`, then each `derive` once its inputs exist, as locals the constructor takes
+  (`Plan.Arg.Binds`); after the constructor, each `onChanged` as a lambda (one or two arguments, so the overloads
+  never meet). The derivation is a direct static call, nothing reflected.
+- **`@Hears` and bindings.** A component that takes an `Inbox` lists what it hears in `@Hears`, and `Logic`'s
+  startup check now leaves out the topics its bindings hear, as it leaves out a ledger's and a stage's.
+- **Shown by** `RuntimeProcessorTest` (the calls written; each refusal at its element), `GeneratorTest`, and `-host`'s
+  sample, which grows the acceptance chain: the counter owns `Total`, the `Gauge` component derives `Level` from it,
+  and the `Board` daemon derives `Mark` from `Level` and shows it in a `@Changed` hook. The hand-built model and the
+  annotated sample generate the same golden wiring, which compiles under `-Xlint:all -Werror` and runs: one stored
+  line reaches the board as `[1 line]`, on `vexel-daemon-board`.
+- **Found in building it:** an `INITIAL` that disagrees with what its derivation computes from its inputs'
+  `INITIAL`s is published at the first flush, and a `@Changed` downstream fires for it. That is correct (it is a real
+  change from the readers' view) and the sample now keeps its initial values consistent.
+- **Not built:** `@Derive` purity (next, with `StepCheck`); BQ6's identity opt-in; BQ5's note when a `@Changed` hook
+  writes a state its own part derives from (it needs the body reader too); BQ3's diamond warning (§4.1's *Diamonds
+  across threads*); the native run of a bound sample (the `-host` sample runs on the JVM; the native acceptance runtime
+  does not bind yet); and a derivation or hook in another package than the wiring, which must be public and is not
+  checked.
+
 ---
 
 ## 8. Open questions
 
-- **BQ1: Keyed states.** `Doc` is keyed by path. Does `Live<Doc>` mean one key (chosen how: a filter on the
+- **BQ1: Keyed states. Closed** (the author, 2026-11-29): **unkeyed only in v1**, one owner per type; a keyed state in `Owned`, `Live`, `@Derive` or `@Changed` is refused by name until a keyed design is ruled. The question was: `Doc` is keyed by path. Does `Live<Doc>` mean one key (chosen how: a filter on the
   declaration, as `@Subscribe(key = ...)` has), every key as a `Map`, or both as two types (`Live<T>`,
   `LiveMap<K, T>`)? And is "one owner" per type or per key?
-- **BQ2: Is a derivation's output public?** Published on its topic for any part to read (simple, and what §2.4
+- **BQ2: Is a derivation's output public? Closed** (the author, 2026-11-29): **public**, on its state topic, as §2.4 says. The question was: Published on its topic for any part to read (simple, and what §2.4
   says), or private to its part unless exported, so internal derivations don't widen the message graph?
-- **BQ3: Consistency across daemons.** Eventually consistent with the diamond warning only, or the
+- **BQ3: Consistency across daemons. Closed** (the author, 2026-11-29): **eventually consistent, each cross-thread diamond a warning naming its paths**; consistent inputs with provenance wait for Q18. The question was: Eventually consistent with the diamond warning only, or the
   consistent-inputs opt-in with provenance (§3) in v1? The second is Q18's watermark protocol in a small form.
-- **BQ4: Placement.** v1 runs a derivation in the part that declares it. Should the processor be allowed to move
+- **BQ4: Placement. Closed** (the author, 2026-11-29): **a derivation runs in the part that declares it.** The question was: v1 runs a derivation in the part that declares it. Should the processor be allowed to move
   a pure derivation next to its inputs' writer, to save a hop and a glitch? That is the furthest "logical over
   physical" goes, and it costs predictability of which thread runs what.
-- **BQ5: `@Changed` writing back.** Allowed and paced (as proposed), or refused when it writes a state the same
+- **BQ5: `@Changed` writing back. Closed** (the author, 2026-11-29): **allowed and paced, with a note** when it writes a state its own part derives from. The question was: Allowed and paced (as proposed), or refused when it writes a state the same
   part derives from, since that is a cycle in disguise?
-- **BQ6: Change detection.** `equals` on records is right but can be costly for a large value. Identity
+- **BQ6: Change detection. Closed** (the author, 2026-11-29): **`equals` by default, identity as an opt-in** on the state. The question was: `equals` on records is right but can be costly for a large value. Identity
   (`==`) is cheap and correct for values that are rebuilt only on change. `equals` by default with an opt-in for
   identity, or the reverse?
-- **BQ7: `Owned<T>` and `Ledger<T>`.** Should `Owned<T>` be a one-step ledger, so undo (`Undo`, by snapshot) and
+- **BQ7: `Owned<T>` and `Ledger<T>`. Closed** (the author, 2026-11-29): **kept apart**; a part that wants undo uses a `Ledger`. The question was: Should `Owned<T>` be a one-step ledger, so undo (`Undo`, by snapshot) and
   chains work on bound state with no new code?
-- **BQ8: Names.** `@Bindable`, `Owned`, `Live`, `@Derive`, `@Changed`, `Timed`. "Binding" itself is a word the
+- **BQ8: Names. Closed** (the author, 2026-11-29): **the bindings keep their names, and the SPI's `ViewBinding` becomes `ViewDriver`.** The question was: `@Bindable`, `Owned`, `Live`, `@Derive`, `@Changed`, `Timed`. "Binding" itself is a word the
   plan already uses for the profile's `ViewBinding` (clean-slate §2.2), which is a reason to pick another name for
   either.
-- **BQ9: `@Changed` on initial values.** Not fired (as proposed, so a view sets itself up from `get()` in its
+- **BQ9: `@Changed` on initial values. Closed** (the author, 2026-11-29): **not fired**; a part sets itself up from `get()`. The question was: Not fired (as proposed, so a view sets itself up from `get()` in its
   constructor), or fired once at `started`, so one method covers both?
-- **BQ10: A timeline headless.** Does a headless runtime ever want a `Kron` root, for `Timed<T>` and rate-driven
+- **BQ10: A timeline headless. Closed** (the author, 2026-11-29): **kronometer stays the GUI profile's** until a headless runtime asks. The question was: Does a headless runtime ever want a `Kron` root, for `Timed<T>` and rate-driven
   daemons, or does kronometer stay a GUI-profile concern?
 
 ---

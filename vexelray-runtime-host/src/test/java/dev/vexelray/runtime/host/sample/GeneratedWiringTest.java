@@ -2,6 +2,7 @@ package dev.vexelray.runtime.host.sample;
 
 import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.core.Launch;
+import dev.vexelray.runtime.model.Bound;
 import dev.vexelray.runtime.model.Channel;
 import dev.vexelray.runtime.model.Environment;
 import dev.vexelray.runtime.model.Generator;
@@ -69,7 +70,22 @@ final class GeneratedWiringTest {
         Type greeting = t("Greeting");
         Type piece = t("Piece");
         Type journal = t("Journal");
+        Type total = t("Total");
+        Type level = t("Level");
+        Type mark = t("Mark");
         return Model.in(new HeadlessProfile().environment())
+                .channel(Channel.state(total, PKG + "Total.TOPIC"))
+                .channel(Channel.state(level, PKG + "Level.TOPIC"))
+                .channel(Channel.state(mark, PKG + "Mark.TOPIC"))
+                .value(Value.wire(level, false, false))
+                .value(Value.wire(mark, false, false))
+                // The binding chain (bindings plan B2), bound as the processor reads it: a part's Owned, then its
+                // derivations, then its Live, then what a derivation or a @Changed hook reads for it. Parts in name
+                // order, as the processor reads them.
+                .part(new Part.Daemon(t("Board"), false, List.of(), List.of(),
+                        List.of(Bound.derives("mark", mark, level).onChanged(Bound.OnChanged.of("show")),
+                                Bound.reads(level)),
+                        List.of(), Set.of(), Where.named("Board")))
                 .channel(Channel.edge(put, PKG + "Put.TOPIC"))
                 .channel(Channel.edge(stored, PKG + "Stored.TOPIC"))
                 .channel(Channel.edge(shout, PKG + "Shout.TOPIC"))
@@ -79,9 +95,13 @@ final class GeneratedWiringTest {
                 .value(Value.wire(stored, false, false))
                 .value(Value.closeable(journal))
                 .part(new Part.Component(t("Counter"), Part.Component.DEFAULT_LANE, false, List.of(),
-                        List.of(Param.of("counted", sender(counted))),
-                        List.of(Mailbox.of("stored", stored), Mailbox.of("shouted", shouted)), List.of(), List.of(),
-                        Set.of(), Where.named("Counter")))
+                        List.of(Param.of("counted", sender(counted)),
+                                Param.of("total", Type.of(Environment.OWNED, total))),
+                        List.of(Mailbox.of("stored", stored), Mailbox.of("shouted", shouted)),
+                        List.of(Bound.owns(total)), List.of(), Set.of(), Where.named("Counter")))
+                .part(new Part.Component(t("Gauge"), Part.Component.DEFAULT_LANE, false, List.of(), List.of(),
+                        List.of(), List.of(Bound.derives("level", level, total), Bound.reads(total)), List.of(),
+                        Set.of(), Where.named("Gauge")))
                 .part(new Part.Job(t("Ledger"), Part.Job.Kind.DESTINATION, null, null,
                         List.of(Param.of("journal", journal)), List.of(), List.of(), Set.of(), Where.named("Ledger"),
                         Part.Job.SHARED_LANE, null, false,
@@ -160,6 +180,7 @@ final class GeneratedWiringTest {
         host.bus().subscribe(Shouted.TOPIC, s -> shouted.countDown());
         Journal journal;
         Counter counter;
+        Board board;
         try {
             wiring.config(host);
             wiring.run(host);
@@ -173,8 +194,9 @@ final class GeneratedWiringTest {
             host.senders().to(Shout.TOPIC).send(new Shout("hey"));
             assertTrue(counted.await(5, TimeUnit.SECONDS), "the counter heard what the store stored");
             assertTrue(shouted.await(5, TimeUnit.SECONDS), "the job answered");
+            board = wiring.board();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while (counter.lastShout() == null && System.nanoTime() < deadline) {
+            while ((counter.lastShout() == null || board.marks().isEmpty()) && System.nanoTime() < deadline) {
                 Thread.onSpinWait();
             }
         } finally {
@@ -182,6 +204,9 @@ final class GeneratedWiringTest {
         }
         assertNotNull(counter);
         assertEquals("HEY!", counter.lastShout());
+        // The binding chain: the counter's Total, the gauge's derived Level, the board's derived Mark, shown on the
+        // board daemon's own thread, and not for the initial value (bindings plan BQ9).
+        assertEquals(List.of("[1 line] on vexel-daemon-board"), board.marks());
         List<String> lines = journal.lines();
         assertEquals("announce hi", lines.get(0));
         assertEquals("open on vexel-daemon-store", lines.get(1));
