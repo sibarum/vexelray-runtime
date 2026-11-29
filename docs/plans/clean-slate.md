@@ -424,6 +424,104 @@ before the processor writes a line of it, with hand-written wirings, which `Wiri
 headless host's extra-stages hook (§2.8) is tested with a made-up stage, so the pattern is shown to work for a kind
 of executable that doesn't exist yet.
 
+### 2.9.1 Q11's two additions, designed (2026-11-28, for ruling)
+
+Q11's ruling added two things to §2.9: **a profile's stage may carry a payload**, and **a daemon may wait for
+another's *started***. Neither is built. This is their design. Each point marked *(for ruling)* is the author's to
+rule; the rest follows from what is built.
+
+#### What is true today, which shapes both
+
+- **A stage fires once** (`Lifecycle`'s javadoc: *"a stage is a point in a runtime's life, not an event stream. What
+  happens many times is a message"*). Its hooks are waited for one at a time, each at most `ownBound` (5 s), and
+  `HALT` or `CONTINUE` is the stage's.
+- **Inside one runtime, every `started` hook has returned before any daemon's first delivery.** `Host.start` runs
+  `daemons.start()`, then fires `started` in full, then `daemons.open()`. A message sent to a daemon whose
+  `started` has not run waits in its mailbox. So "wait for another's *started* before the first delivery" is already
+  true for every pair of daemons in a runtime. What is not controlled is **the order of the `started` hooks
+  themselves**: it is construction order, which follows constructor dependencies and breaks ties by name (§4.0).
+- **Across runtimes, the gate is the link's.** clusters.md §6 parks every daemon until the required links are up
+  and `@GoLive` has run. clusters.md §9 already says this replaces Q11's wait across the network.
+- **The cluster hooks happen many times.** `@Disconnected(Peer)` and `@Reconnected(Peer)` (clusters.md §5) fire
+  each time a link changes, each with a payload, and clusters.md §5.3 rules them messages in the mailbox, in arrival
+  order with the deliveries. The GUI's `window-opened` happens once per window, not once per run.
+
+#### A. A stage that carries a payload
+
+**A1. The payload is the stage's, declared once.** `Lifecycle.Stage` gains a payload type, and the SPI's `Stage` its
+canonical name; no payload is `Void` and the empty string. The built-in three keep none (ruled). The `@Hook`
+annotation does not repeat it: the processor reads it from the profile's stage, and `ProfileTableTest` holds the
+two records in agreement, as it holds the rest of `Stage` today.
+
+```java
+new Lifecycle.Stage("args-parsed", FORWARD, HALT, Args.class)       // the runtime's record
+new spi.Stage("args-parsed", false, true, "app.cli.ArgsParsed", "app.cli.Args")
+```
+
+**A2. A hook method takes the payload, or nothing.** Zero parameters, or one whose type is exactly the stage's
+payload type (types are names compared exactly, §4.0). A hook that ignores the payload need not declare it. The
+processor refuses any other parameter at the hook, naming the stage's type. The payload must be shareable: a stage
+never crosses a link, so an intrabuf record is not required.
+
+```java
+@ArgsParsed void parsed(Args args) { ... }     // or: @ArgsParsed void parsed() { ... }
+```
+
+**A3. Generated as a typed registration.** `Lifecycle.on(stage, part, Class<P>, Consumer<P>)`, checked against
+the stage's type when registered. The host fires it with `fire(stage, payload)`. `fire(stage)` stays for a stage
+with no payload, and firing with the wrong one fails with both types named.
+
+**A4. A stage that happens many times is a message, not a stage** *(for ruling)*. `window-opened` once per window,
+and the cluster's peer hooks, cannot be stages that fire once. Two shapes:
+
+- **(a) Recommended: the stage says how often it fires.** `Stage.once(...)`, as every stage is today, or
+  `Stage.each(name, payload)`. An *each* stage needs a payload and fires only after `started`, any number of times.
+  It is backed by an edge topic of its payload type, so a hook for it is a `@Subscribe` in all but spelling. It is
+  delivered on the part's own lane or mailbox, in arrival order with the rest of its mail (clusters.md §5.3's rule),
+  and is not waited for. A hook that throws goes to the fault policy, as a delivery that throws does. Order and
+  failure mean nothing for an *each* stage, so it declares neither.
+- **(b)** Stages stay once only, and a profile that needs a repeated event publishes a topic, and its "hook" is a
+  plain `@Subscribe`. That is less to build, but then `@WindowOpened` and `@Disconnected` are not hooks, which goes
+  against §2.9's ask (*"hook any of them the same way it hooks started"*) and against clusters.md §5.
+
+#### B. A daemon waiting for another's *started*
+
+**B1. Spelled on the daemon, by class** *(for ruling)*: `@Daemon(after = Journal.class)`. Classes, not names, so a
+rename is a compile error, not a silent loss of order. On the daemon and not on `@Started`, because the order holds
+for every stage a daemon hooks, not only `started` (B3). The alternative is `@Started(after = ...)` on the hook.
+
+```java
+@Daemon(after = Journal.class)          // binds its port only once the journal has opened and replayed
+final class Listener { @Started void bind() { ... } }
+```
+
+**B2. What it promises.** This daemon's hooks for every *forward* stage (`started`, a profile's `args-parsed`) run
+after each listed daemon's have returned. Its first delivery already comes after every `started` (above), so `after`
+adds nothing there. It orders the hooks, and that is the part construction order leaves to a tiebreak.
+
+**B3. Reverse stages run in the reverse order.** `stopping` and `stopped` run this daemon's hooks *before* the
+listed ones', so the listener stops accepting before the journal flushes. That is the reason to order every stage
+and not only `started`: the order a runtime comes up in is the order it goes down in, reversed, as construction and
+the `Disposer` already are.
+
+**B4. Checked.** Each listed class is a `@Daemon` of the same runtime (anything else is refused at the annotation,
+naming it). A loop of `after`s is refused, naming the loop. Listing a daemon this one already follows by
+construction is a note, since it changes nothing and may hide a dependency someone later removes. `after` never
+reaches across a link: that is clusters.md §6's gate, and the refusal says so.
+
+**B5. Built in the plan, not the runtime.** The construction plan gains a *hook order*: construction order with the
+`after` edges added, ties kept as they were. The generator registers hooks in that order after the last step, not
+part by part as today. `Lifecycle` already runs forward stages in registration order and reverse stages backwards,
+so `-core` does not change. Construction order and the close stay as they are.
+
+**B6. Starting in parallel is a separate question** *(for ruling, or later)*. Today `started` hooks run one at a
+time and each is bounded by 5 s, so a daemon replaying a large log fails the start, and two slow replays add up.
+With `after`, the order is a graph, and hooks with no path between them could run at once, each on its own thread.
+That changes the ruled *"forward, in construction order"* to *"in an order consistent with construction and
+`after`"*, and needs a per-daemon start bound in place of the one `ownBound` (perhaps `@Daemon(stall)`). It is not
+needed for `after` to work. Two options: (i) keep starts one at a time for now and only lift the 5 s bound for a
+daemon's `started` to its `stall`, or (ii) build the parallel start with `after`.
+
 ### 2.10 One wiring model, several front ends
 
 **Ruled 2026-11-17**, when the author decided Pontif runs on the runtime (*"I think Pontif would be refactored (or
@@ -556,7 +654,7 @@ exists, against the milestones below:
 |---|---|---|
 | **R0** | Parent POM and modules `-api`, `-core`, `-spi`, `-processor`, `-host`, `-architecture`; the no-LWJGL enforcer rule; the guards, each shown red on a planted violation (`GuardsTest`) | `-link`, `-testing`, `-acceptance` modules; `vexelray-build` stamping; the `vexelray-bom` entry and `bootstrap.sh`; the native build |
 | **R1** | `-core`'s copies with their tests (81 copied tests pass on `Host`); `docs/copied.md` | The processor's generic classes and their tests |
-| **R2** | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)`, `@Local`/`@Deadline`/`@IdempotencyKey` (Q16). **2026-11-28:** ruled by the author, each as drafted (*R2's rulings*, below); `@MainThread`'s text rewritten as the profile's flag; Q3, Q10, Q11, Q15, Q16 closed | What Q11's ruling adds and nothing builds yet: a profile's stage carrying a payload, and a daemon waiting for another's *started*. The framework annotations R2 keeps as they were are not re-read one by one |
+| **R2** | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)`, `@Local`/`@Deadline`/`@IdempotencyKey` (Q16). **2026-11-28:** ruled by the author, each as drafted (*R2's rulings*, below); `@MainThread`'s text rewritten as the profile's flag; Q3, Q10, Q11, Q15, Q16 closed | What Q11's ruling adds and nothing builds yet: a profile's stage carrying a payload, and a daemon waiting for another's *started* (designed in §2.9.1, for ruling). The framework annotations R2 keeps as they were are not re-read one by one |
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime. **Later on 2026-11-21:** the generator (`Generator`, `GeneratorTest`), and a sample built through a hand-written model whose wiring is held to a golden file, compiled with `-Xlint:all -Werror`, and run on a real `Host` (`-host`'s `GeneratedWiringTest`: a daemon with hooks, a component, a job, `All<T>`, a setting, a session-only recipe, a closeable) . **2026-11-23:** the annotation processor (`RuntimeProcessor`, `Reader`): the sample, annotated, is compiled by `-host`'s build with the processor and generates the same golden wiring as the hand-built model, which then runs; each refusal is shown at its Java element (`RuntimeProcessorTest`, 14); static `@Provides`, named job lanes, `@Daemon(name)`; Q16's spellings drafted as `@Local`, `@Deadline`, `@IdempotencyKey` . **Later on 2026-11-23:** destinations (at start, or a connection per key, reading too when also a `@Source`), a source's `run(request, closer)` and `stop`, `Absences` for a recipe answering null; `-testing` (`Compilation`, `Golden`, `ProfileTableTest`, `Models`), which the processor's, the sample's and the headless table tests now use; `-acceptance`'s greeter, compiled by the processor, run as a JVM program and, with `-Pnative`, as a 15 MB native binary built in 21 s with no reachability config, both by test | Bound state (bindings B2); the Java-body checks (`StepCheck`) and deep immutability (`Shareable`), which are R1's copies not yet made; `vexelray-build` stamping |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9). **2026-11-23:** Q20's pacing (`Pacing`: the frame gap with its two parks, a batch limit on atchung's new `Pump.drain(max)`, back to back as the opt-out), shown by `DaemonPacingTest` (a lone message at once, a storm a batch a frame, a batch limit in order, a ping-pong paced to the frame and spinning without it); the watchdog's per-daemon timeouts (`stall`, `busy`) and its heartbeat; `@Daemon(frame, batch, stall, busy)`, read by the processor and written into the daemon's declaration; the model refuses a misspelt pace and an unbounded mailbox on a daemon, and reports each loop of topics between daemons, refusing one that nothing paces; `-acceptance`'s greeter grows a journal daemon (a file opened while starting, flushed while stopping) and a listener on a loopback socket built from the journal's own file, and its tests check, on the JVM and as a native binary with empty reachability config, that it starts its daemons, answers on its socket, logs the watchdog's heartbeat, and on Ctrl+C (SIGTERM elsewhere) runs the stopping hooks in reverse order and exits 130 | The shared frame clock and staggered frames (Q20's item 1: each daemon has its own clock); the static analysis past loops (what each loop writes, and conflicting writes, Q20's item 5); the SIGTERM run on Linux, which the tests do but this machine cannot |
 
