@@ -173,7 +173,7 @@ final class Reader {
         for (Map.Entry<Type, TypeMirror> e : seen.entrySet()) {
             TypeElement element = element(e.getValue());
             if (element != null) {
-                model.value(value(e.getKey(), element));
+                model.value(value(e.getKey(), element, e.getValue()));
             }
         }
         return model.build();
@@ -661,30 +661,23 @@ final class Reader {
         return !classLiteral;
     }
 
-    private Value value(Type type, TypeElement element) {
+    /**
+     * What the model knows of a type: its markers, and whether it is deeply immutable ({@link Shareable}), as state that
+     * stays (a provided value, a job's field) and as a payload that crosses a lane.
+     */
+    private Value value(Type type, TypeElement element, TypeMirror mirror) {
         boolean deadline = false;
         boolean key = false;
-        String unshareable = null;
         if (element.getKind() == ElementKind.RECORD) {
             for (RecordComponentElement c : element.getRecordComponents()) {
                 deadline |= has(c, DEADLINE);
                 key |= has(c, IDEMPOTENCY_KEY);
-                if (c.asType().getKind() == TypeKind.ARRAY && unshareable == null) {
-                    unshareable = "its component " + c.getSimpleName() + " is an array, which can be written to";
-                }
-            }
-        } else if (element.getKind() == ElementKind.CLASS) {
-            for (VariableElement f : ElementFilter.fieldsIn(element.getEnclosedElements())) {
-                if (!f.getModifiers().contains(Modifier.STATIC) && !f.getModifiers().contains(Modifier.FINAL)) {
-                    unshareable = "it has the field " + f.getSimpleName() + ", which is not final";
-                    break;
-                }
             }
         }
         TypeElement closeable = elements.getTypeElement("java.lang.AutoCloseable");
         boolean closes = closeable != null && types.isAssignable(types.erasure(element.asType()), closeable.asType());
-        return new Value(type, has(element, MAIN_THREAD), unshareable, has(element, INTRABUF), deadline, key, closes,
-                where(element, simple(element)));
+        return new Value(type, has(element, MAIN_THREAD), Shareable.why(mirror), has(element, INTRABUF), deadline, key,
+                closes, where(element, simple(element)), Shareable.crossing(mirror));
     }
 
     // --- types -----------------------------------------------------------------------------------------------------

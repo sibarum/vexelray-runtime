@@ -13,19 +13,29 @@ import java.util.Objects;
  *
  * @param type           the type
  * @param mainThread     {@code @MainThread} on the type
- * @param unshareable    why it is not deeply immutable, or {@code null} when it is (T2.4, T2.6)
+ * @param unshareable    why it is not deeply immutable, or {@code null} when it is: what a provided value and a job's
+ *                       field are held to (T2.6)
  * @param intrabuf       an intrabuf record: a payload that crosses a link as it is
  * @param deadline       it carries a deadline component (an ask's request, plan §2.5)
  * @param idempotencyKey it carries an idempotency key component (an edge sent to a daemon, plan §2.5)
  * @param closeable      it is {@code AutoCloseable}: the wiring hands what it builds of it to the disposer
  * @param where          its declaration
+ * @param uncrossable    why it cannot cross a lane as a payload, or {@code null} when it can (T2.4): as
+ *                       {@code unshareable}, except that a list, set or map of shareable values is accepted in a
+ *                       payload, on trust (ROADMAP fork 6)
  */
 public record Value(Type type, boolean mainThread, String unshareable, boolean intrabuf, boolean deadline,
-                    boolean idempotencyKey, boolean closeable, Where where) {
+                    boolean idempotencyKey, boolean closeable, Where where, String uncrossable) {
 
     public Value {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(where, "where");
+    }
+
+    /** A value that crosses as a payload exactly when it is shareable. */
+    public Value(Type type, boolean mainThread, String unshareable, boolean intrabuf, boolean deadline,
+                 boolean idempotencyKey, boolean closeable, Where where) {
+        this(type, mainThread, unshareable, intrabuf, deadline, idempotencyKey, closeable, where, unshareable);
     }
 
     /** A shareable value with nothing else to say. */

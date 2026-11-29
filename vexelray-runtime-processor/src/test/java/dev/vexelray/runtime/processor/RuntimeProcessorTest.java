@@ -165,6 +165,39 @@ final class RuntimeProcessorTest {
         c.errorAt("comes after Cache, which is not a @Daemon of this runtime", "public final class Listener");
     }
 
+    // --- deep immutability (Shareable, T2.4 and T2.6) -----------------------------------------------------------
+
+    /** A component hearing {@code Note}, declared by {@code note}. */
+    static final String LISTENER = IMPORTS + "@Component\npublic final class Listener {\n    public Listener() {}\n"
+            + "    @Subscribe\n    public void heard(Note n) {}\n}\n";
+
+    @Test
+    void aPayloadHoldingAListOfValuesCrosses() throws IOException {
+        Compiled c = compile(IMPORTS + "public record Note(java.util.List<String> lines) {\n"
+                + "    public static final Topic<Note> TOPIC = Topic.edge(Note.class);\n}\n", LISTENER);
+        assertTrue(c.ok(), c.toString());
+    }
+
+    @Test
+    void aPayloadHoldingSomethingMutableDeepDownIsRefusedWithItsPath() throws IOException {
+        Compiled c = compile(IMPORTS + "public record Note(Inner inner) {\n"
+                        + "    public static final Topic<Note> TOPIC = Topic.edge(Note.class);\n}\n",
+                IMPORTS + "public record Inner(Box box) {}\n",
+                IMPORTS + "public final class Box {\n    private int n;\n}\n", LISTENER);
+        c.errorAt("Note.inner -> Inner.box -> Box.n: is not final", "public void heard");
+    }
+
+    @Test
+    void aProvidedValueHoldingAListIsNotShareable() throws IOException {
+        Compiled c = compile(ENTRY,
+                IMPORTS + "public record Names(java.util.List<String> all) {}\n",
+                IMPORTS + "@Configuration\npublic final class Config {\n"
+                        + "    @Provides public Names names() { return new Names(java.util.List.of()); }\n}\n",
+                IMPORTS + "@Component\npublic final class Greeter {\n    public Greeter(\n        Names names) {}\n}\n");
+        c.errorAt("T2.6: Greeter takes names, which Config.names() provides, and it is not shareable: Names.all:"
+                + " java.util.List<java.lang.String> has type arguments", "Names names");
+    }
+
     // --- bound state (bindings plan B2) ---------------------------------------------------------------------------
 
     static final String PREFS = IMPORTS + "@Bindable public record Prefs(boolean showPath) {\n"

@@ -184,9 +184,9 @@ final class Network {
                 }
                 if (!(p instanceof Part.Daemon)) {
                     Value v = model.value(m.payload());
-                    if (v != null && v.unshareable() != null) {
+                    if (v != null && v.uncrossable() != null) {
                         error(m.where(), "T2.4: " + p.name() + "." + m.method() + "() receives "
-                                + m.payload().simple() + ", and it cannot cross a lane as itself: " + v.unshareable());
+                                + m.payload().simple() + ", and it cannot cross a lane as itself: " + v.uncrossable());
                     }
                 }
             }
