@@ -2,7 +2,7 @@
 // Departs: the generic shape checks, read by annotation name. Cut as the GUI's: @Draw, @BeforeFrame, @MainThread's
 // refusal (the model's, by profile), and @VexelApp's starters, icon, names and second app. Cut as the Reader's or the
 // model's already: constructor counts, a configuration's no-arg constructor, a job with no run, a @Subscribe's parameter
-// count, a destination's shape. Not ported, for ruling: returnsAnInterface (a @Provides returning a public record or a
+// count, a destination's shape. Not ported, ruled out (2026-11-29): returnsAnInterface (a @Provides returning a public record or a
 // concrete class of this application's own is refused there; the runtime's T2.6 advises a record of immutable values,
 // and its samples provide records). Adapted: @Subscribe is a daemon's too (its second parameter a Superseded), a
 // capacity of 0 is the default, @Setting binds any part's constructor, a daemon is one kind only (@Daemon's javadoc),
