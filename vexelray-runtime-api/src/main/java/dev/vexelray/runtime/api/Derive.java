@@ -30,7 +30,8 @@ import java.lang.annotation.Target;
  *
  * <p><b>Checked and generated</b> (bindings plan B1, B2): a derivation that is not static, takes nothing or returns
  * nothing, and a cycle of them, are compile errors, and the wiring calls the method directly. An input the part does not
- * otherwise bind is read for it. <b>Purity is not checked yet</b>: that needs the body reader R1 has still to copy.
+ * otherwise bind is read for it. <b>Purity is checked</b> on its body and the helpers it reaches: an effect, a send, a
+ * write to an {@code Owned}, a lock or shared static state is a compile error at the line that does it.
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.CLASS)

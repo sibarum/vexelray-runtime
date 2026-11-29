@@ -55,6 +55,13 @@ public final class RuntimeProcessor extends AbstractProcessor {
     private final Map<String, Set<TypeElement>> entries = new LinkedHashMap<>();
     private boolean done;
 
+    /** Also listens for each class javac analyzes, to read the bodies the model cannot see ({@link BodyCheck}). */
+    @Override
+    public synchronized void init(javax.annotation.processing.ProcessingEnvironment env) {
+        super.init(env);
+        BodyCheck.install(env);
+    }
+
     @Override
     public SourceVersion getSupportedSourceVersion() {
         return SourceVersion.latestSupported();

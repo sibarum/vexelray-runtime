@@ -85,15 +85,17 @@ them). `Check` stays as the javac half of the split, for what only a Java body s
 ## Not copied yet
 
 From the processor: `Declarations`' shape checks beyond the few `Reader` makes, `Unresolved` (a missing type), `Report`,
-`RecordWithers`, `BuildBill`, and the generic halves of `StepCheck` (the Java-body checks) and `Shareable` (deep
-immutability), with their tests.
+`RecordWithers`, `BuildBill`, the rest of `StepCheck`'s generic half (its ledger-step and delivery rules, T4.5's
+`@Publishes` check and its converse; its body reader is copied, as `BodyCheck`, below), and the generic half of
+`Shareable` (deep immutability), with their tests.
 
 ## `vexelray-runtime-processor`
 
 | File | Source | Departs |
 |---|---|---|
 | `Reader` | `-processor` `Graph`, `Declarations`, `Channels`, `Topics`, `Mirrors` (their reading halves) | A rewrite: declarations become the model, and the reader refuses only what is about how a declaration was written (one constructor, a `@Subscribe` of one parameter, a hook taking nothing). Parts and configurations are read in name order, since a round's order is javac's. A channel's kind is read from its initializer's `Topic.state`/`Topic.edge` through `Trees`, as `Channels.kindWritten` did; one with no source to read is an edge. Deep immutability is a declaration's own fields only (`Shareable` is not ported). Destinations and bound state are refused by name. |
-| `RuntimeProcessor` | `-processor` `VexelProcessor` | The round logic only: entries chosen through `Profiles`, the whole program checked in the round its entry is seen, a library at the last round. No GUI vocabulary, no body checks (`StepCheck`), no build bill. |
+| `RuntimeProcessor` | `-processor` `VexelProcessor` | The round logic only: entries chosen through `Profiles`, the whole program checked in the round its entry is seen, a library at the last round. No GUI vocabulary, no build bill. Its `init` installs `BodyCheck`, as `VexelProcessor` installed `StepCheck`. |
+| `BodyCheck` (2026-11-29) | `-processor` `StepCheck` (unchanged since `3aded73`) | The body reader only: `Effect` without `blocking` (nothing here is held to blocking alone yet), `EFFECTS`, `PACKAGES`, `PURE_FILE`, the `ANALYZE` listener, `follow`, `overridable`, `Body`, `effectOf`. `SENDS` gains `Owned.set`/`update`. One subject, a `@Derive` method (bindings plan §2.4), held like a display function (every effect, sends, shared state, `exact` following) and confined like a step (captures, locks); and a note for a `@Changed` hook writing a state its class derives from (BQ5). Errors go straight to `Trees.printMessage`, since there is no `Report`. Kept as found: an effect is matched by method name through supertypes, so a static helper named like a listed method (`wait`) is refused as that method. |
 | `Reader`, later | | Destinations as components.md section 12 shapes them (`open`, `write(C, M)`, `close(C)`, `run(Q, C)` when also a `@Source`), and a source's `run(request, closer)` and `stop`, as `Channels.destination` and `Generator.destination` read and wrote them. |
 
 ## `vexelray-runtime-testing`

@@ -227,6 +227,84 @@ final class RuntimeProcessorTest {
         c.errorAt("is not static", "Status status(Prefs prefs)");
     }
 
+    // --- @Derive purity (bindings plan §2.4, B2) --------------------------------------------------------------------
+
+    static final String SETTINGS = IMPORTS + "@Component\npublic final class Settings {\n"
+            + "    public Settings(Owned<Prefs> prefs) {}\n}\n";
+
+    /** A derivation's body, compiled into Bar with Prefs and Status, which Settings owns the input of. */
+    Compiled derivation(String body, String... more) {
+        String bar = IMPORTS + "@Component\npublic final class Bar {\n    public Bar() {}\n"
+                + "    @Derive static Status status(Prefs prefs) {\n" + body + "    }\n" + String.join("", more) + "}\n";
+        return compile(ENTRY, PREFS, STATUS, SETTINGS, bar);
+    }
+
+    @Test
+    void aPureDerivationAndItsHelperPass() throws IOException {
+        Compiled c = derivation("        return new Status(label(prefs) + java.util.List.of(1, 2));\n",
+                "    private static String label(Prefs prefs) { StringBuilder b = new StringBuilder();"
+                        + " b.append(prefs.showPath()); return b.toString(); }\n");
+        assertTrue(c.ok(), c.toString());
+    }
+
+    @Test
+    void aDerivationThatDoesIoIsReportedAtTheCall() throws IOException {
+        Compiled c = derivation("        try {\n"
+                + "            return new Status(java.nio.file.Files.readString(java.nio.file.Path.of(\"x\")));\n"
+                + "        } catch (java.io.IOException e) { return Status.INITIAL; }\n");
+        c.errorAt("@Derive Bar.status() calls Files.readString, which does I/O", "Files.readString");
+    }
+
+    @Test
+    void aDerivationThatPrintsIsReportedAtTheStream() throws IOException {
+        Compiled c = derivation("        System.out.println(prefs);\n        return Status.INITIAL;\n");
+        c.errorAt("uses java.lang.System.out, the process's own stream", "System.out.println");
+    }
+
+    @Test
+    void aDerivationReadingMutableStaticStateIsReported() throws IOException {
+        Compiled c = derivation("        return new Status(\"\" + count);\n", "    static int count;\n");
+        c.errorAt("reads the static field app.Bar.count, which is not final", "\"\" + count");
+    }
+
+    @Test
+    void aDerivationThatLocksIsReported() throws IOException {
+        Compiled c = derivation("        synchronized (Bar.class) {\n            return Status.INITIAL;\n        }\n");
+        c.errorAt("takes a lock (synchronized)", "synchronized (Bar.class)");
+    }
+
+    @Test
+    void aHelperThatSleepsIsReportedInTheHelper() throws IOException {
+        Compiled c = derivation("        return pause(prefs);\n",
+                "    private static Status pause(Prefs prefs) {\n"
+                        + "        try { Thread.sleep(1); } catch (InterruptedException e) { }\n"
+                        + "        return Status.INITIAL;\n    }\n");
+        c.errorAt("calls Thread.sleep, which blocks its thread", "Thread.sleep(1)");
+    }
+
+    @Test
+    void aDerivationThatSendsIsReported() throws IOException {
+        Compiled c = compile(ENTRY, PREFS, STATUS, SETTINGS, PING,
+                IMPORTS + "@Component\npublic final class Bar {\n    static final Sender<Ping> OUT = null;\n"
+                        + "    public Bar() {}\n"
+                        + "    @Derive static Status status(Prefs prefs) {\n"
+                        + "        OUT.send(new Ping(\"x\"));\n        return Status.INITIAL;\n    }\n}\n");
+        c.errorAt("calls Sender.send, which sends a message", "OUT.send");
+    }
+
+    /** BQ5: a @Changed hook writing a state its own part derives from is allowed, and said as a note. */
+    @Test
+    void aChangedHookWritingWhatItsPartDerivesFromIsANote() throws IOException {
+        Compiled c = compile(ENTRY, PREFS, STATUS,
+                IMPORTS + "@Component\npublic final class Bar {\n    private final Owned<Prefs> prefs;\n"
+                        + "    public Bar(Owned<Prefs> prefs) { this.prefs = prefs; }\n"
+                        + "    @Derive static Status status(Prefs prefs) { return new Status(\"\" + prefs.showPath()); }\n"
+                        + "    @Changed void flip(Status now) {\n        prefs.set(new Prefs(true));\n    }\n}\n");
+        assertTrue(c.ok(), c.toString());
+        assertTrue(c.notes().stream().anyMatch(n -> n.getMessage(null).contains("@Changed Bar.flip() writes Prefs,"
+                + " which Bar derives from") && c.line(n).contains("prefs.set")), c.toString());
+    }
+
     @Test
     void aJobTakingBoundStateIsRefused() throws IOException {
         Compiled c = compile(ENTRY, PREFS, PING,

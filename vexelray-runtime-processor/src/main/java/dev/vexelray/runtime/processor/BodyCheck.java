@@ -1,0 +1,634 @@
+// Copied from vexelray-framework 3aded73:vexelray-framework-processor/src/main/java/dev/vexelray/framework/processor/StepCheck.java
+// Departs: the generic half only, the body reader (its effect tables, the ANALYZE listener, helper following and the
+// Body scanner), held to one new subject, a @Derive method (bindings plan §2.4, B2), and one note, a @Changed hook
+// writing what its part derives from (BQ5). The ledger-step, delivery, @Draw and display-function rules, T4.5's
+// @Publishes check and its converse are not copied yet (clean-slate plan R1). Errors go to javac's Trees, not Report.
+package dev.vexelray.runtime.processor;
+
+import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.CompoundAssignmentTree;
+import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberReferenceTree;
+import com.sun.source.tree.MemberSelectTree;
+import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.SynchronizedTree;
+import com.sun.source.tree.Tree;
+import com.sun.source.tree.UnaryTree;
+import com.sun.source.tree.VariableTree;
+import com.sun.source.util.JavacTask;
+import com.sun.source.util.TaskEvent;
+import com.sun.source.util.TaskListener;
+import com.sun.source.util.TreePath;
+import com.sun.source.util.TreePathScanner;
+import com.sun.source.util.Trees;
+
+import javax.annotation.processing.ProcessingEnvironment;
+import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
+import javax.lang.model.element.NestingKind;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
+import javax.lang.model.util.Types;
+import javax.tools.Diagnostic;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Reads Java bodies after javac has analyzed them, and refuses what is certainly wrong in one: today, a {@code @Derive}
+ * method that is not a pure function of its inputs (bindings plan §2.4), and it notes a {@code @Changed} hook that writes
+ * a state its own part derives from (BQ5).
+ *
+ * <p><b>A list of definite wrongs, never a proof.</b> Java cannot express that a body is pure, so a check that asked for
+ * proof would refuse correct code. So this refuses only what no pure body does, and lets through what it cannot judge: a
+ * call into code it cannot read (a library, an interface, a class analyzed earlier) or a method an override may
+ * replace. What it refuses in a derivation:
+ *
+ * <ul>
+ *   <li><b>A known effect or wait</b>: the JDK calls listed in {@link #EFFECTS}, by what they are (disk, network, a
+ *       thread started or waited on, the process ended or another started), and the process's own streams.</li>
+ *   <li><b>A send or a write</b>: {@code Sender.send}, {@code Atchung.publish}, an {@code Out}'s, and an
+ *       {@code Owned}'s {@code set} or {@code update}. A derivation's only output is its return value.</li>
+ *   <li><b>Shared state</b>: a static field written, or read when it is not {@code final}, and any {@code volatile}
+ *       field.</li>
+ *   <li><b>A lock</b> ({@code synchronized}).</li>
+ * </ul>
+ *
+ * <p>Allocation is allowed: the result is one. A method the derivation calls is read the same way when its source is in
+ * this compilation and the call certainly runs it (a static, private or final method, a constructor, a method of a final
+ * class or a record), so a derivation that leans on a helper is checked through to the helper.
+ *
+ * <p><b>When it reads: after javac has attributed a class, never while annotations are processed.</b> Asking javac what
+ * a name means in a tree it has not attributed makes it attribute the class there and then, and attribution rewrites
+ * trees in place. So the check listens for each class's {@code ANALYZE} event, after flow analysis and before
+ * desugaring. A helper in a class analyzed earlier has since been desugared, so a call into one is not read. Under a
+ * compiler without javac's tree API there is nothing to read, and nothing is refused.
+ */
+final class BodyCheck implements TaskListener {
+
+    private static final String DERIVE = Reader.DERIVE;
+    private static final String CHANGED = Reader.CHANGED;
+    private static final String OWNED = Reader.OWNED;
+
+    /** What an effect is, said in the error so the author sees why it was refused. */
+    private enum Effect {
+        IO("does I/O"),
+        NETWORK("goes to the network"),
+        BLOCKS("blocks its thread"),
+        CONTENDS("waits whenever another thread holds what it asks for"),
+        SIGNALS("coordinates with another thread"),
+        THREAD("starts work on another thread"),
+        EXIT("ends the process"),
+        PROCESS("starts a process");
+
+        final String what;
+
+        Effect(String what) {
+            this.what = what;
+        }
+    }
+
+    /** "*" is every method and constructor of the type; "<init>" is its constructors. */
+    private static final Map<String, Map<String, Effect>> EFFECTS = new HashMap<>();
+
+    /** Packages every type of which is an effect. */
+    private static final Map<String, Effect> PACKAGES = Map.of(
+            "java.nio.channels", Effect.IO,
+            "java.net.http", Effect.NETWORK);
+
+    /** {@code java.io.File}'s methods that only read the path, not the disk. */
+    private static final Set<String> PURE_FILE = Set.of("<init>", "getName", "getPath", "getParent",
+            "getParentFile", "isAbsolute", "getAbsolutePath", "getAbsoluteFile", "toPath", "toString", "equals",
+            "hashCode", "compareTo", "toURI");
+
+    /** What sends a message or writes a bound state, by type: what a derivation may not call. */
+    private static final Map<String, Set<String>> SENDS = Map.of(
+            "sibarum.atchung.Sender", Set.of("send"),
+            "sibarum.atchung.Out", Set.of("send", "result", "resume"),
+            "sibarum.atchung.Atchung", Set.of("publish"),
+            OWNED, Set.of("set", "update"));
+
+    static {
+        all(Effect.IO, "java.io.FileInputStream", "java.io.FileOutputStream", "java.io.FileReader",
+                "java.io.FileWriter", "java.io.RandomAccessFile", "java.io.Console", "java.nio.file.Files");
+        all(Effect.NETWORK, "java.net.Socket", "java.net.ServerSocket", "java.net.DatagramSocket",
+                "java.net.MulticastSocket", "java.net.URLConnection", "java.net.HttpURLConnection");
+        some(Effect.NETWORK, "java.net.URL", "openConnection", "openStream", "getContent");
+        some(Effect.NETWORK, "java.net.InetAddress", "getByName", "getAllByName", "getLocalHost");
+        some(Effect.IO, "java.nio.file.Path", "toRealPath", "register");
+        some(Effect.EXIT, "java.lang.System", "exit");
+        some(Effect.EXIT, "java.lang.Runtime", "exit", "halt");
+        some(Effect.PROCESS, "java.lang.Runtime", "exec");
+        some(Effect.PROCESS, "java.lang.ProcessBuilder", "start");
+        some(Effect.BLOCKS, "java.lang.Process", "waitFor");
+        some(Effect.THREAD, "java.lang.Thread", "<init>", "start", "ofVirtual", "ofPlatform",
+                "startVirtualThread", "setDaemon", "setPriority", "interrupt", "stop", "suspend", "resume");
+        some(Effect.BLOCKS, "java.lang.Thread", "sleep", "join");
+        some(Effect.SIGNALS, "java.lang.Thread", "yield", "onSpinWait");
+        some(Effect.BLOCKS, "java.lang.Object", "wait");
+        some(Effect.SIGNALS, "java.lang.Object", "notify", "notifyAll");
+        some(Effect.BLOCKS, "java.util.concurrent.Future", "get");
+        some(Effect.BLOCKS, "java.util.concurrent.CompletableFuture", "join");
+        some(Effect.THREAD, "java.util.concurrent.CompletableFuture", "runAsync", "supplyAsync");
+        some(Effect.BLOCKS, "java.util.concurrent.CountDownLatch", "await");
+        some(Effect.BLOCKS, "java.util.concurrent.CyclicBarrier", "await");
+        some(Effect.CONTENDS, "java.util.concurrent.Semaphore", "acquire", "acquireUninterruptibly");
+        some(Effect.BLOCKS, "java.util.concurrent.BlockingQueue", "take");
+        some(Effect.CONTENDS, "java.util.concurrent.BlockingQueue", "put");
+        some(Effect.BLOCKS, "java.util.concurrent.Exchanger", "exchange");
+        some(Effect.BLOCKS, "java.util.concurrent.Phaser", "arriveAndAwaitAdvance", "awaitAdvance",
+                "awaitAdvanceInterruptibly");
+        some(Effect.CONTENDS, "java.util.concurrent.locks.Lock", "lock", "lockInterruptibly", "tryLock");
+        some(Effect.BLOCKS, "java.util.concurrent.locks.Condition", "await", "awaitNanos", "awaitUninterruptibly",
+                "awaitUntil");
+        some(Effect.THREAD, "java.util.concurrent.Executor", "execute");
+        some(Effect.THREAD, "java.util.concurrent.ExecutorService", "submit", "invokeAll", "invokeAny");
+        all(Effect.THREAD, "java.util.concurrent.Executors");
+    }
+
+    private static void all(Effect effect, String... types) {
+        for (String t : types) {
+            EFFECTS.computeIfAbsent(t, k -> new HashMap<>()).put("*", effect);
+        }
+    }
+
+    private static void some(Effect effect, String type, String... methods) {
+        Map<String, Effect> m = EFFECTS.computeIfAbsent(type, k -> new HashMap<>());
+        for (String name : methods) {
+            m.put(name, effect);
+        }
+    }
+
+    private final Trees trees;
+    private final Types types;
+    /** Where something was said, so a helper two derivations reach is reported once. */
+    private final Set<Tree> said = new HashSet<>();
+    /** The top-level classes analyzed so far: each is desugared after its event, so none is read again. */
+    private final Set<TypeElement> analyzed = new HashSet<>();
+    /** The top-level class being read, whose trees are attributed and not yet desugared. */
+    private TypeElement current;
+
+    private BodyCheck(Trees trees, Types types) {
+        this.trees = trees;
+        this.types = types;
+    }
+
+    /**
+     * Listen to this compilation, to read each class once javac has analyzed it. Does nothing under a compiler whose
+     * trees cannot be read: then nothing is refused.
+     */
+    static void install(ProcessingEnvironment env) {
+        try {
+            JavacTask.instance(env).addTaskListener(new BodyCheck(Trees.instance(env), env.getTypeUtils()));
+        } catch (IllegalArgumentException notJavac) {
+            // Not javac: no trees to read.
+        }
+    }
+
+    /** A class analyzed: read each derivation and each {@code @Changed} hook declared in it or a class it nests. */
+    @Override
+    public void finished(TaskEvent event) {
+        if (event.getKind() != TaskEvent.Kind.ANALYZE || event.getTypeElement() == null) {
+            return;
+        }
+        current = event.getTypeElement();
+        try {
+            read(current);
+        } finally {
+            analyzed.add(current);
+            current = null;
+        }
+    }
+
+    private void read(TypeElement type) {
+        Set<String> derivedFrom = new HashSet<>();
+        for (ExecutableElement m : ElementFilter.methodsIn(type.getEnclosedElements())) {
+            if (has(m, DERIVE)) {
+                for (VariableElement p : m.getParameters()) {
+                    derivedFrom.add(erased(p.asType()));
+                }
+                follow(Subject.derive(Reader.simple(type) + "." + m.getSimpleName() + "()"), m, new HashSet<>());
+            }
+        }
+        for (ExecutableElement m : ElementFilter.methodsIn(type.getEnclosedElements())) {
+            if (has(m, CHANGED) && !derivedFrom.isEmpty()) {
+                writesBack(type, m, derivedFrom);
+            }
+        }
+        for (TypeElement nested : ElementFilter.typesIn(type.getEnclosedElements())) {
+            read(nested);
+        }
+    }
+
+    // ------------------------------------------------------------------ BQ5: a @Changed hook writing back
+
+    /**
+     * Note each {@code Owned<T>} write in {@code hook}'s own body where {@code T} is a state its class derives from: a
+     * feedback loop in disguise, allowed and paced by the part's next batch (bindings plan BQ5), and said so that it is
+     * not a surprise.
+     */
+    private void writesBack(TypeElement type, ExecutableElement hook, Set<String> derivedFrom) {
+        TreePath path = trees.getPath(hook);
+        if (path == null || !(path.getLeaf() instanceof MethodTree tree) || tree.getBody() == null) {
+            return;
+        }
+        CompilationUnitTree unit = path.getCompilationUnit();
+        new TreePathScanner<Void, Void>() {
+            @Override
+            public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {
+                Element e = trees.getElement(getCurrentPath());
+                if (e instanceof ExecutableElement m && SENDS.get(OWNED).contains(m.getSimpleName().toString())
+                        && call.getMethodSelect() instanceof MemberSelectTree select) {
+                    TypeMirror receiver = trees.getTypeMirror(new TreePath(getCurrentPath(), select.getExpression()));
+                    if (receiver instanceof DeclaredType d && isClass(d, OWNED) && d.getTypeArguments().size() == 1) {
+                        String state = erased(d.getTypeArguments().get(0));
+                        if (derivedFrom.contains(state) && said.add(call)) {
+                            trees.printMessage(Diagnostic.Kind.NOTE, "@Changed " + Reader.simple(type) + "."
+                                    + hook.getSimpleName() + "() writes " + simpleName(state) + ", which "
+                                    + Reader.simple(type) + " derives from: a feedback loop, published at the end of"
+                                    + " its next batch and paced by it (bindings plan BQ5)", call, unit);
+                        }
+                    }
+                }
+                return super.visitMethodInvocation(call, unused);
+            }
+        }.scan(path, null);
+    }
+
+    // ------------------------------------------------------------------ following a body
+
+    /**
+     * Read {@code method}'s body as part of {@code subject}'s, if its source is in this compilation.
+     *
+     * @return whether it was read, now or before
+     */
+    private boolean follow(Subject subject, ExecutableElement method, Set<Element> seen) {
+        if (subject.holds().exact() && overridable(method)) {
+            return false;   // what runs may be an override this cannot see
+        }
+        if (!seen.add(method)) {
+            return true;
+        }
+        TypeElement top = topLevel(method);
+        if (top != topLevel(current) && analyzed.contains(top)) {
+            return false;   // desugared since it was analyzed: what is there now is not the source
+        }
+        TreePath path = trees.getPath(method);
+        if (path == null || !(path.getLeaf() instanceof MethodTree tree) || tree.getBody() == null) {
+            return false;
+        }
+        boolean hasThis = !method.getModifiers().contains(Modifier.STATIC);
+        new Body(subject, path.getCompilationUnit(), hasThis, seen).scan(path, null);
+        return true;
+    }
+
+    /**
+     * Whether a call to {@code method} may run another body than its own: an instance method that is not private or
+     * final, in a class that is neither final nor anonymous (a record, and an enum without constant bodies, are final).
+     */
+    private static boolean overridable(ExecutableElement method) {
+        Set<Modifier> m = method.getModifiers();
+        if (method.getKind() != ElementKind.METHOD || m.contains(Modifier.STATIC) || m.contains(Modifier.PRIVATE)
+                || m.contains(Modifier.FINAL)) {
+            return false;
+        }
+        return !(method.getEnclosingElement() instanceof TypeElement owner)
+                || !(owner.getModifiers().contains(Modifier.FINAL) || owner.getNestingKind() == NestingKind.ANONYMOUS);
+    }
+
+    /** Reads one body: the derivation, or a method it reaches. */
+    private final class Body extends TreePathScanner<Void, Void> {
+        private final Subject subject;
+        private final CompilationUnitTree unit;
+        /** Whether {@code this} belongs to the body (a method reached on its receiver), so using it captures nothing. */
+        private final boolean hasThis;
+        private final Set<Element> seen;
+        private final Set<Element> locals = new LinkedHashSet<>();
+
+        Body(Subject subject, CompilationUnitTree unit, boolean hasThis, Set<Element> seen) {
+            this.subject = subject;
+            this.unit = unit;
+            this.hasThis = hasThis;
+            this.seen = seen;
+        }
+
+        @Override
+        public Void visitVariable(VariableTree v, Void unused) {
+            Element e = trees.getElement(getCurrentPath());
+            if (e != null) {
+                locals.add(e);
+            }
+            return super.visitVariable(v, unused);
+        }
+
+        @Override
+        public Void visitIdentifier(IdentifierTree id, Void unused) {
+            if (id.getName().contentEquals("this") || id.getName().contentEquals("super")) {
+                if (!hasThis && subject.holds().confined()) {
+                    error("uses " + id.getName() + ", so it captures the enclosing object", subject.carry(), id);
+                }
+                return null;
+            }
+            Element e = trees.getElement(getCurrentPath());
+            if (e == null) {
+                return null;
+            }
+            ElementKind k = e.getKind();
+            if (k == ElementKind.LOCAL_VARIABLE || k == ElementKind.PARAMETER || k == ElementKind.EXCEPTION_PARAMETER
+                    || k == ElementKind.RESOURCE_VARIABLE || k == ElementKind.BINDING_VARIABLE) {
+                if (subject.holds().confined() && !locals.contains(e)) {
+                    error("captures '" + e.getSimpleName() + "' from outside it", subject.carry(), id);
+                }
+            } else if (k == ElementKind.FIELD || k == ElementKind.ENUM_CONSTANT) {
+                field(e, id, true);
+            } else if (k == ElementKind.METHOD && !e.getModifiers().contains(Modifier.STATIC) && !hasThis
+                    && subject.holds().confined()) {
+                error("calls " + e.getSimpleName() + "() on the enclosing object, so it captures it", subject.carry(),
+                        id);
+            }
+            return null;
+        }
+
+        @Override
+        public Void visitMemberSelect(MemberSelectTree select, Void unused) {
+            Element e = trees.getElement(getCurrentPath());
+            if (e != null && (e.getKind() == ElementKind.FIELD || e.getKind() == ElementKind.ENUM_CONSTANT)) {
+                field(e, select, false);
+            }
+            return super.visitMemberSelect(select, unused);
+        }
+
+        /** A field used: static and written, static and not final, volatile, a process stream, or this's. */
+        private void field(Element e, Tree at, boolean bare) {
+            if (!subject.holds().shared()) {
+                return;
+            }
+            boolean isStatic = e.getModifiers().contains(Modifier.STATIC);
+            String name = owner(e) + "." + e.getSimpleName();
+            if (e.getModifiers().contains(Modifier.VOLATILE)) {
+                error("uses the volatile field " + name + ", which is state another thread changes", subject.carry(),
+                        at);
+                return;
+            }
+            if (isStatic) {
+                if (written(at)) {
+                    error("writes the static field " + name, subject.carry(), at);
+                } else if (!e.getModifiers().contains(Modifier.FINAL)) {
+                    error("reads the static field " + name + ", which is not final, so another thread may be changing"
+                            + " it", "make it a constant, or make it an input: " + subject.carry(), at);
+                } else if (owner(e).equals("java.lang.System") && Set.of("in", "out", "err")
+                        .contains(e.getSimpleName().toString())) {
+                    error("uses " + name + ", the process's own stream, which does I/O", subject.noEffects(), at);
+                }
+                return;
+            }
+            if (bare && !hasThis && subject.holds().confined()) {
+                error("uses the field " + e.getSimpleName() + " of the enclosing object, so it captures it",
+                        subject.carry(), at);
+            }
+        }
+
+        /** Whether the tree at the current path is what an assignment, a compound assignment or ++/-- writes. */
+        private boolean written(Tree at) {
+            Tree parent = getCurrentPath().getParentPath().getLeaf();
+            return (parent instanceof AssignmentTree a && a.getVariable() == at)
+                    || (parent instanceof CompoundAssignmentTree c && c.getVariable() == at)
+                    || (parent instanceof UnaryTree u && u.getExpression() == at
+                    && (u.getKind() == Tree.Kind.PREFIX_INCREMENT || u.getKind() == Tree.Kind.POSTFIX_INCREMENT
+                    || u.getKind() == Tree.Kind.PREFIX_DECREMENT || u.getKind() == Tree.Kind.POSTFIX_DECREMENT));
+        }
+
+        /**
+         * A class declared inside the body (anonymous, local, a record) has its own {@code this}: its members are read
+         * with it, and with the body's locals, which it may use as any code in the body may.
+         */
+        @Override
+        public Void visitClass(ClassTree type, Void unused) {
+            if (!subject.holds().deferred()) {
+                return null;
+            }
+            Body inner = new Body(subject, unit, true, seen);
+            inner.locals.addAll(locals);
+            for (Tree member : type.getMembers()) {
+                inner.scan(new TreePath(getCurrentPath(), member), null);
+            }
+            return null;
+        }
+
+        /** An annotation is not code the body runs. */
+        @Override
+        public Void visitAnnotation(AnnotationTree annotation, Void unused) {
+            return null;
+        }
+
+        @Override
+        public Void visitLambdaExpression(LambdaExpressionTree lambda, Void unused) {
+            return subject.holds().deferred() ? super.visitLambdaExpression(lambda, unused) : null;
+        }
+
+        @Override
+        public Void visitSynchronized(SynchronizedTree sync, Void unused) {
+            if (subject.holds().confined()) {
+                error("takes a lock (synchronized)", subject.noEffects(), sync);
+            }
+            return super.visitSynchronized(sync, unused);
+        }
+
+        @Override
+        public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {
+            Element e = trees.getElement(getCurrentPath());
+            if (e instanceof ExecutableElement m && !effect(m, call)
+                    && !(subject.holds().quiet() && sends(m, call))) {
+                follow(subject, m, seen);
+            }
+            return super.visitMethodInvocation(call, unused);
+        }
+
+        /** Refuse a call that sends a message or writes a bound state; @return whether it was refused. */
+        private boolean sends(ExecutableElement m, Tree at) {
+            if (!(m.getEnclosingElement() instanceof TypeElement owner)) {
+                return false;
+            }
+            String type = owner.getQualifiedName().toString();
+            Set<String> sending = SENDS.get(type);
+            if (sending == null || !sending.contains(m.getSimpleName().toString())) {
+                return false;
+            }
+            error("calls " + owner.getSimpleName() + "." + m.getSimpleName() + ", which "
+                    + (type.equals(OWNED) ? "writes a bound state" : "sends a message"), subject.silent(), at);
+            return true;
+        }
+
+        /** A constructor called: refused if it is an effect, else read when its source is here. */
+        @Override
+        public Void visitNewClass(NewClassTree create, Void unused) {
+            Element e = trees.getElement(getCurrentPath());
+            if (e instanceof ExecutableElement m && !effect(m, create) && subject.holds().exact()) {
+                follow(subject, m, seen);
+            }
+            return super.visitNewClass(create, unused);
+        }
+
+        /** A method reference in the body: refused if it names an effect or a send. */
+        @Override
+        public Void visitMemberReference(MemberReferenceTree ref, Void unused) {
+            if (!subject.holds().deferred()) {
+                return null;
+            }
+            Element e = trees.getElement(getCurrentPath());
+            if (e instanceof ExecutableElement m && !effect(m, ref) && subject.holds().quiet()) {
+                sends(m, ref);
+            }
+            return super.visitMemberReference(ref, unused);
+        }
+
+        /** Refuse {@code m} if it is a listed effect; @return whether it was. */
+        private boolean effect(ExecutableElement m, Tree at) {
+            if (!(m.getEnclosingElement() instanceof TypeElement owner)) {
+                return false;
+            }
+            String method = m.getKind() == ElementKind.CONSTRUCTOR ? "<init>" : m.getSimpleName().toString();
+            Effect found = effectOf(owner, method);
+            if (found == null) {
+                return false;
+            }
+            String what = m.getKind() == ElementKind.CONSTRUCTOR ? "new " + owner.getSimpleName()
+                    : owner.getSimpleName() + "." + method;
+            error("calls " + what + ", which " + found.what, subject.noEffects(), at);
+            return true;
+        }
+
+        private void error(String what, String fix, Tree at) {
+            if (!said.add(at)) {
+                return;
+            }
+            trees.printMessage(Diagnostic.Kind.ERROR, subject.name() + " " + what + ". " + subject.rule() + ": " + fix
+                    + ".", at, unit);
+        }
+    }
+
+    /** The effect {@code method} of {@code type} or of any of its supertypes is listed as, or null. */
+    private Effect effectOf(TypeElement type, String method) {
+        String name = type.getQualifiedName().toString();
+        if (name.equals("java.io.File") && !PURE_FILE.contains(method)) {
+            return Effect.IO;
+        }
+        Element pkg = type.getEnclosingElement();
+        while (pkg != null && pkg.getKind() != ElementKind.PACKAGE) {
+            pkg = pkg.getEnclosingElement();
+        }
+        if (pkg != null) {
+            Effect whole = PACKAGES.get(pkg.toString());
+            if (whole != null) {
+                return whole;
+            }
+        }
+        Map<String, Effect> listed = EFFECTS.get(name);
+        if (listed != null) {
+            Effect e = listed.get("*");
+            if (e == null) {
+                e = listed.get(method);
+            }
+            if (e != null) {
+                return e;
+            }
+        }
+        if (method.equals("<init>")) {
+            return null;    // a constructor is its own type's, never a supertype's
+        }
+        for (TypeMirror sup : types.directSupertypes(type.asType())) {
+            if (sup instanceof DeclaredType d && d.asElement() instanceof TypeElement t) {
+                Effect e = effectOf(t, method);
+                if (e != null) {
+                    return e;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean has(Element e, String annotation) {
+        for (AnnotationMirror a : e.getAnnotationMirrors()) {
+            if (a.getAnnotationType().asElement() instanceof TypeElement t
+                    && t.getQualifiedName().contentEquals(annotation)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isClass(DeclaredType type, String name) {
+        return type.asElement() instanceof TypeElement t && t.getQualifiedName().contentEquals(name);
+    }
+
+    /** A type's qualified name without type arguments, or its text for anything not declared. */
+    private static String erased(TypeMirror type) {
+        return type instanceof DeclaredType d && d.asElement() instanceof TypeElement t
+                ? t.getQualifiedName().toString() : type.toString();
+    }
+
+    private static String simpleName(String qualified) {
+        return qualified.substring(qualified.lastIndexOf('.') + 1);
+    }
+
+    /** The top-level class {@code e} is declared in, or null for one outside any class. */
+    private static TypeElement topLevel(Element e) {
+        TypeElement top = null;
+        for (Element at = e; at != null && at.getKind() != ElementKind.PACKAGE; at = at.getEnclosingElement()) {
+            if (at instanceof TypeElement t) {
+                top = t;
+            }
+        }
+        return top;
+    }
+
+    private static String owner(Element field) {
+        return field.getEnclosingElement() instanceof TypeElement t ? t.getQualifiedName().toString()
+                : String.valueOf(field.getEnclosingElement());
+    }
+
+    /**
+     * What a body is held to.
+     *
+     * @param confined it sees only what it is handed: a capture of a local, of {@code this} or of the enclosing object's
+     *                 members is refused, and so is a lock
+     * @param shared   state another thread can see is refused: a static field written or read when not final, a
+     *                 volatile field, the process's own streams
+     * @param deferred a lambda, a method reference or a class declared in the body is read as part of it
+     * @param quiet    a call that sends on the bus or writes a bound state is refused ({@link #SENDS})
+     * @param exact    a method is followed only where the call certainly runs its body: not one an override may replace
+     */
+    private record Holds(boolean confined, boolean shared, boolean deferred, boolean quiet, boolean exact) {
+
+        static final Holds DERIVE = new Holds(true, true, true, true, true);
+    }
+
+    /** What a body is read as, and so how its errors are worded. */
+    private record Subject(String name, String rule, String carry, String noEffects, String silent, Holds holds) {
+
+        static Subject derive(String where) {
+            return new Subject("@Derive " + where,
+                    "A derivation is a pure function of its inputs: it may run at any batch end where one changed, and"
+                            + " its only output is what it returns (bindings plan §2.4)",
+                    "take what it needs as a parameter, a bound state, so it is an input",
+                    "a derivation makes no effects and never waits: do it in a @Subscribe method, a @Changed hook or"
+                            + " a @Job",
+                    "a derivation's only output is what it returns: send or write from a @Changed hook on its result",
+                    Holds.DERIVE);
+        }
+    }
+}

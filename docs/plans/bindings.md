@@ -1,6 +1,6 @@
 # Bindings: state dependencies declared, wiring generated
 
-Status: **B0 built; B1's model half built; BQ1–BQ10 ruled (2026-11-29, §8); B2's generation built (2026-11-29, §7.3)** (2026-11-21 for B0 and B1). The runtime half runs from
+Status: **B0 built; B1's model half built; BQ1–BQ10 ruled (2026-11-29, §8); B2 built (2026-11-29, §7.3), its native run aside** (2026-11-21 for B0 and B1). The runtime half runs from
 hand-written wirings: `Owned`, `Live`, `@Bindable`, `@Derive` and `@Changed` in `-api` as drafts, and `Bindings` and
 `BindingGraph` in `-core`, flushed by daemons and the logic lane (§7.1 has what B0 found). The clean-slate plan's
 wiring model (§2.10, R3) now exists as `-model`, and most of §4.1's checks run on it (§7.2). Surfacing them at a Java
@@ -352,7 +352,7 @@ Each after the clean-slate milestone it needs. None changes `vexelray-framework`
 |---|---|---|---|
 | **B0** | `Owned`, `Live`, `Bindings` in `-core`; `-api` annotations as drafts for ruling | R4 (daemons batch) | Hand-written wirings: one publish per batch, once-per-batch derivation, topological order, `@Changed` after derivations, flush in `stopping`; a tick-consistent diamond on components; the daemon diamond glitch reproduced in a test (so BQ3 is decided against a real case) |
 | **B1** | State/derivation nodes on `-model` and the checks of §4.1 | R3 (`-model`) | Each refusal shown on a hand-built model, then surfaced at the right Java element by the processor |
-| **B2** | Generation (built 2026-11-29, §7.3), and the `@Derive` purity check (next) | R3 (generator) | A headless sample with three parts and a derivation chain: golden wiring, JVM and native with empty reachability config |
+| **B2** | Generation and the `@Derive` purity check (both built 2026-11-29, §7.3) | R3 (generator) | A headless sample with three parts and a derivation chain: golden wiring, JVM and native with empty reachability config |
 | **B3** | `Timed<T>`, the kronometer adapter | the GUI profile (clean-slate §4.2) | A view animating a bound value on a timeline; `Kron.virtual()` test, no sleeps |
 | **B4** | Field-level dependencies | Q21's body reader | A derivation untouched by a change to a field it does not read, asserted in a test |
 
@@ -429,11 +429,19 @@ check next**, with R1's copy of `StepCheck`'s body reader, which it needs.
 - **Found in building it:** an `INITIAL` that disagrees with what its derivation computes from its inputs'
   `INITIAL`s is published at the first flush, and a `@Changed` downstream fires for it. That is correct (it is a real
   change from the readers' view) and the sample now keeps its initial values consistent.
-- **Not built:** `@Derive` purity (next, with `StepCheck`); BQ6's identity opt-in; BQ5's note when a `@Changed` hook
-  writes a state its own part derives from (it needs the body reader too); BQ3's diamond warning (§4.1's *Diamonds
-  across threads*); the native run of a bound sample (the `-host` sample runs on the JVM; the native acceptance runtime
-  does not bind yet); and a derivation or hook in another package than the wiring, which must be public and is not
-  checked.
+- **Later the same day, `@Derive` purity and BQ5's note.** R1's copy of `StepCheck`'s body reader is in, as
+  `-processor`'s `BodyCheck` (`docs/copied.md` says what it kept and left). It reads each `@Derive` method once javac
+  has analyzed its class, and the helpers it certainly reaches, and refuses at the line: a listed effect (disk,
+  network, a thread, a wait, the process's streams), a send (`Sender`, `Out`, `Atchung.publish`), a write to an
+  `Owned`, a lock, and a static field written or read when not final, or any volatile one. Allocation is allowed. A
+  `@Changed` hook whose own body writes an `Owned<T>`, where `T` is an input of a derivation in the same class, is a
+  note (BQ5): a loop, allowed, paced by the next batch. As `StepCheck` is, this is a list of definite wrongs, never a
+  proof: a library call, an interface's method and a class analyzed earlier are not read. `RuntimeProcessorTest`
+  shows each refusal at its line, a helper's at the helper, and the note.
+- **Not built:** BQ6's identity opt-in; BQ3's diamond warning (§4.1's *Diamonds across threads*); the native run of a
+  bound sample (the `-host` sample runs on the JVM; the native acceptance runtime does not bind yet); a derivation or
+  hook in another package than the wiring, which must be public and is not checked; BQ5's note through a helper the
+  hook calls (only its own body is read for it).
 
 ---
 
