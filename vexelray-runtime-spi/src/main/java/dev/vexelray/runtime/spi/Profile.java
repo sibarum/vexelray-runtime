@@ -111,9 +111,9 @@ public interface Profile {
             handBacks.add(new Environment.HandBack(h.type(), h.method(), h.lastPhase(), "The host takes it back through "
                     + h.method() + "()"));
         }
-        List<String> stages = new ArrayList<>();
+        List<Environment.Stage> stages = new ArrayList<>();
         for (Stage s : stages()) {
-            stages.add(s.name());
+            stages.add(new Environment.Stage(s.name(), s.payload(), s.each()));
         }
         return new Environment(phases(), modes(), roots, handBacks, refused(), mainThreadForApplication(),
                 views().drives() ? views().floorPhase() : "", stages);

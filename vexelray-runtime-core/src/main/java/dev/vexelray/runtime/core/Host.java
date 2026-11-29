@@ -94,7 +94,7 @@ public class Host implements AutoCloseable {
         this.timer = replaying ? Timer.silent(bus) : new Timer(bus);
         this.watchdog = halter == null ? new Watchdog(lanes, bus) : new Watchdog(lanes, bus, halter);
         this.logicOnMain = logicOnMain(launch);
-        this.lifecycle = new Lifecycle(Daemons.STOP_BOUND);
+        this.lifecycle = new Lifecycle(Daemons.STOP_BOUND, bus);
         for (Lifecycle.Stage s : stages()) {
             lifecycle.declare(s);
         }

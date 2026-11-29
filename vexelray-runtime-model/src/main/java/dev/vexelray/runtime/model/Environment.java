@@ -20,7 +20,7 @@ import java.util.Objects;
  */
 public record Environment(List<String> phases, List<String> modes, List<Root> roots, List<HandBack> handBacks,
                           Map<String, String> refused, boolean applicationMainThread, String viewFloor,
-                          List<String> stages) {
+                          List<Stage> stages) {
 
     /** The stages every executable has (plan §2.9). */
     public static final List<String> BUILT_IN_STAGES = List.of("started", "stopping", "stopped");
@@ -97,7 +97,48 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
 
     /** Whether a hook may name {@code stage}: the runtime's three, or one this profile declares. */
     public boolean knowsStage(String stage) {
-        return BUILT_IN_STAGES.contains(stage) || stages.contains(stage);
+        return stage(stage) != null;
+    }
+
+    /** The stage named {@code name}, the runtime's three carrying nothing and firing once; {@code null} for none. */
+    public Stage stage(String name) {
+        if (BUILT_IN_STAGES.contains(name)) {
+            return Stage.of(name);
+        }
+        for (Stage s : stages) {
+            if (s.name().equals(name)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A lifecycle stage as the model reads it (plan §2.9.1): its name, what it hands its hooks, and how often it fires.
+     *
+     * @param name    lower case words joined by {@code -}
+     * @param payload the payload type's name, or empty for nothing
+     * @param each    whether it fires each time, as a message, and not once
+     */
+    public record Stage(String name, String payload, boolean each) {
+
+        public Stage {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(payload, "payload");
+            if (each && payload.isEmpty()) {
+                throw new IllegalArgumentException("stage '" + name + "' fires each time and carries nothing");
+            }
+        }
+
+        /** A stage that fires once and carries nothing. */
+        public static Stage of(String name) {
+            return new Stage(name, "", false);
+        }
+
+        /** Whether it carries a payload. */
+        public boolean carries() {
+            return !payload.isEmpty();
+        }
     }
 
     /** The root for a type, or {@code null}. */

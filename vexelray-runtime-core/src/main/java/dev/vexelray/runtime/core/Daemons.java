@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
@@ -254,10 +255,64 @@ public final class Daemons implements AutoCloseable {
 
     /**
      * Register {@code hook} for {@code stage} on {@code lifecycle}, run on {@code daemon}'s own thread: the generated
-     * call for a hook method on a daemon. After the daemon has ended, the hook runs on the thread that fires the stage.
+     * call for a hook method on a daemon that takes no payload. After the daemon has ended, the hook runs on the thread
+     * that fires the stage.
+     *
+     * <p>A {@code started} hook is waited for as long as the daemon's stall, not the lifecycle's own bound, so a daemon
+     * replaying a large log says so with {@code @Daemon(stall)} (plan §2.9.1, B6). A hook for a stage that fires each
+     * time is a mailbox, as {@link #hook(Lifecycle, Daemon, String, Class, Consumer)} says, its payload unread.
      */
     public void hook(Lifecycle lifecycle, Daemon daemon, String stage, Runnable hook) {
-        lifecycle.on(stage, "daemon " + daemon.name, daemon, hook);
+        Objects.requireNonNull(hook, "hook");
+        Lifecycle.Stage s = lifecycle.stage(stage);
+        if (s.fires() == Lifecycle.Fires.EACH) {
+            each(lifecycle, daemon, s, s.payload(), p -> hook.run());
+            return;
+        }
+        lifecycle.on(stage, "daemon " + daemon.name, daemon, bound(daemon, stage), hook);
+    }
+
+    /**
+     * Register {@code hook} for {@code stage}, handed its payload, on {@code daemon}'s own thread: the generated call for
+     * a hook method on a daemon that takes the stage's payload (plan §2.9.1, A2).
+     *
+     * <p>For a stage that fires once, it is registered with {@code lifecycle} as {@link #hook(Lifecycle, Daemon,
+     * String, Runnable)} registers. For one that fires each time, it is a mailbox on the stage's topic: heard on the
+     * daemon's thread in arrival order with the rest of its mail, paced as its mail is, not waited for, and a hook that
+     * throws is a fault, as a delivery that throws is (A4, clusters plan §5.3).
+     */
+    public <P> void hook(Lifecycle lifecycle, Daemon daemon, String stage, Class<P> payload, Consumer<P> hook) {
+        Objects.requireNonNull(hook, "hook");
+        Lifecycle.Stage s = lifecycle.stage(stage);
+        if (s.fires() == Lifecycle.Fires.EACH) {
+            each(lifecycle, daemon, s, payload, hook);
+            return;
+        }
+        lifecycle.on(stage, "daemon " + daemon.name, daemon, bound(daemon, stage), payload, hook);
+    }
+
+    private <P> void each(Lifecycle lifecycle, Daemon daemon, Lifecycle.Stage s, Class<P> payload, Consumer<P> hook) {
+        Topic<P> topic = lifecycle.topic(s.name(), payload);
+        mailbox(daemon, "stage:" + s.name(), topic, (message, superseded) -> hook.accept(message), CAPACITY);
+    }
+
+    /** How long a daemon's hook for {@code stage} is waited for: its stall for {@code started}, else the own bound. */
+    private static Duration bound(Daemon daemon, String stage) {
+        Duration stall = daemon.pacing.stall();
+        return Lifecycle.STARTED.name().equals(stage) && stall.isPositive() ? stall : null;
+    }
+
+    /**
+     * {@code daemon}'s hooks after those of the daemons named {@code before}, on every forward stage, and before them on
+     * every reverse one: the generated call for {@code @Daemon(after = ...)} (plan §2.9.1, B1–B3). By name, since the
+     * daemons it names may be built in another phase.
+     */
+    public void after(Lifecycle lifecycle, Daemon daemon, String... before) {
+        List<String> parts = new ArrayList<>(before.length);
+        for (String b : before) {
+            parts.add("daemon " + b);
+        }
+        lifecycle.after("daemon " + daemon.name, parts);
     }
 
     /**

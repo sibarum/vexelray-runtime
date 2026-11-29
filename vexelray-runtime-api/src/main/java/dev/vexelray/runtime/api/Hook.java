@@ -27,19 +27,20 @@ import java.lang.annotation.Target;
  * fires a stage by name ({@code Lifecycle.fire}), and the generated wiring registers each hook method as a direct
  * method reference: no reflection, nothing for native-image to be told.
  *
- * <p><b>A hook method</b> has no parameters, returns {@code void}, declares no checked exception, and is one per stage
- * per class. It is found on superclasses too; a subclass's hook for the same stage overrides the inherited one, as a
+ * <p><b>A hook method</b> takes its stage's payload or nothing (the built-in three hand none), returns {@code void},
+ * declares no checked exception, and is one per stage per class. It is found on superclasses too; a subclass's hook for the same stage overrides the inherited one, as a
  * Java method would, and calls {@code super} if it wants both.
  *
  * <p><b>Checked and generated</b> (R3/R4). {@code vexelray-runtime-processor} reads hook methods, on superclasses
  * too, into the wiring model, which refuses a stage the profile does not declare at the hook; the generated wiring
  * registers each with {@code Lifecycle}, and {@code Daemons} runs a daemon's on its own thread.
  *
- * <p><b>Ruled, not built</b> (plan Q11, 2026-11-28): a profile's stage may carry a payload (a {@code window-opened}
- * hook taking the window's key), and a daemon may wait for another's {@code started} before its first delivery. The
- * runtime's three stages stay without a payload. Their design is ruled (plan §2.9.1): the payload is the stage's and a
- * hook takes it or nothing; a stage that fires many times is an <i>each</i> stage, delivered in the part's mailbox; and
- * the wait is {@code @Daemon(after = ...)}. None of it is spelled here yet.
+ * <p><b>Payloads, and stages that fire each time</b> (plan Q11 and §2.9.1, ruled and built 2026-11-28). A profile's
+ * stage may carry a payload, declared once on the stage ({@code Profile.stages()}), and a hook takes it or nothing:
+ * {@code @WindowOpened void opened(WindowKey key)}. A stage that happens many times, a window opened or a peer lost, is
+ * an <i>each</i> stage: it fires after {@code started} any number of times, and a daemon's hook for it is a mailbox,
+ * heard in arrival order with its mail. Only a daemon hooks one yet. The order between daemons' hooks is
+ * {@code @Daemon(after = ...)}.
  */
 @Target(ElementType.ANNOTATION_TYPE)
 @Retention(RetentionPolicy.CLASS)

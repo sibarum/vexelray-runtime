@@ -52,9 +52,21 @@ import java.lang.annotation.Target;
  * @Daemon(frame = Daemon.BACK_TO_BACK)         // the next batch at once, as before Q20
  * }</pre>
  *
+ * <p><b>Start order</b> (plan §2.9.1). Every {@code started} hook in a runtime has returned before any daemon's first
+ * delivery, and the hooks run one at a time in construction order. {@link #after} moves this daemon's hooks after the
+ * listed daemons' on the way up, and before them on the way down, where nothing built one from the other:
+ *
+ * <pre>{@code
+ * @Daemon(after = Journal.class)               // binds its port once the journal has opened and replayed
+ * final class Listener { @Started void bind() { ... } }
+ * }</pre>
+ *
+ * <p>A {@code started} hook is waited for as long as {@link #stall}, so a daemon that replays a large log says so
+ * there.
+ *
  * <p><b>Checked.</b> Each duration's spelling; a batch of at least one or {@link #MAILBOXES}; every mailbox bounded
- * (a batch is at most what they hold); and loops of topics between daemons, each said once, and refused when every
- * daemon on it runs back to back.
+ * (a batch is at most what they hold); loops of topics between daemons, each said once, and refused when every
+ * daemon on it runs back to back; and each class in {@link #after} a daemon of this runtime, with no loop of them.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.CLASS)
@@ -98,4 +110,12 @@ public @interface Daemon {
      * not silently tolerated. Written as {@link #frame} is.
      */
     String busy() default "";
+
+    /**
+     * The daemons whose hooks run before this one's on every forward stage ({@code started}, a profile's
+     * {@code args-parsed}), and after them on every reverse one ({@code stopping}, {@code stopped}). Each is a
+     * {@code @Daemon} of the same runtime; across runtimes, the link's gate is the wait. Empty, the default: construction
+     * order alone.
+     */
+    Class<?>[] after() default {};
 }

@@ -76,6 +76,9 @@ public abstract class ProfileTableTest {
     public void everyStagesHookIsAnAnnotation() throws Exception {
         for (Stage s : profile().stages()) {
             assertTrue(Class.forName(s.hook()).isAnnotation(), s.hook());
+            if (!s.payload().isEmpty()) {
+                assertNotNull(Class.forName(s.payload()), s.name() + "'s payload " + s.payload());
+            }
         }
     }
 

@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -58,6 +59,7 @@ final class Resolution {
                 case Part.Job job -> job(job);
                 case Part.Daemon daemon -> {
                     daemon(daemon);
+                    after(daemon);
                     if (daemon.mainThread()) {
                         if (lentMain != null) {
                             error(daemon.where(), "@MainThread " + daemon.name() + ", and " + lentMain.name() + " is"
@@ -533,12 +535,15 @@ final class Resolution {
         }
         Set<String> own = new HashSet<>();
         for (Hook h : p.hooks()) {
-            if (!env.knowsStage(h.stage())) {
+            Environment.Stage stage = env.stage(h.stage());
+            if (stage == null) {
                 error(h.where(), p.name() + "." + h.method() + "() hooks the stage '" + h.stage() + "', which this"
                         + " kind of runtime never fires. Its stages are " + Environment.BUILT_IN_STAGES
-                        + (env.stages().isEmpty() ? "" : " and " + env.stages()));
+                        + (env.stages().isEmpty() ? "" : " and "
+                        + env.stages().stream().map(Environment.Stage::name).toList()));
                 continue;
             }
+            payload(p, h, stage);
             if (!h.inherited() && !own.add(h.stage())) {
                 error(h.where(), p.name() + " has two hooks for '" + h.stage() + "'. There is at most one per stage"
                         + " per class, so their order is not a question");
@@ -550,6 +555,86 @@ final class Resolution {
                         + h.method() + "(), which runs only if the override calls super");
             }
         }
+    }
+
+    /**
+     * A hook takes its stage's payload or nothing (plan §2.9.1, A2), and a hook for a stage that fires each time is a
+     * daemon's, heard in its mailbox (A4).
+     */
+    private void payload(Part p, Hook h, Environment.Stage stage) {
+        String who = p.name() + "." + h.method() + "()";
+        if (h.takes() != null && !stage.carries()) {
+            error(h.where(), who + " takes " + h.takes().simple() + ", and the stage '" + stage.name() + "' hands"
+                    + " nothing. A hook for it takes no parameter");
+        } else if (h.takes() != null && !h.takes().name().equals(stage.payload())) {
+            error(h.where(), who + " takes " + h.takes().simple() + ", and the stage '" + stage.name() + "' hands "
+                    + stage.payload() + ". A hook takes the stage's payload, or nothing");
+        }
+        if (stage.each() && !(p instanceof Part.Daemon)) {
+            error(h.where(), who + " hooks '" + stage.name() + "', which fires each time and so arrives as a message"
+                    + " in a daemon's mailbox. Only a @Daemon hooks it yet; a " + p.kind() + " hears a topic instead");
+        }
+    }
+
+    // --- after (plan §2.9.1, B1-B4) -------------------------------------------------------------------------------
+
+    /**
+     * Each class a daemon comes after is a daemon of this runtime, not itself, and on no loop; one it takes already is
+     * a note, since construction orders the two already.
+     */
+    private void after(Part.Daemon d) {
+        Map<Type, Part.Daemon> daemons = new java.util.HashMap<>();
+        for (Part.Daemon x : model.parts(Part.Daemon.class)) {
+            daemons.put(x.type(), x);
+        }
+        for (Type t : d.after()) {
+            if (t.equals(d.type())) {
+                error(d.where(), "@Daemon " + d.name() + " comes after itself. after names the other daemons whose"
+                        + " hooks run first");
+                continue;
+            }
+            if (!daemons.containsKey(t)) {
+                error(d.where(), "@Daemon " + d.name() + " comes after " + t.simple() + ", which is not a @Daemon of"
+                        + " this runtime. after orders the hooks of daemons in one runtime; across runtimes, the"
+                        + " link's gate is the wait (clusters plan §6)");
+                continue;
+            }
+            for (Param parameter : d.params()) {
+                if (parameter.type().equals(t)) {
+                    note(d.where(), "@Daemon " + d.name() + " comes after " + t.simple() + ", which it takes, so"
+                            + " construction orders the two already");
+                }
+            }
+            List<Type> loop = loop(t, d.type(), daemons, new ArrayList<>());
+            if (loop != null) {
+                StringBuilder s = new StringBuilder(d.name());
+                for (Type x : loop) {
+                    s.append(" after ").append(x.simple());
+                }
+                error(d.where(), "@Daemon " + d.name() + "'s after makes a loop: " + s + ". A loop has no order");
+            }
+        }
+    }
+
+    /** The path from {@code from} back to {@code to} along after, or null. */
+    private static List<Type> loop(Type from, Type to, Map<Type, Part.Daemon> daemons, List<Type> path) {
+        if (path.contains(from)) {
+            return null;
+        }
+        path.add(from);
+        if (from.equals(to)) {
+            return path;
+        }
+        Part.Daemon d = daemons.get(from);
+        if (d != null) {
+            for (Type next : d.after()) {
+                List<Type> found = loop(next, to, daemons, new ArrayList<>(path));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     private void error(Where where, String message) {

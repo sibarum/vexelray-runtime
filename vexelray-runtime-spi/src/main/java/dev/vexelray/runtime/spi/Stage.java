@@ -13,8 +13,11 @@ import java.util.regex.Pattern;
  * @param reverse       whether its hooks run in reverse construction order
  * @param haltOnFailure whether a failing hook ends the start ({@code HALT}) or the rest still run ({@code CONTINUE})
  * @param hook          the hook annotation's canonical name, meta-annotated {@code @Hook(name)}
+ * @param payload       the canonical name of what it hands its hooks, or empty for nothing (plan §2.9.1, A1)
+ * @param each          whether it fires any number of times after {@code started}, as a message ({@code EACH}),
+ *                      rather than once (A4)
  */
-public record Stage(String name, boolean reverse, boolean haltOnFailure, String hook) {
+public record Stage(String name, boolean reverse, boolean haltOnFailure, String hook, String payload, boolean each) {
 
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9]*(-[a-z0-9]+)*");
 
@@ -27,8 +30,32 @@ public record Stage(String name, boolean reverse, boolean haltOnFailure, String 
     public Stage {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(hook, "hook");
+        Objects.requireNonNull(payload, "payload");
         if (!NAME.matcher(name).matches()) {
             throw new IllegalArgumentException("a stage's name is lower case words joined by '-': '" + name + "'");
         }
+        if (each && payload.isEmpty()) {
+            throw new IllegalArgumentException("stage '" + name + "' fires each time and carries nothing: it has a"
+                    + " payload");
+        }
+        if (each && (reverse || !haltOnFailure)) {
+            throw new IllegalArgumentException("stage '" + name + "' fires each time, so it is a message, with no order"
+                    + " or failure of its own");
+        }
+    }
+
+    /** A stage that fires once and carries nothing. */
+    public Stage(String name, boolean reverse, boolean haltOnFailure, String hook) {
+        this(name, reverse, haltOnFailure, hook, "", false);
+    }
+
+    /** A stage that fires once and hands its hooks a {@code payload}, by canonical name. */
+    public Stage(String name, boolean reverse, boolean haltOnFailure, String hook, String payload) {
+        this(name, reverse, haltOnFailure, hook, payload, false);
+    }
+
+    /** A stage that fires any number of times after {@code started}, each time with a {@code payload}. */
+    public static Stage each(String name, String hook, String payload) {
+        return new Stage(name, false, true, hook, payload, true);
     }
 }

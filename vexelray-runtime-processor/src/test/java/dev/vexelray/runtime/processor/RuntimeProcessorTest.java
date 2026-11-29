@@ -130,6 +130,41 @@ final class RuntimeProcessorTest {
         assertEquals(1, c.errors().size(), c.toString());
     }
 
+    /** Plan §2.9.1, A2: a hook's parameter is read as the payload it takes, and a built-in stage hands none. */
+    @Test
+    void aHookTakingAPayloadItsStageDoesNotHandIsReportedAtTheMethod() throws IOException {
+        Compiled c = compile(ENTRY, IMPORTS + "public record Args(String file) {}\n",
+                IMPORTS + "@Daemon\npublic final class Store {\n    @Started\n    public void open(Args args) {}\n}\n");
+        c.errorAt("takes Args, and the stage 'started' hands nothing", "public void open");
+        assertEquals(1, c.errors().size(), c.toString());
+    }
+
+    @Test
+    void aHookOfTwoParametersIsReportedAtTheMethod() throws IOException {
+        Compiled c = compile(ENTRY,
+                IMPORTS + "@Daemon\npublic final class Store {\n    @Started\n    public void open(int a, int b) {}\n}\n");
+        c.errorAt("a hook takes its stage's payload or nothing", "public void open");
+    }
+
+    /** Plan §2.9.1, B1–B4: after is read by class and written by the daemons' names; a class not a daemon is refused. */
+    @Test
+    void afterIsReadByClassAndWrittenByName() throws IOException {
+        Compiled c = compile(ENTRY,
+                IMPORTS + "@Daemon\npublic final class Journal {\n    @Started public void open() {}\n}\n",
+                IMPORTS + "@Daemon(after = Journal.class)\npublic final class Listener {\n"
+                        + "    @Started public void bind() {}\n}\n");
+        assertTrue(c.ok(), c.toString());
+        String src = Files.readString(c.generated().resolve("app/AppWiring.java"));
+        assertTrue(src.contains("host.daemons().after(host.lifecycle(), listenerDaemon, \"journal\");"), src);
+    }
+
+    @Test
+    void afterAClassThatIsNotADaemonIsReportedAtTheDaemon() throws IOException {
+        Compiled c = compile(ENTRY, IMPORTS + "public final class Cache {}\n",
+                IMPORTS + "@Daemon(after = Cache.class)\npublic final class Listener {}\n");
+        c.errorAt("comes after Cache, which is not a @Daemon of this runtime", "public final class Listener");
+    }
+
     @Test
     void aMisspeltModeIsReportedAtThePart() throws IOException {
         Compiled c = compile(ENTRY,

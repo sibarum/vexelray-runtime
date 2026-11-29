@@ -424,11 +424,22 @@ before the processor writes a line of it, with hand-written wirings, which `Wiri
 headless host's extra-stages hook (§2.8) is tested with a made-up stage, so the pattern is shown to work for a kind
 of executable that doesn't exist yet.
 
-### 2.9.1 Q11's two additions, designed and ruled (2026-11-28)
+### 2.9.1 Q11's two additions, designed, ruled and built (2026-11-28)
 
 Q11's ruling added two things to §2.9: **a profile's stage may carry a payload**, and **a daemon may wait for
-another's *started***. Neither is built. This is their design. The author ruled the three open points the same
-day, each as recommended: **A4 (a), B1 `@Daemon(after)`, B6 (i)**. The rest follows from what is built.
+another's *started***. This is their design. The author ruled the three open points the same day, each as
+recommended: **A4 (a), B1 `@Daemon(after)`, B6 (i)**. The rest follows from what is built.
+
+**Built the same day**, as designed except B5 (which says what changed and why): `Lifecycle.Stage`'s payload and
+`Fires`, typed registration and `fire(stage, payload)`, an *each* stage published on its topic and heard as a
+mailbox (`Daemons.hook`), a daemon's `started` bounded by its stall, `Lifecycle.after` and `Daemons.after`; the
+SPI's `Stage` with `payload` and `each`; the model's `Environment.Stage`, `Hook.takes` and `Daemon.after`, with A2's,
+A4's and B4's refusals; the generator's typed hooks and `after`; the processor reading a hook's parameter and
+`@Daemon(after)`. Shown by `-core`'s `StagePayloadTest`, `ModelTest`, `GeneratorTest` and `RuntimeProcessorTest`.
+**Not built:** an *each* stage hooked by a component, source or destination (refused by name: only a daemon hooks one
+yet), and B4's note for a daemon listed in `after` that it already follows by construction, beyond the case where it
+takes the other directly. No profile declares a stage with a payload yet, so none reaches a generated wiring outside
+the tests.
 
 #### What is true today, which shapes both
 
@@ -509,10 +520,15 @@ naming it). A loop of `after`s is refused, naming the loop. Listing a daemon thi
 construction is a note, since it changes nothing and may hide a dependency someone later removes. `after` never
 reaches across a link: that is clusters.md §6's gate, and the refusal says so.
 
-**B5. Built in the plan, not the runtime.** The construction plan gains a *hook order*: construction order with the
-`after` edges added, ties kept as they were. The generator registers hooks in that order after the last step, not
-part by part as today. `Lifecycle` already runs forward stages in registration order and reverse stages backwards,
-so `-core` does not change. Construction order and the close stay as they are.
+**B5. Built in `Lifecycle`, from edges the wiring declares** (as built, 2026-11-28; the design said the plan). The
+design had the plan compute a hook order and the generator register hooks in it after the last step. Building it
+showed why not: the generated wiring holds each daemon's handle in a local of the phase method that builds it, and
+daemons are built in different phases, so there is no one place after the last step that sees them all. Instead the
+wiring says each `after` as an edge, by the daemons' names (`host.daemons().after(host.lifecycle(), listenerDaemon,
+"journal")`), and `Lifecycle.fire` orders a stage's hooks by them: at each step, the first hook in registration order
+whose part waits for no part with a hook still to run, reversed for a reverse stage. Registration order stays
+construction order, construction and the close are unchanged, and a hand-written wiring gets `after` too.
+`Lifecycle.after` refuses a loop, as the model does at compile time.
 
 **B6. Starts stay one at a time; a daemon's `started` is bounded by its `stall`** (ruled 2026-11-28: (i)). The question
 was: Today `started` hooks run one at a
@@ -657,7 +673,7 @@ exists, against the milestones below:
 |---|---|---|
 | **R0** | Parent POM and modules `-api`, `-core`, `-spi`, `-processor`, `-host`, `-architecture`; the no-LWJGL enforcer rule; the guards, each shown red on a planted violation (`GuardsTest`) | `-link`, `-testing`, `-acceptance` modules; `vexelray-build` stamping; the `vexelray-bom` entry and `bootstrap.sh`; the native build |
 | **R1** | `-core`'s copies with their tests (81 copied tests pass on `Host`); `docs/copied.md` | The processor's generic classes and their tests |
-| **R2** | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)`, `@Local`/`@Deadline`/`@IdempotencyKey` (Q16). **2026-11-28:** ruled by the author, each as drafted (*R2's rulings*, below); `@MainThread`'s text rewritten as the profile's flag; Q3, Q10, Q11, Q15, Q16 closed | What Q11's ruling adds and nothing builds yet: a profile's stage carrying a payload, and a daemon waiting for another's *started* (designed and ruled in §2.9.1: *each* stages, `@Daemon(after)`, a `started` bounded by the daemon's `stall`). The framework annotations R2 keeps as they were are not re-read one by one |
+| **R2** | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)`, `@Local`/`@Deadline`/`@IdempotencyKey` (Q16). **2026-11-28:** ruled by the author, each as drafted (*R2's rulings*, below); `@MainThread`'s text rewritten as the profile's flag; Q3, Q10, Q11, Q15, Q16 closed | Of Q11's additions (built 2026-11-28, §2.9.1): an *each* stage hooked by anything but a daemon. The framework annotations R2 keeps as they were are not re-read one by one |
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime. **Later on 2026-11-21:** the generator (`Generator`, `GeneratorTest`), and a sample built through a hand-written model whose wiring is held to a golden file, compiled with `-Xlint:all -Werror`, and run on a real `Host` (`-host`'s `GeneratedWiringTest`: a daemon with hooks, a component, a job, `All<T>`, a setting, a session-only recipe, a closeable) . **2026-11-23:** the annotation processor (`RuntimeProcessor`, `Reader`): the sample, annotated, is compiled by `-host`'s build with the processor and generates the same golden wiring as the hand-built model, which then runs; each refusal is shown at its Java element (`RuntimeProcessorTest`, 14); static `@Provides`, named job lanes, `@Daemon(name)`; Q16's spellings drafted as `@Local`, `@Deadline`, `@IdempotencyKey` . **Later on 2026-11-23:** destinations (at start, or a connection per key, reading too when also a `@Source`), a source's `run(request, closer)` and `stop`, `Absences` for a recipe answering null; `-testing` (`Compilation`, `Golden`, `ProfileTableTest`, `Models`), which the processor's, the sample's and the headless table tests now use; `-acceptance`'s greeter, compiled by the processor, run as a JVM program and, with `-Pnative`, as a 15 MB native binary built in 21 s with no reachability config, both by test | Bound state (bindings B2); the Java-body checks (`StepCheck`) and deep immutability (`Shareable`), which are R1's copies not yet made; `vexelray-build` stamping |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9). **2026-11-23:** Q20's pacing (`Pacing`: the frame gap with its two parks, a batch limit on atchung's new `Pump.drain(max)`, back to back as the opt-out), shown by `DaemonPacingTest` (a lone message at once, a storm a batch a frame, a batch limit in order, a ping-pong paced to the frame and spinning without it); the watchdog's per-daemon timeouts (`stall`, `busy`) and its heartbeat; `@Daemon(frame, batch, stall, busy)`, read by the processor and written into the daemon's declaration; the model refuses a misspelt pace and an unbounded mailbox on a daemon, and reports each loop of topics between daemons, refusing one that nothing paces; `-acceptance`'s greeter grows a journal daemon (a file opened while starting, flushed while stopping) and a listener on a loopback socket built from the journal's own file, and its tests check, on the JVM and as a native binary with empty reachability config, that it starts its daemons, answers on its socket, logs the watchdog's heartbeat, and on Ctrl+C (SIGTERM elsewhere) runs the stopping hooks in reverse order and exits 130 | The shared frame clock and staggered frames (Q20's item 1: each daemon has its own clock); the static analysis past loops (what each loop writes, and conflicting writes, Q20's item 5); the SIGTERM run on Linux, which the tests do but this machine cannot |
 

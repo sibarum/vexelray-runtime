@@ -371,11 +371,23 @@ public final class Generator {
             }
         }
         for (Hook h : p.hooks()) {
+            String payload = h.takes() == null ? "" : h.takes().name() + ".class, ";
             after.add(p instanceof Part.Daemon
-                    ? "host.daemons().hook(host.lifecycle(), " + daemon + ", " + literal(h.stage()) + ", " + field
-                      + "::" + h.method() + ");"
-                    : "host.lifecycle().on(" + literal(h.stage()) + ", " + literal(name) + ", " + field + "::"
-                      + h.method() + ");");
+                    ? "host.daemons().hook(host.lifecycle(), " + daemon + ", " + literal(h.stage()) + ", " + payload
+                      + field + "::" + h.method() + ");"
+                    : "host.lifecycle().on(" + literal(h.stage()) + ", " + literal(name) + ", " + payload + field
+                      + "::" + h.method() + ");");
+        }
+        if (p instanceof Part.Daemon d && !d.after().isEmpty()) {
+            StringBuilder names = new StringBuilder();
+            for (Type t : d.after()) {
+                for (Part.Daemon other : model.parts(Part.Daemon.class)) {
+                    if (other.type().equals(t)) {
+                        names.append(", ").append(literal(other.id()));
+                    }
+                }
+            }
+            after.add("host.daemons().after(host.lifecycle(), " + daemon + names + ");");
         }
         // A recipe may answer null, which means absent: nothing is then subscribed, closed or handed back, and it is
         // reported once, here, naming what is built with the null (Provides). A constructor cannot return null.

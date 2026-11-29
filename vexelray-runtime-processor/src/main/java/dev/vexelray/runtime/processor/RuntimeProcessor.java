@@ -154,11 +154,11 @@ public final class RuntimeProcessor extends AbstractProcessor {
     private void library() {
         Environment headless = new HeadlessProfile().environment();
         Set<String> modes = new LinkedHashSet<>(headless.modes());
-        List<String> stages = new ArrayList<>(headless.stages());
+        List<Environment.Stage> stages = new ArrayList<>(headless.stages());
         for (String entry : profiles().entries()) {
             Profile p = profiles().forEntry(entry).orElseThrow();
             modes.addAll(p.modes());
-            p.stages().forEach(s -> stages.add(s.name()));
+            p.stages().forEach(s -> stages.add(new Environment.Stage(s.name(), s.payload(), s.each())));
         }
         Environment env = new Environment(headless.phases(), List.copyOf(modes), headless.roots(),
                 headless.handBacks(), headless.refused(), headless.applicationMainThread(), headless.viewFloor(),

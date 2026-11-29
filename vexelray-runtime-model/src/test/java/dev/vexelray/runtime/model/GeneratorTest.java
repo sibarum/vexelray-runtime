@@ -170,4 +170,25 @@ final class GeneratorTest {
         assertTrue(src.contains("dev.vexelray.runtime.core.Sources.run(host, \"app.Reader\", \"reader\", app.Save.TOPIC,"
                 + " reader::run, app.Doc.TOPIC, app.Hangup.TOPIC);"), src);
     }
+
+    /** Plan §2.9.1: a hook that takes its payload is registered typed, and after is said by the daemons' names. */
+    @Test
+    void aHookTakingItsPayloadIsRegisteredTypedAndAfterIsSaidByName() {
+        Type journal = Type.of("app.Journal");
+        Type listener = Type.of("app.Listener");
+        Part.Daemon j = new Part.Daemon(journal, false, List.of(), List.of(), List.of(),
+                List.of(Hook.of("started", "open")), Set.of(), Where.named("Journal"));
+        Part.Daemon l = new Part.Daemon(listener, false, List.of(), List.of(), List.of(),
+                List.of(Hook.of("args-parsed", "parsed", Type.of("app.Args")),
+                        Hook.of("peer-lost", "lost", Type.of("app.Peer"))), Set.of(), Where.named("Listener"))
+                .after(List.of(journal));
+        String src = source(model().part(j).part(l).build());
+        assertTrue(src.contains("host.daemons().hook(host.lifecycle(), journalDaemon, \"started\", journal::open);"),
+                src);
+        assertTrue(src.contains("host.daemons().hook(host.lifecycle(), listenerDaemon, \"args-parsed\","
+                + " app.Args.class, listener::parsed);"), src);
+        assertTrue(src.contains("host.daemons().hook(host.lifecycle(), listenerDaemon, \"peer-lost\","
+                + " app.Peer.class, listener::lost);"), src);
+        assertTrue(src.contains("host.daemons().after(host.lifecycle(), listenerDaemon, \"journal\");"), src);
+    }
 }

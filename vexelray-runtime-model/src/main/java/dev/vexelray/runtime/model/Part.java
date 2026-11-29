@@ -231,9 +231,12 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
      * @param mainThread {@code @MainThread}: the host runs its mailbox on the main thread (plan §2.3)
      * @param id         its name in the runtime: its thread is {@code vexel-daemon-<id>}
      * @param pace       how it is paced, as its {@code @Daemon} changes the runtime's shared pacing (Q20)
+     * @param after      the daemons whose hooks run before its own on a forward stage, and after on a reverse one
+     *                   ({@code @Daemon(after)}, plan §2.9.1, B1)
      */
     record Daemon(Type type, boolean mainThread, List<Param> params, List<Mailbox> mailboxes, List<Bound> bound,
-                  List<Hook> hooks, Set<String> modes, Where where, String id, Pace pace) implements Part {
+                  List<Hook> hooks, Set<String> modes, Where where, String id, Pace pace, List<Type> after)
+            implements Part {
 
         /** Named as {@code @Daemon} names one by default: its class's simple name in lower case. */
         public Daemon(Type type, boolean mainThread, List<Param> params, List<Mailbox> mailboxes, List<Bound> bound,
@@ -248,6 +251,12 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
             this(type, mainThread, params, mailboxes, bound, hooks, modes, where, id, Pace.SHARED);
         }
 
+        /** Following no other daemon. */
+        public Daemon(Type type, boolean mainThread, List<Param> params, List<Mailbox> mailboxes, List<Bound> bound,
+                      List<Hook> hooks, Set<String> modes, Where where, String id, Pace pace) {
+            this(type, mainThread, params, mailboxes, bound, hooks, modes, where, id, pace, List.of());
+        }
+
         public Daemon {
             Objects.requireNonNull(type, "type");
             Objects.requireNonNull(id, "id");
@@ -258,11 +267,17 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
             modes = Set.copyOf(modes);
             Objects.requireNonNull(where, "where");
             Objects.requireNonNull(pace, "pace");
+            after = List.copyOf(after);
         }
 
         /** This daemon, paced so. */
         public Daemon paced(Pace pace) {
-            return new Daemon(type, mainThread, params, mailboxes, bound, hooks, modes, where, id, pace);
+            return new Daemon(type, mainThread, params, mailboxes, bound, hooks, modes, where, id, pace, after);
+        }
+
+        /** This daemon, its hooks after those of {@code after}. */
+        public Daemon after(List<Type> after) {
+            return new Daemon(type, mainThread, params, mailboxes, bound, hooks, modes, where, id, pace, after);
         }
 
         @Override

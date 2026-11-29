@@ -194,8 +194,12 @@ final class Reader {
             Part.Daemon.Pace pace = new Part.Daemon.Pace(string(daemon, "frame"),
                     batch == null ? Part.Daemon.Pace.SHARED_BATCH : (Integer) batch, string(daemon, "stall"),
                     string(daemon, "busy"));
+            List<Type> after = new ArrayList<>();
+            for (TypeElement a : classes(daemon, "after")) {
+                after.add(type(a.asType()));
+            }
             return new Part.Daemon(t, has(type, MAIN_THREAD), params, mailboxes(type), List.of(), hooks(type), modes,
-                    where, id.isEmpty() ? simple(type).toLowerCase(Locale.ROOT) : id, pace);
+                    where, id.isEmpty() ? simple(type).toLowerCase(Locale.ROOT) : id, pace, after);
         }
         if (has(type, DESTINATION)) {
             return destination(type, t, params, modes, where);
@@ -431,14 +435,16 @@ final class Reader {
                 if (hook == null) {
                     continue;
                 }
-                if (!m.getParameters().isEmpty() || m.getReturnType().getKind() != TypeKind.VOID) {
+                if (m.getParameters().size() > 1 || m.getReturnType().getKind() != TypeKind.VOID) {
                     error(m, "@" + a.getAnnotationType().asElement().getSimpleName() + " " + simple(type) + "."
-                            + m.getSimpleName() + "(): a hook takes nothing and returns nothing");
+                            + m.getSimpleName() + "(): a hook takes its stage's payload or nothing, and returns"
+                            + " nothing");
                     continue;
                 }
                 boolean inherited = !m.getEnclosingElement().equals(type);
+                Type takes = m.getParameters().isEmpty() ? null : type(m.getParameters().get(0).asType());
                 Hook h = new Hook(string(hook, "value"), m.getSimpleName().toString(), false,
-                        where(m, simple(type) + "." + m.getSimpleName() + "()"));
+                        where(m, simple(type) + "." + m.getSimpleName() + "()"), takes);
                 out.add(inherited ? h.asInherited() : h);
             }
         }

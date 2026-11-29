@@ -29,7 +29,9 @@ final class ModelTest {
     static final Environment ENV = new Environment(List.of("config", "run"), List.of("session", "fixed"),
             List.of(HOST, LAUNCH, WINDOW), List.of(new Environment.HandBack("app.Look", "look", "config",
                     "The host reads the look before it builds anything")),
-            Map.of("app.Forbidden", "forbidden here"), true, "", List.of("listening"));
+            Map.of("app.Forbidden", "forbidden here"), true, "", List.of(Environment.Stage.of("listening"),
+                    new Environment.Stage("args-parsed", "app.Args", false),
+                    new Environment.Stage("peer-lost", "app.Peer", true)));
 
     static final Type STORE = Type.of("app.Store");
     static final Type CACHE = Type.of("app.Cache");
@@ -344,6 +346,50 @@ final class ModelTest {
         error(out, "@Job Saver has a lifecycle hook");
         assertEquals(3, out.errors().size(), out.problems().toString());
         assertTrue(out.notes().stream().anyMatch(n -> n.message().contains("overrides the inherited baseFlush()")));
+    }
+
+    /** Plan §2.9.1, A2 and A4: a hook takes its stage's payload or nothing; a stage that fires each time is a daemon's. */
+    @Test
+    void aHookTakesItsStagesPayloadOrNothingAndOnlyADaemonHooksAStageThatFiresEachTime() {
+        Type args = Type.of("app.Args");
+        Type peer = Type.of("app.Peer");
+        Part.Daemon d = new Part.Daemon(Type.of("app.Cli"), false, List.of(), List.of(), List.of(),
+                List.of(Hook.of("args-parsed", "parsed", args), Hook.of("listening", "bound", args),
+                        Hook.of("stopping", "flush"), Hook.of("peer-lost", "lost", peer)),
+                Set.of(), Where.named("Cli"));
+        Part.Daemon wrong = new Part.Daemon(Type.of("app.Other"), false, List.of(), List.of(), List.of(),
+                List.of(Hook.of("args-parsed", "parsed", peer), Hook.of("peer-lost", "lost")),
+                Set.of(), Where.named("Other"));
+        Part.Component c = new Part.Component(EDITOR, Part.Component.DEFAULT_LANE, false, List.of(), List.of(),
+                List.of(), List.of(), List.of(Hook.of("peer-lost", "lost", peer)), Set.of(), Where.named("Editor"));
+        Model.Outcome out = model().part(d).part(wrong).part(c).build().check();
+        error(out, "Cli.bound() takes Args, and the stage 'listening' hands nothing");
+        error(out, "Other.parsed() takes Peer, and the stage 'args-parsed' hands app.Args");
+        error(out, "Editor.lost() hooks 'peer-lost', which fires each time");
+        assertEquals(3, out.errors().size(), out.problems().toString());
+    }
+
+    /** Plan §2.9.1, B4: after names daemons of this runtime, not itself, on no loop; one it takes already is a note. */
+    @Test
+    void afterNamesOtherDaemonsOfThisRuntimeWithNoLoop() {
+        Type journal = Type.of("app.Journal");
+        Type listener = Type.of("app.Listener");
+        Type a = Type.of("app.A");
+        Type b = Type.of("app.B");
+        Model.Outcome fine = model().part(daemon(journal, List.of()))
+                .part(daemon(listener, List.of()).after(List.of(journal))).build().check();
+        clean(fine);
+
+        Model.Outcome out = model()
+                .part(daemon(a, List.of()).after(List.of(b)))
+                .part(daemon(b, List.of()).after(List.of(a)))
+                .part(daemon(listener, List.of()).after(List.of(listener, STORE)))
+                .part(provider("store", STORE))
+                .build().check();
+        error(out, "Listener comes after itself");
+        error(out, "Listener comes after Store, which is not a @Daemon of this runtime");
+        assertTrue(out.errors().stream().filter(p -> p.message().contains("makes a loop")).count() == 2,
+                out.problems().toString());
     }
 
     @Test
