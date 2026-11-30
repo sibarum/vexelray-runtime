@@ -1155,6 +1155,12 @@ check moves to where it can be decided:
   - An architecture test there shows that only the deployables and the daemon modules depend on
     `vexelray-runtime-core`, not `knowledge-api`.
 
+**Drafted for ruling (2026-11-30):** the engine's slice R,
+[slice-R-runtime.md](../../../vexelray-knowledge-engine/docs/plans/slice-R-runtime.md), is R6's first half: the shard
+on daemons, spawned in-JVM and as a child process, native. It proposes moving the cluster test above to the engine's M8
+(replication), as R6's second half (its decision R-1), and lists what the runtime lacks for it (its §5: a long step's
+`busy`, a spawn count chosen at launch, Q9's shape).
+
 The knowledge engine is the runtime's first real user. It can start as early as R3 (headless, no daemons yet) if
 its own milestones want it, since nothing in the runtime depends on it.
 
