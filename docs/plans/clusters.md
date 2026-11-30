@@ -1,7 +1,11 @@
 # Clusters: where a daemon runs, and how a network of runtimes comes online
 
-Status: **direction ruled in conversation, nothing built** (2026-11-23). The author ruled the shape of the design
-(§1). The names, the spellings and everything marked *proposed* are drafts to be ruled, as R2's API drafts are. This
+Status: **direction ruled in conversation** (2026-11-23). The author ruled the shape of the design (§1).
+**Built since, for a runtime spawning a child** (the clean-slate plan's R5, 2026-11-29 and 2026-11-30): §4.1's
+states for a spawned link (`LinkState`: connected, disconnected, lost), §4.2's outbox for a child process (states
+latest per key, edges to a capacity), restarts, and one binary holding every runtime it may become (`--runtime`).
+**Not built:** roles and the manifest (§3), `@Link` and its per-sender policy, the link state as a topic (§4.3), the
+peer and role hooks (§5), preboot and go-live (§6), and joining a live cluster (§7). The names, the spellings and everything marked *proposed* are drafts to be ruled, as R2's API drafts are. This
 plan builds on the clean-slate plan's §2.4–§2.9 and answers parts of its Q11, Q12, Q13 and Q14 (§9).
 
 **The ask** (the author, 2026-11-23): a daemon needs a way to say where it runs: *"In-process on a different

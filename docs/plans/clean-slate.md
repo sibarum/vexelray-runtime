@@ -809,7 +809,9 @@ throughout, so they keep building at every step by construction.
 2. **Native from day one:** `-Pnative verify` builds the acceptance binary with **empty** reachability config,
    from R0's trivial runtime to R5's linked ones.
 3. The architecture guards (§3.1) are green, and each was *demonstrated red* when it was written.
-4. Nothing in `vexelray-framework` or its consumers changed. A diff of their trees across the milestone is empty.
+4. Nothing in `vexelray-framework` or its consumers changed. A diff of their trees across the milestone is empty,
+   but for additive entries that change no consumer's build, as R0's own: the runtime in `vexelray-bom` and in
+   `bootstrap.sh` (§4.0, R0).
 
 #### R0: Skeleton
 

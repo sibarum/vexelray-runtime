@@ -1,10 +1,13 @@
 # Bindings: state dependencies declared, wiring generated
 
-Status: **B0 built; B1's model half built; BQ1–BQ10 ruled (2026-11-29, §8); B2 built (2026-11-29, §7.3), its native run aside** (2026-11-21 for B0 and B1). The runtime half runs from
-hand-written wirings: `Owned`, `Live`, `@Bindable`, `@Derive` and `@Changed` in `-api` as drafts, and `Bindings` and
-`BindingGraph` in `-core`, flushed by daemons and the logic lane (§7.1 has what B0 found). The clean-slate plan's
-wiring model (§2.10, R3) now exists as `-model`, and most of §4.1's checks run on it (§7.2). Surfacing them at a Java
-element waits for the annotation processor, and B2 for the generator.
+Status: **B0, B1 and B2 built; BQ1–BQ10 ruled (2026-11-29, §8); B3 waits on the GUI profile.** B0 and B1's model
+half on 2026-11-21: `Owned`, `Live`, `@Bindable`, `@Derive` and `@Changed` in `-api` as drafts, `Bindings` and
+`BindingGraph` in `-core`, flushed by daemons and the logic lane (§7.1 has what B0 found), and §4.1's checks on the
+clean-slate plan's wiring model (§7.2). B2 on 2026-11-29: the processor reads bound state and surfaces those checks at
+their Java elements (B1's other half), the generator writes the bindings, and the `@Derive` purity check, BQ6's
+identity opt-in and BQ3's diamond note are built (§7.3, §7.4); the greeter binds across three parts, on the JVM and
+as a native binary with empty reachability config. Since (2026-11-30, the clean-slate plan's R4): a state any part
+publishes from two threads is held to the same "never a race" as two owners of a bound state.
 
 **The ask** (the author, 2026-11-20): a data binding framework for the runtime, with primitives for proxying
 objects, batching updates and lifecycle hooks, designed to work with kronometer (or another update scheduler) and
