@@ -525,7 +525,9 @@ public final class Generator {
             left.remove(next);
             made.add(next.state());
             String topic = model.channel(next.state()).expression();
-            String initial = next.state().name() + ".INITIAL";
+            Value known = model.value(next.state());
+            String initial = next.state().name() + ".INITIAL"
+                    + (known != null && known.identity() ? ", " + CORE + "Bindings.Change.IDENTITY" : "");
             src.append(indent).append("var ").append(handle(field, next.state())).append(" = ").append(bindings);
             switch (next.kind()) {
                 case OWNS -> src.append(".owned(").append(topic).append(", ").append(initial).append(");\n");

@@ -25,7 +25,8 @@ import java.util.function.Consumer;
  *   <li><b>Portability</b> (clean-slate plan §2.5): what a daemon hears and sends is an intrabuf record; an ask a daemon
  *       makes carries a deadline; an edge a daemon hears carries an idempotency key.</li>
  *   <li><b>Bindings</b> (bindings plan §4.1): bound state is on a state channel, has one writer, and its derivations
- *       form no cycle; a read has a writer in a complete model; a derivation takes no main-thread value.</li>
+ *       form no cycle; a read has a writer in a complete model; a derivation takes no main-thread value; a diamond
+ *       across threads is a note naming its paths (BQ3).</li>
  * </ul>
  */
 final class Network {
@@ -411,6 +412,7 @@ final class Network {
             }
         }
         cycles(derivedFrom, writes);
+        diamonds(derivedFrom, writers, writes);
         if (!model.complete()) {
             return;
         }
@@ -424,11 +426,140 @@ final class Network {
             }
         }
         for (Map.Entry<Type, Bound> e : writes.entrySet()) {
-            if (e.getValue().kind() == Bound.Kind.DERIVES && !heard(e.getKey())) {
+            if (e.getValue().kind() == Bound.Kind.DERIVES && e.getValue().changed().isEmpty() && !heard(e.getKey())) {
                 note(e.getValue().where(), writers.get(e.getKey()).name() + " derives " + e.getKey().simple()
                         + ", and nothing in this runtime reads it");
             }
         }
+    }
+
+    /**
+     * Diamonds across threads (bindings plan §3, §4.1; BQ3, ruled eventually consistent): a derivation whose inputs
+     * depend on one state by two ways that reach its part on different deliveries from another thread. For a batch the
+     * part can hold one way's new value and the other's old one, and derive from both. Each is a note naming both
+     * paths, as an orphan is; it settles at the next batch, and consistent inputs wait for Q18.
+     *
+     * <p>What a part's thread computes from one delivery is consistent within its batch: an input it derives itself, or
+     * another component on its lane derives (flushed in the order of their reads), is followed back to what arrived
+     * from elsewhere. Two inputs that arrive as one value are one delivery, and are not a diamond.
+     */
+    private void diamonds(Map<Type, List<Type>> derivedFrom, Map<Type, Part> writers, Map<Type, Bound> writes) {
+        for (Part p : model.parts()) {
+            for (Bound b : p.bound()) {
+                if (b.kind() != Bound.Kind.DERIVES) {
+                    continue;
+                }
+                Set<String> said = new HashSet<>();
+                List<Type> in = b.inputs();
+                for (int i = 0; i < in.size(); i++) {
+                    for (int j = i + 1; j < in.size(); j++) {
+                        for (Type x : arrivals(in.get(i), p, writers, writes, derivedFrom, new HashSet<>())) {
+                            for (Type y : arrivals(in.get(j), p, writers, writes, derivedFrom, new HashSet<>())) {
+                                if (x.equals(y)) {
+                                    continue;
+                                }
+                                Type source = common(x, y, derivedFrom);
+                                if (source == null || !said.add(source + "|" + x + "|" + y)
+                                        || said.contains(source + "|" + y + "|" + x)) {
+                                    continue;
+                                }
+                                note(b.where(), p.name() + " derives " + b.state().simple() + " from "
+                                        + in.get(i).simple() + " and " + in.get(j).simple() + ", which both follow"
+                                        + " from " + source.simple() + " by two ways: "
+                                        + path(source, x, derivedFrom, writers) + " -> " + p.name() + ", and "
+                                        + path(source, y, derivedFrom, writers) + " -> " + p.name() + ". They reach "
+                                        + p.name() + " as separate deliveries from another thread, so for a batch "
+                                        + b.state().simple() + " can be derived from one new and one old (bindings"
+                                        + " plan BQ3: eventually consistent, settled at the next batch). If it must"
+                                        + " see them agree, derive it where both are written");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** The thread a part's bindings flush on: a daemon's own, or a component's lane. */
+    private static String thread(Part p) {
+        if (p instanceof Part.Daemon d) {
+            return "daemon " + d.id();
+        }
+        return p instanceof Part.Component c ? "lane " + c.lane() : "part " + p.name();
+    }
+
+    /**
+     * What {@code input} of {@code part} follows from that arrives from another thread: the input itself when another
+     * thread writes it (or nothing in view does), what it is derived from when {@code part}'s own thread derives it,
+     * and nothing when that thread owns it.
+     */
+    private static Set<Type> arrivals(Type input, Part part, Map<Type, Part> writers, Map<Type, Bound> writes,
+                                      Map<Type, List<Type>> derivedFrom, Set<Type> seen) {
+        Set<Type> out = new java.util.LinkedHashSet<>();
+        if (!seen.add(input)) {
+            return out;
+        }
+        Part writer = writers.get(input);
+        if (writer == null || !thread(writer).equals(thread(part))) {
+            out.add(input);
+        } else if (writes.get(input).kind() == Bound.Kind.DERIVES) {
+            for (Type from : derivedFrom.getOrDefault(input, List.of())) {
+                out.addAll(arrivals(from, part, writers, writes, derivedFrom, seen));
+            }
+        }
+        return out;
+    }
+
+    /** The nearest state both {@code x} and {@code y} are, or are derived from, or {@code null}. */
+    private static Type common(Type x, Type y, Map<Type, List<Type>> derivedFrom) {
+        Set<Type> fromY = upstream(y, derivedFrom);
+        for (Type t : upstream(x, derivedFrom)) {
+            if (fromY.contains(t)) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    /** {@code t} and every state it is derived from, nearest first. */
+    private static Set<Type> upstream(Type t, Map<Type, List<Type>> derivedFrom) {
+        Set<Type> out = new java.util.LinkedHashSet<>();
+        List<Type> queue = new ArrayList<>(List.of(t));
+        while (!queue.isEmpty()) {
+            Type next = queue.remove(0);
+            if (out.add(next)) {
+                queue.addAll(derivedFrom.getOrDefault(next, List.of()));
+            }
+        }
+        return out;
+    }
+
+    /** The derivations from {@code source} to {@code to}, each state with its writer: {@code Doc (Editor) -> ...}. */
+    private static String path(Type source, Type to, Map<Type, List<Type>> derivedFrom, Map<Type, Part> writers) {
+        List<Type> chain = chain(source, to, derivedFrom, new HashSet<>());
+        StringBuilder s = new StringBuilder();
+        for (Type t : chain == null ? List.of(to) : chain) {
+            Part w = writers.get(t);
+            s.append(s.isEmpty() ? "" : " -> ").append(t.simple()).append(w == null ? "" : " (" + w.name() + ")");
+        }
+        return s.toString();
+    }
+
+    private static List<Type> chain(Type source, Type to, Map<Type, List<Type>> derivedFrom, Set<Type> seen) {
+        if (to.equals(source)) {
+            return new ArrayList<>(List.of(source));
+        }
+        if (!seen.add(to)) {
+            return null;
+        }
+        for (Type from : derivedFrom.getOrDefault(to, List.of())) {
+            List<Type> c = chain(source, from, derivedFrom, seen);
+            if (c != null) {
+                c.add(to);
+                return c;
+            }
+        }
+        return null;
     }
 
     /** Derivations are a DAG through any parts: a cycle is reported once, with the path that closed it. */

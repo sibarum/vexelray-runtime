@@ -26,9 +26,20 @@ import java.lang.annotation.Target;
  * <p><b>Checked and generated</b> (bindings plan B1, B2). {@code vexelray-runtime-processor} refuses an edge topic, a
  * keyed topic (unkeyed only in v1, plan BQ1), no {@code INITIAL}, two owners and a cycle of derivations, and writes each
  * part's {@code Bindings} calls into the wiring. A hand-written wiring may still call {@code Bindings} itself.
+ *
+ * <p><b>What a change is</b> (bindings plan BQ6). A bound value has changed when it is not {@code equals} to the one
+ * before, and only then is it published and its {@link Changed} hooks run. {@link #identity()} compares by identity
+ * ({@code ==}) instead.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.CLASS)
 @Stability(Stability.Level.EXPERIMENTAL)
 public @interface Bindable {
+
+    /**
+     * Compare by identity ({@code ==}), not {@code equals}: every new instance written or derived is a change, even
+     * one equal to the last, and the same instance written again is not. Cheap where {@code equals} is costly, as for a
+     * large value, and right for a value rebuilt only when it changes. Its writer and every reader compare alike.
+     */
+    boolean identity() default false;
 }

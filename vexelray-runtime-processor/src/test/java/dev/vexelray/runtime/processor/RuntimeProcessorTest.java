@@ -242,6 +242,30 @@ final class RuntimeProcessorTest {
         assertTrue(src.contains("barBindings.onChanged(barStatus, (before, now) -> bar.diff(before, now));"), src);
     }
 
+    /** BQ6: a state declared {@code @Bindable(identity = true)} is compared by {@code ==} by its writer and readers. */
+    @Test
+    void aStateComparedByIdentityIsWrittenSoAtEveryEnd() throws IOException {
+        Compiled c = compile(ENTRY, STATUS,
+                IMPORTS + "@Bindable(identity = true) public record Prefs(boolean showPath) {\n"
+                        + "    public static final Topic<Prefs> TOPIC = Topic.state(Prefs.class);\n"
+                        + "    public static final Prefs INITIAL = new Prefs(false);\n}\n",
+                IMPORTS + "@Component\npublic final class Settings {\n"
+                        + "    public Settings(Owned<Prefs> prefs) {}\n}\n",
+                IMPORTS + "@Component\npublic final class Bar {\n"
+                        + "    public Bar(Live<Status> status) {}\n"
+                        + "    @Derive static Status status(Prefs prefs) { return new Status(\"\" + prefs.showPath()); }\n"
+                        + "}\n");
+        assertTrue(c.ok(), c.toString());
+        String src = Files.readString(c.generated().resolve("app/AppWiring.java"));
+        String identity = "dev.vexelray.runtime.core.Bindings.Change.IDENTITY";
+        assertTrue(src.contains("var settingsPrefs = settingsBindings.owned(app.Prefs.TOPIC, app.Prefs.INITIAL, "
+                + identity + ");"), src);
+        assertTrue(src.contains("var barPrefs = barBindings.live(app.Prefs.TOPIC, app.Prefs.INITIAL, " + identity
+                + ");"), src);
+        assertTrue(src.contains("var barStatus = barBindings.derive(app.Status.TOPIC, app.Status.INITIAL,"
+                + " () -> app.Bar.status(barPrefs.get()), barPrefs);"), "Status compares by equals:\n" + src);
+    }
+
     @Test
     void aBoundStateWithNoInitialValueIsReportedAtTheParameter() throws IOException {
         Compiled c = compile(ENTRY,

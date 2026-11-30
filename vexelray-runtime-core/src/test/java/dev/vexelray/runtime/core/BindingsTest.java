@@ -112,6 +112,46 @@ final class BindingsTest {
         assertEquals(List.of(new Doc("abc")), docs);
     }
 
+    /**
+     * BQ6: a state compared by identity publishes a value rebuilt equal, and not the same instance written again; a
+     * reader comparing by identity hears each as a change, and one comparing by {@code equals} only the first.
+     */
+    @Test
+    void aStateComparedByIdentityChangesWhenRebuiltEvenIfEqual() throws Exception {
+        CountDownLatch published = new CountDownLatch(2);
+        CountDownLatch heardTwice = new CountDownLatch(2);
+        List<String> byIdentity = Collections.synchronizedList(new ArrayList<>());
+        List<String> byEquals = Collections.synchronizedList(new ArrayList<>());
+        Doc same = new Doc("x");
+        List<Doc> docs;
+        try (Host host = host()) {
+            docs = heard(host, Doc.TOPIC, published);
+            Daemons.Daemon editor = host.daemons().daemon("editor");
+            Owned<Doc> doc = Bindings.daemon(host, editor).owned(Doc.TOPIC, Doc.INITIAL, Bindings.Change.IDENTITY);
+            host.daemons().mailbox(editor, "Editor#typed", Typed.TOPIC,
+                    (t, s) -> doc.set(t.text().equals("same") ? same : new Doc("x")), Daemons.CAPACITY);
+            Bindings sharp = Bindings.daemon(host, host.daemons().daemon("sharp"));
+            sharp.onChanged(sharp.live(Doc.TOPIC, Doc.INITIAL, Bindings.Change.IDENTITY), (Doc now) -> {
+                byIdentity.add(now.text());
+                heardTwice.countDown();
+            });
+            Bindings plain = Bindings.daemon(host, host.daemons().daemon("plain"));
+            plain.onChanged(plain.live(Doc.TOPIC, Doc.INITIAL), (Doc now) -> byEquals.add(now.text()));
+            host.start();
+            for (String t : List.of("same", "same", "rebuilt")) {
+                host.bus().publish(Typed.TOPIC, new Typed(t));
+                Thread.sleep(150);                                 // a batch each, frames apart
+            }
+            await(published);
+            await(heardTwice);
+            Thread.sleep(100);                                     // room for a third that must not come
+        }
+        assertEquals(2, docs.size(), "the first write, then the rebuilt one; the same instance again is no change");
+        assertTrue(docs.get(0) == same && docs.get(1) != same && docs.get(1).equals(same), docs.toString());
+        assertEquals(List.of("x", "x"), byIdentity);
+        assertEquals(List.of("x"), byEquals, "equal to what it holds, so no change by equals");
+    }
+
     @Test
     void derivationsRunOnceABatchInTheOrderOfTheirInputsAndHooksSeeThemSettled() throws Exception {
         AtomicInteger sums = new AtomicInteger();

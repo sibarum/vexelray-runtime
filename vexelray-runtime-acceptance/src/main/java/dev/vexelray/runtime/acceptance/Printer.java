@@ -1,13 +1,18 @@
 package dev.vexelray.runtime.acceptance;
 
+import dev.vexelray.runtime.api.Changed;
 import dev.vexelray.runtime.api.Daemon;
+import dev.vexelray.runtime.api.Derive;
 import dev.vexelray.runtime.api.Local;
 import dev.vexelray.runtime.api.Started;
 import dev.vexelray.runtime.api.Stopping;
 import dev.vexelray.runtime.api.Subscribe;
 import sibarum.atchung.Sender;
 
-/** A daemon: asks the shouter when it starts, and prints what comes back. */
+/**
+ * A daemon: asks the shouter when it starts, and prints what comes back. At the end of the binding chain, it derives
+ * its {@link Progress} from the meter's {@link Level} and prints each one its {@code @Changed} hook is handed.
+ */
 @Daemon
 public final class Printer {
     private final Shelf shelf;
@@ -35,6 +40,16 @@ public final class Printer {
     @Subscribe
     public void tally(Tally tally) {
         System.out.println("tally " + tally.n());
+    }
+
+    @Derive
+    static Progress progress(Level level) {
+        return new Progress("[" + level.text() + "]");
+    }
+
+    @Changed
+    void show(Progress now) {
+        System.out.println("progress " + now.text() + " on " + Thread.currentThread().getName());
     }
 
     @Stopping

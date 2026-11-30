@@ -352,7 +352,7 @@ Each after the clean-slate milestone it needs. None changes `vexelray-framework`
 |---|---|---|---|
 | **B0** | `Owned`, `Live`, `Bindings` in `-core`; `-api` annotations as drafts for ruling | R4 (daemons batch) | Hand-written wirings: one publish per batch, once-per-batch derivation, topological order, `@Changed` after derivations, flush in `stopping`; a tick-consistent diamond on components; the daemon diamond glitch reproduced in a test (so BQ3 is decided against a real case) |
 | **B1** | State/derivation nodes on `-model` and the checks of §4.1 | R3 (`-model`) | Each refusal shown on a hand-built model, then surfaced at the right Java element by the processor |
-| **B2** | Generation and the `@Derive` purity check (both built 2026-11-29, §7.3) | R3 (generator) | A headless sample with three parts and a derivation chain: golden wiring, JVM and native with empty reachability config |
+| **B2** | Generation and the `@Derive` purity check (both built 2026-11-29, §7.3); BQ6, BQ3's note and the native run (§7.4) | R3 (generator) | A headless sample with three parts and a derivation chain: golden wiring, JVM and native with empty reachability config |
 | **B3** | `Timed<T>`, the kronometer adapter | the GUI profile (clean-slate §4.2) | A view animating a bound value on a timeline; `Kron.virtual()` test, no sleeps |
 | **B4** | Field-level dependencies | Q21's body reader | A derivation untouched by a change to a field it does not read, asserted in a test |
 
@@ -391,9 +391,9 @@ A part's bound state is `Bound` on the model (`OWNS`, `READS`, `DERIVES` with it
 | One owner | Built: two writers of a state, owned or derived, anywhere in the runtime |
 | Derivations are a DAG | Built: a cycle through any parts, reported with its path |
 | Bindable shape | Built: a bound edge, and a daemon's bound state that is not an intrabuf record. Not built: "no initial value", which is the shape of a Java declaration, so the processor's |
-| No orphans | Built, as a note: a derived state nothing reads |
+| No orphans | Built, as a note: a derived state nothing reads (and, since §7.4, that has no `@Changed`) |
 | Read with no writer | Built: an error in a complete model, allowed in a library |
-| Diamonds across threads | Not built |
+| Diamonds across threads | Built as a note (§7.4) |
 | Main-thread values | Built for a derivation's inputs. Its output is a state on a channel, so it is never a main-thread value unless its type says so, which is not checked |
 
 Also refused: a derivation whose input is not one of its own part's bound values (B0's `Bindings.derive` throws for
@@ -438,10 +438,35 @@ check next**, with R1's copy of `StepCheck`'s body reader, which it needs.
   note (BQ5): a loop, allowed, paced by the next batch. As `StepCheck` is, this is a list of definite wrongs, never a
   proof: a library call, an interface's method and a class analyzed earlier are not read. `RuntimeProcessorTest`
   shows each refusal at its line, a helper's at the helper, and the note.
-- **Not built:** BQ6's identity opt-in; BQ3's diamond warning (§4.1's *Diamonds across threads*); the native run of a
-  bound sample (the `-host` sample runs on the JVM; the native acceptance runtime does not bind yet); a derivation or
-  hook in another package than the wiring, which must be public and is not checked; BQ5's note through a helper the
-  hook calls (only its own body is read for it).
+- **Not built then:** BQ6's identity opt-in, BQ3's diamond warning and the native run, all three built next (§7.4); a
+  derivation or hook in another package than the wiring, which must be public and is not checked; BQ5's note through
+  a helper the hook calls (only its own body is read for it).
+
+### 7.4 B2's leftovers: identity, diamonds, native (2026-11-29)
+
+- **BQ6, identity as an opt-in.** Spelt `@Bindable(identity = true)`. The processor reads it onto the model's `Value`
+  (`identity`), and the generator passes `Bindings.Change.IDENTITY` to every `owned`, `live` and `derive` of that
+  state, so its writer and every reader compare alike; a state without it generates as before, and the goldens are
+  unchanged. In `Bindings` the change test is `Change.same`: a new instance is a change even when equal, and the same
+  instance written again is not. `BindingsTest` shows both, with one reader comparing by identity and one by
+  `equals` on the same state; `RuntimeProcessorTest` shows the generated calls.
+- **BQ3, the diamond note.** On the model (`Network.diamonds`), so every front end has it. A derivation's inputs are
+  followed back past whatever its own thread computes (its own derivations, and a lane's other components, flushed in
+  the order of their reads) to what *arrives* from another thread. Two different arrivals with a common upstream
+  state are a diamond, reported at the derivation with both paths, each state with its writer: `Doc (Editor) -> Sink,
+  and Doc (Editor) -> Outline (Store) -> Sink`. Two values derived on one other daemon from one source are a diamond
+  too, since they arrive as two deliveries. The same shape on one lane's components, or derived on the sink's own
+  thread, is not. **It is a note, not a warning**: `Problem` has two levels, and the orphan check, which §4.1 also
+  calls a warning, is a note; a javac warning would fail a `-Werror` build for a shape BQ3 ruled correct.
+- **The orphan check honours `@Changed`.** §4.1 says an orphan is a derivation nothing reads *and that has no
+  `@Changed`*; the model ignored the hook, so a derivation shown by its own part's hook (the host sample's board, the
+  greeter's printer) was noted as unread. It no longer is.
+- **The native run.** `-acceptance`'s greeter binds now, across three parts and two thread hops: the `Journal` daemon
+  owns `Written` and counts each line it writes; the `Meter` component derives `Level` on the logic lane, compared by
+  identity; the `Printer` daemon derives `Progress` from it and prints it in a `@Changed` hook. `GreeterTest`'s shared
+  run, which the JVM and the native binary both pass, awaits `progress [2 lines] on vexel-daemon-printer` after two
+  lines on the socket, and checks that no initial value was shown (BQ9). The native binary is built with empty
+  reachability config, as before.
 
 ---
 

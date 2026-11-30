@@ -39,9 +39,29 @@ import java.util.function.Supplier;
  * how a feedback loop runs: one batch at a time, paced as the owner paces its batches.
  *
  * <p>There is no clock here (bindings plan §3): a binding is as prompt as its part's batches, and no more.
+ *
+ * <h2>What a change is</h2>
+ *
+ * <p>A value has changed when it is not {@code equals} to the one before, which is what a record means by equal
+ * (bindings plan BQ6). A state declared {@code @Bindable(identity = true)} is compared by identity ({@code ==})
+ * instead: cheap for a large value, and right for one rebuilt only when it changes. The wiring passes
+ * {@link Change#IDENTITY} for such a state to every {@link #live}, {@link #owned} and {@link #derive} of it, so its
+ * writer and its readers compare alike.
  */
 @Stability(Stability.Level.EXPERIMENTAL)
 public final class Bindings {
+
+    /** How a value is compared with the one before it, to say whether it changed (bindings plan BQ6). */
+    public enum Change {
+        /** {@code equals}: the default. */
+        EQUALS,
+        /** {@code ==}: for a state declared {@code @Bindable(identity = true)}. */
+        IDENTITY;
+
+        boolean same(Object a, Object b) {
+            return this == IDENTITY ? a == b : Objects.equals(a, b);
+        }
+    }
 
     /** How a part hears a topic and sends on one: its mailboxes and senders, on whatever lane it lives. */
     public interface Wires {
@@ -172,7 +192,12 @@ public final class Bindings {
      * {@code <part>#live:<topic>}.
      */
     public <T> Live<T> live(Topic<T> topic, T initial) {
-        Input<T> in = new Input<>(state(topic), initial);
+        return live(topic, initial, Change.EQUALS);
+    }
+
+    /** A {@link Live} of {@code topic}, its changes told by {@code change}. */
+    public <T> Live<T> live(Topic<T> topic, T initial, Change change) {
+        Input<T> in = new Input<>(state(topic), initial, change);
         wires.hear(part + "#live:" + topic.name(), topic, in);
         graph.reads(topic, part);
         nodes.add(in);
@@ -185,8 +210,13 @@ public final class Bindings {
      * @throws IllegalStateException when another part owns {@code topic}
      */
     public <T> Owned<T> owned(Topic<T> topic, T initial) {
+        return owned(topic, initial, Change.EQUALS);
+    }
+
+    /** The {@link Owned} of {@code topic}, its changes told by {@code change}. */
+    public <T> Owned<T> owned(Topic<T> topic, T initial, Change change) {
         graph.own(state(topic), part);
-        Own<T> own = new Own<>(topic, initial, wires.sender(topic));
+        Own<T> own = new Own<>(topic, initial, change, wires.sender(topic));
         nodes.add(own);
         return own;
     }
@@ -200,6 +230,11 @@ public final class Bindings {
      * @throws IllegalStateException    when another part owns {@code topic}
      */
     public <T> Live<T> derive(Topic<T> topic, T initial, Supplier<T> body, Live<?>... inputs) {
+        return derive(topic, initial, Change.EQUALS, body, inputs);
+    }
+
+    /** A derivation whose changes are told by {@code change}. */
+    public <T> Live<T> derive(Topic<T> topic, T initial, Change change, Supplier<T> body, Live<?>... inputs) {
         Objects.requireNonNull(body, "body");
         List<Node<?>> in = new ArrayList<>(inputs.length);
         List<Topic<?>> from = new ArrayList<>(inputs.length);
@@ -213,7 +248,7 @@ public final class Bindings {
         }
         graph.own(state(topic), part + " (derived)");
         graph.derives(topic, from);
-        Derived<T> d = new Derived<>(topic, initial, body, in, wires.sender(topic));
+        Derived<T> d = new Derived<>(topic, initial, change, body, in, wires.sender(topic));
         nodes.add(d);
         return d;
     }
@@ -288,14 +323,16 @@ public final class Bindings {
     /** A value in a part's bindings: what it holds, and what it held when the last flush ended. */
     private abstract static sealed class Node<T> implements Live<T> permits Input, Own, Derived {
         final Topic<T> topic;
+        final Change change;
         final List<BiConsumer<? super T, ? super T>> hooks = new ArrayList<>();
         T value;
         /** The value when the last flush ended, for change detection and a hook's {@code before}. */
         T seen;
         T before;
 
-        Node(Topic<T> topic, T initial) {
+        Node(Topic<T> topic, T initial, Change change) {
             this.topic = topic;
+            this.change = Objects.requireNonNull(change, "change");
             this.value = Objects.requireNonNull(initial, () -> topic.name() + "'s initial value");
             this.seen = value;
         }
@@ -313,7 +350,7 @@ public final class Bindings {
         }
 
         final boolean changedSinceSeen() {
-            if (Objects.equals(value, seen)) {
+            if (change.same(value, seen)) {
                 return false;
             }
             before = seen;
@@ -344,8 +381,8 @@ public final class Bindings {
     private static final class Input<T> extends Node<T> implements Subscriber<T> {
         private T delivered;
 
-        Input(Topic<T> topic, T initial) {
-            super(topic, initial);
+        Input(Topic<T> topic, T initial, Change change) {
+            super(topic, initial, change);
         }
 
         @Override
@@ -368,8 +405,8 @@ public final class Bindings {
         private final Sender<T> out;
         private T published;
 
-        Own(Topic<T> topic, T initial, Sender<T> out) {
-            super(topic, initial);
+        Own(Topic<T> topic, T initial, Change change, Sender<T> out) {
+            super(topic, initial, change);
             this.out = out;
             this.published = initial;
         }
@@ -388,7 +425,7 @@ public final class Bindings {
 
         @Override
         void publish() {
-            if (!Objects.equals(value, published)) {
+            if (!change.same(value, published)) {
                 published = value;
                 send(out, topic, value);
             }
@@ -409,8 +446,8 @@ public final class Bindings {
         private final Sender<T> out;
         private T published;
 
-        Derived(Topic<T> topic, T initial, Supplier<T> body, List<Node<?>> inputs, Sender<T> out) {
-            super(topic, compute(topic, body));
+        Derived(Topic<T> topic, T initial, Change change, Supplier<T> body, List<Node<?>> inputs, Sender<T> out) {
+            super(topic, compute(topic, body), change);
             this.body = body;
             this.inputs = List.copyOf(inputs);
             this.out = out;
@@ -434,7 +471,7 @@ public final class Bindings {
 
         @Override
         void publish() {
-            if (!Objects.equals(value, published)) {
+            if (!change.same(value, published)) {
                 published = value;
                 send(out, topic, value);
             }

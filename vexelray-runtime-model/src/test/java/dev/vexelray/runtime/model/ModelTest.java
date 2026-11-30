@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -480,6 +481,93 @@ final class ModelTest {
         error(out, "app.Save.TOPIC is an edge channel");
         error(out, "Editor derives Saved from Doc, which is not one of its own bound values");
         assertTrue(out.notes().stream().anyMatch(n -> n.message().contains("nothing in this runtime reads it")));
+    }
+
+    /** A derivation nothing reads is no orphan when its own part has a {@code @Changed} hook on it (§4.1). */
+    @Test
+    void aDerivationWithAChangedHookIsNoOrphan() {
+        Model.Outcome out = model().channel(Channel.state(DOC, "app.Doc.TOPIC"))
+                .channel(Channel.state(SAVED, "app.Saved.TOPIC"))
+                .part(binding(STORE, Bound.owns(DOC)))
+                .part(binding(EDITOR, Bound.reads(DOC),
+                        Bound.derives(SAVED, DOC).onChanged(Bound.OnChanged.of("show"))))
+                .build().check();
+        assertTrue(out.notes().stream().noneMatch(n -> n.message().contains("nothing in this runtime reads it")),
+                out.problems().toString());
+    }
+
+    static final Type OUTLINE = Type.of("app.Outline");
+    static final Type PAIR = Type.of("app.Pair");
+    static final Type SINK = Type.of("app.Sink");
+
+    static Part.Daemon bindingDaemon(Type type, Bound... bound) {
+        return new Part.Daemon(type, false, List.of(), List.of(), List.of(bound), List.of(), Set.of(),
+                Where.named(type.simple()));
+    }
+
+    /** Doc, Outline and Pair: three states on wire records, so a daemon may bind them. */
+    static Model.Builder diamondStates() {
+        Model.Builder b = model();
+        for (Type t : List.of(DOC, OUTLINE, PAIR)) {
+            b.channel(Channel.state(t, t.name() + ".TOPIC")).value(Value.wire(t, false, false));
+        }
+        return b;
+    }
+
+    /** The diamond of bindings plan §3 on three daemons: a note at the sink's derivation, naming both paths. */
+    @Test
+    void aDiamondAcrossDaemonsIsANoteNamingBothPaths() {
+        Model.Outcome out = diamondStates()
+                .part(bindingDaemon(EDITOR, Bound.owns(DOC)))
+                .part(bindingDaemon(STORE, Bound.reads(DOC), Bound.derives(OUTLINE, DOC)))
+                .part(bindingDaemon(SINK, Bound.reads(DOC), Bound.reads(OUTLINE), Bound.derives(PAIR, DOC, OUTLINE)))
+                .build().check();
+        assertFalse(out.failed(), out.problems().toString());
+        List<Problem> diamonds = out.notes().stream().filter(n -> n.message().contains("by two ways")).toList();
+        assertEquals(1, diamonds.size(), out.problems().toString());
+        assertEquals("Sink derives Pair from Doc and Outline, which both follow from Doc by two ways: Doc (Editor)"
+                + " -> Sink, and Doc (Editor) -> Outline (Store) -> Sink. They reach Sink as separate deliveries from"
+                + " another thread, so for a batch Pair can be derived from one new and one old (bindings plan BQ3:"
+                + " eventually consistent, settled at the next batch). If it must see them agree, derive it where both"
+                + " are written", diamonds.get(0).message());
+        assertEquals("@Derive Pair", diamonds.get(0).where().name());
+    }
+
+    /** Two values derived on one thread from one source still arrive as two deliveries: a diamond. */
+    @Test
+    void twoValuesFromOneOtherDaemonAreADiamond() {
+        Type tens = Type.of("app.Tens");
+        Model.Outcome out = diamondStates().channel(Channel.state(tens, "app.Tens.TOPIC"))
+                .value(Value.wire(tens, false, false))
+                .part(bindingDaemon(EDITOR, Bound.owns(DOC), Bound.derives(OUTLINE, DOC), Bound.derives(tens, DOC)))
+                .part(bindingDaemon(SINK, Bound.reads(OUTLINE), Bound.reads(tens), Bound.derives(PAIR, OUTLINE, tens)))
+                .build().check();
+        assertTrue(out.notes().stream().anyMatch(n -> n.message().contains("Sink derives Pair from Outline and Tens,"
+                + " which both follow from Doc by two ways")), out.problems().toString());
+    }
+
+    /** The same diamond is no diamond where it is consistent: on one lane's components, or derived on the sink. */
+    @Test
+    void aDiamondOnOneLaneOrDerivedOnItsOwnThreadIsNoNote() {
+        Model.Outcome lane = diamondStates()
+                .part(binding(EDITOR, Bound.owns(DOC)))
+                .part(binding(STORE, Bound.reads(DOC), Bound.derives(OUTLINE, DOC)))
+                .part(binding(SINK, Bound.reads(DOC), Bound.reads(OUTLINE), Bound.derives(PAIR, DOC, OUTLINE)))
+                .build().check();
+        assertTrue(lane.notes().stream().noneMatch(n -> n.message().contains("by two ways")), lane.toString());
+        Model.Outcome own = diamondStates()
+                .part(bindingDaemon(EDITOR, Bound.owns(DOC)))
+                .part(bindingDaemon(SINK, Bound.reads(DOC), Bound.derives(OUTLINE, DOC),
+                        Bound.derives(PAIR, DOC, OUTLINE)))
+                .build().check();
+        assertTrue(own.notes().stream().noneMatch(n -> n.message().contains("by two ways")), own.toString());
+        // A daemon reading a lane's consistent pair still gets them as two deliveries.
+        Model.Outcome across = diamondStates()
+                .part(binding(EDITOR, Bound.owns(DOC)))
+                .part(binding(STORE, Bound.reads(DOC), Bound.derives(OUTLINE, DOC)))
+                .part(bindingDaemon(SINK, Bound.reads(DOC), Bound.reads(OUTLINE), Bound.derives(PAIR, DOC, OUTLINE)))
+                .build().check();
+        assertTrue(across.notes().stream().anyMatch(n -> n.message().contains("by two ways")), across.toString());
     }
 
     @Test

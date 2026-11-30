@@ -81,6 +81,7 @@ final class Reader {
     static final String SUPERSEDED = API + "Superseded";
     static final String DERIVE = API + "Derive";
     static final String CHANGED = API + "Changed";
+    static final String BINDABLE = API + "Bindable";
     static final String TOPIC = "sibarum.atchung.Topic";
     static final String INTRABUF = "sibarum.intrabuf.annotation.IntrabufMessage";
 
@@ -688,7 +689,8 @@ final class Reader {
         TypeElement closeable = elements.getTypeElement("java.lang.AutoCloseable");
         boolean closes = closeable != null && types.isAssignable(types.erasure(element.asType()), closeable.asType());
         return new Value(type, has(element, MAIN_THREAD), Shareable.why(mirror), has(element, INTRABUF), deadline, key,
-                closes, where(element, simple(element)), Shareable.crossing(mirror));
+                closes, where(element, simple(element)), Shareable.crossing(mirror),
+                Boolean.TRUE.equals(value(find(element, BINDABLE), "identity")));
     }
 
     // --- types -----------------------------------------------------------------------------------------------------

@@ -23,13 +23,27 @@ import java.util.Objects;
  * @param uncrossable    why it cannot cross a lane as a payload, or {@code null} when it can (T2.4): as
  *                       {@code unshareable}, except that a list, set or map of shareable values is accepted in a
  *                       payload, on trust (ROADMAP fork 6)
+ * @param identity       a bound state declared {@code @Bindable(identity = true)}: its changes are told by {@code ==},
+ *                       not {@code equals} (bindings plan BQ6)
  */
 public record Value(Type type, boolean mainThread, String unshareable, boolean intrabuf, boolean deadline,
-                    boolean idempotencyKey, boolean closeable, Where where, String uncrossable) {
+                    boolean idempotencyKey, boolean closeable, Where where, String uncrossable, boolean identity) {
 
     public Value {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(where, "where");
+    }
+
+    /** A value whose changes, if it is bound, are told by {@code equals}. */
+    public Value(Type type, boolean mainThread, String unshareable, boolean intrabuf, boolean deadline,
+                 boolean idempotencyKey, boolean closeable, Where where, String uncrossable) {
+        this(type, mainThread, unshareable, intrabuf, deadline, idempotencyKey, closeable, where, uncrossable, false);
+    }
+
+    /** This value, its changes told by {@code ==} when it is bound. */
+    public Value byIdentity() {
+        return new Value(type, mainThread, unshareable, intrabuf, deadline, idempotencyKey, closeable, where,
+                uncrossable, true);
     }
 
     /** A value that crosses as a payload exactly when it is shareable. */

@@ -46,7 +46,7 @@ final class GreeterTest {
 
     /**
      * What every run does, whatever starts it: the program's whole behaviour, end to end. It starts its daemons in
-     * order, answers on its socket, logs the watchdog's heartbeat, and on a signal runs the stopping hooks in reverse
+     * order, answers on its socket, carries what the journal wrote down its binding chain, logs the watchdog's heartbeat, and on a signal runs the stopping hooks in reverse
      * order of the started ones, the journal flushing what the socket was told.
      */
     static void runsTheProgram(List<String> command, Path journal) throws Exception {
@@ -71,6 +71,12 @@ final class GreeterTest {
                 out.println("second");
                 assertEquals("ok second", in.readLine());
             }
+            // The binding chain (bindings plan B2): the journal owns Written, the meter derives Level on the logic lane,
+            // the printer derives Progress on its own thread and shows it, never its initial value (BQ9).
+            assertTrue(greeter.await("progress [2 lines] on vexel-daemon-printer", 10),
+                    "the chain reached the printer; it printed:\n" + greeter.lines());
+            assertFalse(greeter.lines().stream().anyMatch(l -> l.startsWith("progress [0 lines]")),
+                    greeter.lines().toString());
             String beat = greeter.awaitContaining("heartbeat: nothing stalled", 10);
             assertTrue(beat != null, "no heartbeat; it printed:\n" + greeter.lines());
 
