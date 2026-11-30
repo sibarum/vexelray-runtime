@@ -679,7 +679,7 @@ exists, against the milestones below:
 | **R2** | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)`, `@Local`/`@Deadline`/`@IdempotencyKey` (Q16). **2026-11-28:** ruled by the author, each as drafted (*R2's rulings*, below); `@MainThread`'s text rewritten as the profile's flag; Q3, Q10, Q11, Q15, Q16 closed | Of Q11's additions (built 2026-11-28, §2.9.1): an *each* stage hooked by a source, destination or view. The framework annotations R2 keeps as they were are not re-read one by one |
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime. **Later on 2026-11-21:** the generator (`Generator`, `GeneratorTest`), and a sample built through a hand-written model whose wiring is held to a golden file, compiled with `-Xlint:all -Werror`, and run on a real `Host` (`-host`'s `GeneratedWiringTest`: a daemon with hooks, a component, a job, `All<T>`, a setting, a session-only recipe, a closeable) . **2026-11-23:** the annotation processor (`RuntimeProcessor`, `Reader`): the sample, annotated, is compiled by `-host`'s build with the processor and generates the same golden wiring as the hand-built model, which then runs; each refusal is shown at its Java element (`RuntimeProcessorTest`, 14); static `@Provides`, named job lanes, `@Daemon(name)`; Q16's spellings drafted as `@Local`, `@Deadline`, `@IdempotencyKey` . **Later on 2026-11-23:** destinations (at start, or a connection per key, reading too when also a `@Source`), a source's `run(request, closer)` and `stop`, `Absences` for a recipe answering null; `-testing` (`Compilation`, `Golden`, `ProfileTableTest`, `Models`), which the processor's, the sample's and the headless table tests now use; `-acceptance`'s greeter, compiled by the processor, run as a JVM program and, with `-Pnative`, as a 15 MB native binary built in 21 s with no reachability config, both by test. **2026-11-29:** bindings B2 built and closed (bindings plan §7.3, §7.4): generation, `@Derive` purity, BQ6's identity opt-in, BQ3's diamond note, and the greeter binding across three parts, JVM and native | `vexelray-build` stamping |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9). **2026-11-23:** Q20's pacing (`Pacing`: the frame gap with its two parks, a batch limit on atchung's new `Pump.drain(max)`, back to back as the opt-out), shown by `DaemonPacingTest` (a lone message at once, a storm a batch a frame, a batch limit in order, a ping-pong paced to the frame and spinning without it); the watchdog's per-daemon timeouts (`stall`, `busy`) and its heartbeat; `@Daemon(frame, batch, stall, busy)`, read by the processor and written into the daemon's declaration; the model refuses a misspelt pace and an unbounded mailbox on a daemon, and reports each loop of topics between daemons, refusing one that nothing paces; `-acceptance`'s greeter grows a journal daemon (a file opened while starting, flushed while stopping) and a listener on a loopback socket built from the journal's own file, and its tests check, on the JVM and as a native binary with empty reachability config, that it starts its daemons, answers on its socket, logs the watchdog's heartbeat, and on Ctrl+C (SIGTERM elsewhere) runs the stopping hooks in reverse order and exits 130 | The shared frame clock and staggered frames (Q20's item 1: each daemon has its own clock); the static analysis past loops (what each loop writes, and conflicting writes, Q20's item 5); the SIGTERM run on Linux, which the tests do but this machine cannot |
-| **R5** | **2026-11-29:** Q12–Q14 ruled (§5.1). R5a by hand: `-link` (`Link`, `Child`, `LinkState`, `ChildExited`), an in-JVM child over the in-VM, `uds` or `tcp` transport, its start in the parent's `started`, its close first in the parent's, `required`; `Host.stop(status)`, `Host.closing`, `Daemons.settle`, `Headless.spawned()`; `LinkTest` (8), the guard seeing the wire in `-link` only (R5a, under R5 below) | `@Spawn` and the processor; Q7; `--runtime` and the child process (R5b); `SimTransport`; an outbox; native parent and child; `-testing`'s two-runtime harness |
+| **R5** | **2026-11-29:** Q12–Q14 ruled (§5.1). R5a by hand: `-link` (`Link`, `Child`, `LinkState`, `ChildExited`), an in-JVM child over the in-VM, `uds` or `tcp` transport, its start in the parent's `started`, its close first in the parent's, `required`; `Host.stop(status)`, `Host.closing`, `Daemons.settle`, `Headless.spawned()`; `LinkTest` (8), the guard seeing the wire in `-link` only (R5a, under R5 below) | `@Spawn` and the processor, with Q7's rule (ruled D, §5.2); `--runtime` and the child process (R5b); `SimTransport`; an outbox; native parent and child; `-testing`'s two-runtime harness |
 
 
 #### What building the model decided (2026-11-21), for ruling
@@ -919,7 +919,7 @@ model and the processor next.
   line, its transport (`LOCAL`, `UDS` or `TCP` on loopback), whether it is `required` (true unless set), and what the
   link carries, by hand and per direction (`down`: published in the parent, heard in the child; `up`: the reverse),
   each topic with its intrabuf codec. A topic crosses one way; listing it both ways is refused. Deriving the list
-  from what each runtime publishes and hears is Q7, still open.
+  from what each runtime publishes and hears is Q7, ruled D (§5.2) and not built yet.
 - **The child's life** (`Child`). It starts in the parent's `started` stage as a hook of its own (`link:<name>`): the
   parent's end of the link opens, the child is built on `vexel-runtime-<name>` by `Headless.host().spawned()`, its
   bus bridged once built (so what it sends while starting crosses), started, and waited for until it runs and the
@@ -1006,7 +1006,7 @@ the migration is designed against a finished API and not alongside one. What tha
   stopping". Generalise it in the runtime, or leave it to each profile?
 - **Q6: `vexelray-build` and `BuildBill`.** The generator reads the build bill. Does the knowledge engine build
   with `vexelray-build-maven-plugin`, or does the bill become optional for the runtime?
-- **Q7: What a link carries.** When two runtimes are linked, does the bridge carry every topic both have, or only
+- **Q7: What a link carries. Closed** (the author, 2026-11-29): **D, as recommended in §5.2.** The question was: When two runtimes are linked, does the bridge carry every topic both have, or only
   topics a runtime declares as exported? The second keeps a runtime's internal traffic internal and makes the
   link's surface something the processor can show. Drafted in §5.2: derived from the ends, a topic kept home by
   `@Local`, and each link's surface shown.
@@ -1275,11 +1275,16 @@ default that keeps running half a program is the quiet version of it.
 
 #### What else R5 needs ruled
 
-- **Q7, what a link carries.** The bridge needs its list of topics. Drafted in §5.2.
+- **Q7, what a link carries.** The bridge needs its list of topics. Ruled D (§5.2).
 - **The spellings.** `@Spawn`, `in`, `restart`, `required`, `ChildExited` and `--runtime` are drafts, as the clusters
   plan's names are (its CQ7).
 
-### 5.2 Q7, drafted for ruling (2026-11-29)
+### 5.2 Q7, drafted for ruling (2026-11-29); ruled D (the author, 2026-11-29)
+
+**Ruled** (the author, 2026-11-29): **D, as recommended.** A topic crosses from one runtime to another when a part of
+the first sends it and a part of the second hears it; `@Local` on a topic keeps it home; the runtime's own topics
+never cross; links do not relay; each generated wiring carries its surface for a parent compiled elsewhere, and the
+processor shows each link's surface. The checks below come with it. `@Local` on a topic and `@Surface` stay drafts.
 
 The rest of R5 waits on this one: `@Spawn` cannot generate a link until something says which topics it carries.
 R5a lists them by hand, each with its codec and its direction (`Link.child(...).down(...).up(...)`). The draft gives
