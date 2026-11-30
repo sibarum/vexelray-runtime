@@ -1000,6 +1000,8 @@ the migration is designed against a finished API and not alongside one. What tha
   halt as a message on a topic the parent hears; the parent's watchdog treats a dead child as a stall; or a halt
   in the child halts the parent, as a halt in a lane does today. It depends on Q12, since a child process can be
   restarted and an in-JVM runtime that halts has probably taken the JVM with it.
+
+  **Q12, Q13 and Q14 are drafted for ruling in §5.1** (2026-11-29), with options and a recommendation for each.
 - **Q15: Components and jobs under the daemon as the unit. Closed** (the author, 2026-11-28): separate kinds (§4.0,
   *R2's rulings*). The question was: If the daemon is the runtime's basic unit, is a
   `@Component` a daemon that shares the logic lane's tick, and a `@Job` a daemon-owned pool? Or do they stay
@@ -1139,6 +1141,103 @@ the migration is designed against a finished API and not alongside one. What tha
   to javac. Since the generator takes a model (§2.10), the dependency facts are carried on the model, and Pontif's
   compiler, which has the whole program, can supply them more easily. The first user is the knowledge engine's
   MVCC transactions, which meets Q19.
+
+### 5.1 Q12, Q13 and Q14, drafted for ruling (2026-11-29)
+
+R5 (`-link`) waits on these three. Each draft gives what the code already decides, the options, and a recommendation.
+The clusters plan (§9 there) already leans on all three; where it does, that is said, so a ruling here rules both.
+
+#### What exists, which narrows the choices
+
+- **The transports are one interface.** elektro-Q's `Transport` has an in-VM implementation (`LocalTransport`, named
+  endpoints on a process-wide `LocalSwitch`, its own virtual thread per side), `uds` and `tcp`, all three
+  reflection-free and native-clean, and `SimTransport` for loss and reordering. The layer above cannot tell them
+  apart: which one a link uses is a constructor argument.
+- **Payloads cross as they are.** elektro-Q's `IntrabufCodec` carries an `@IntrabufMessage` record, which §2.5
+  already requires of every daemon payload, so no DTO layer and no new codegen.
+- **The bridge exists.** `ElektroBridge` (in atchung's `atchung-elektroq`) bridges a bus to a conduit topic by
+  topic, with echo suppression, and does not relay. What it lacks for R5 is the choice of topics (Q7) and the link's
+  states (the clusters plan §4).
+- **A peer's connection is already an event.** `Transport.onPeer` reports `onConnected` and `onDisconnected`.
+- **Failure is process-wide today.** The watchdog ends a stall with `Runtime.halt`, `Faults` installs the process's
+  default uncaught-exception handler (it halts, the last install wins), and `Headless.run` ends with `System.exit`.
+  An in-JVM runtime built as today's are cannot fail alone: whatever its halt is, it is its parent's too.
+
+So "both" (Q12) costs less than double. The transport is a parameter. What a child **process** adds is a launch,
+an address handshake, watching the process, and a restart policy. What an in-JVM child adds is a host that does not
+own the process: no `System.exit`, no second `Faults` install, and a watchdog that knows it is not alone (Q4).
+
+#### Q12: how a runtime is spawned
+
+| Option | For | Against |
+|---|---|---|
+| **A. In-JVM only** | Smallest R5; the embedded knowledge engine needs exactly this | No isolation, no restart; the single-server layout of §2.7 is still possible, the clustered one is not |
+| **B. Child process only** | Isolation and restart from the first day | Embedded mode (§2.7, Q4) is impossible; every spawn pays a process and a socket |
+| **C. Both, chosen at the spawn** | One API for embedded, single-server and per-role processes; a layout change is configuration | The two hosts above; R5's acceptance already asks for every transport |
+
+**Recommended: C, built in two steps.** The clusters plan proposes it (`@Spawn(runtime = Shard.class, in =
+SAME_PROCESS | CHILD_PROCESS)`, the compiled placement a default that a setting overrides). Build **R5a** first: the
+in-JVM spawn, its host and the bridge, with the one-conversation test over `LocalTransport` and then over `uds` and
+`tcp` *between two runtimes in one JVM*, which tests every transport before any process exists. Then **R5b**: the
+child process, which needs Q13. Because the portability rules already hold at every daemon (§2.5), moving a runtime
+out of process cannot turn a program that compiles into one that breaks. The proposed setting spelling is
+`--spawn.<runtime>.in=child`.
+
+#### Q13: several runtime definitions in one binary
+
+| Option | For | Against |
+|---|---|---|
+| **A. One runtime per binary** | Each binary holds only its code; Q9's one entry per compilation is untouched | A child process needs its own executable, found and versioned beside the parent; one native build per role |
+| **B. Several, one chosen at launch** | A parent spawns a child from its own executable, so parent and child are the same build by construction; one native build serves every role | The binary holds every role's code (the greeter is 15 MB native today) |
+
+**Recommended: B, chosen by `--runtime=<name>`, with Q9's rule kept.** The clusters plan's ruling 1 (one binary,
+deployed everywhere) already needs B for clusters. To keep one entry per compilation:
+
+- each runtime stays its own `@VexelRuntime`, compiled where it is, generating its own wiring as today;
+- the binary's entry runtime names the others it can be: those its `@Spawn`s name, followed transitively, or the
+  roles of a `@VexelCluster`. The processor generates the dispatch, a `switch` over generated wiring classes, so
+  native reachability stays empty;
+- no `--runtime` runs the entry runtime; an unknown name is a usage error listing the names.
+
+A child process is launched as the parent's own command (`ProcessHandle.current().info()`, the JVM's classpath on
+a JVM) with `--runtime=<child>` and the link address it is to dial. Parent and child are then always one build,
+which also settles the clusters plan's version check (its CQ4) for spawned children.
+
+#### Q14: how a spawned runtime's failure reaches its parent
+
+The three options of Q14 are not equals once the facts above are in view. Treating a dead child as a **stall**
+(the parent's watchdog) is wrong in kind: a stall halts, the answer for a thread that can no longer be trusted, and
+a child that exited is not a wedged thread in the parent. So the choice is between **reporting it** and **failing
+together**, and the answer differs by where the child runs.
+
+- **A child process: reported, as a message, with a policy.** The parent sees the link go down (`onDisconnected`)
+  and the process end (`ProcessHandle.onExit`, with its exit code: 130 or 143 for an orderly close on a signal, the
+  watchdog's or `Faults`' status for a halt). Both reach the parent as the clusters plan's link states and hooks, in its daemons' mailboxes and in
+  order: `@Disconnected`, then `@Lost` with what was unsent, plus a `ChildExited(runtime, status)` the hooks can
+  take. What happens next is the spawn's policy, *proposed*: `restart = NEVER | ON_FAILURE` (with a limit and a
+  backoff), and `required`, which closes the parent in order when the child is lost for good.
+- **An in-JVM child: fails together for a halt, reported for an orderly exit.** A halt is the process's (above), and
+  a stalled thread in a shared heap is the whole process's problem, so a halt in the child halts both, as a halt in
+  a lane does today. That is honest rather than a limitation: in-JVM is the "fails together" choice of Q12. An
+  orderly exit (a `started` hook that throws, a child closing itself) is reported as for a child process. In-JVM
+  children are not restarted. For Q4, this means a spawned in-JVM runtime keeps its own `Lanes`, daemons and
+  watchdog timeouts, and runs on a host that neither installs `Faults` nor exits the process.
+- **The parent's death reaches the child.** A child process whose link is lost closes in order on its own and does
+  not wait to be orphaned. An in-JVM child closes with its parent, before the parent's own `stopping` hooks, so the
+  parent's daemons hear its last state. That is the "your parent is stopping" half of Q5.
+
+**Recommended:** as above, with **`required` true by default**. A child that is lost for good closes its parent
+in order with a non-zero status unless the spawn says `required = false` (report and carry on) or
+`restart = ON_FAILURE`. Degraded-and-silent is the failure §4.1's R5 acceptance forbids ("never as silence"), and a
+default that keeps running half a program is the quiet version of it.
+
+#### What else R5 needs ruled
+
+- **Q7, what a link carries.** The bridge needs its list of topics. The clusters plan proposes what the role graph
+  says crosses between the two runtimes, which for a spawn is the topics one publishes and the other hears. R5a can
+  build that rule without the cluster.
+- **The spellings.** `@Spawn`, `in`, `restart`, `required`, `ChildExited` and `--runtime` are drafts, as the clusters
+  plan's names are (its CQ7).
 
 ---
 
