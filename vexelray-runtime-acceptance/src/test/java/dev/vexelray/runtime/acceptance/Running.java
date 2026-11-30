@@ -31,12 +31,18 @@ final class Running implements AutoCloseable {
 
     /** On Windows, through {@link CtrlC}'s launcher, so Ctrl+C reaches it as it would from a terminal. */
     Running(List<String> command) throws IOException {
+        this(command, null);
+    }
+
+    /** As above, run in {@code dir}: what a runtime's relative paths, and a child process it starts, resolve against. */
+    Running(List<String> command, java.nio.file.Path dir) throws IOException {
         List<String> run = command;
         if (WINDOWS) {
             run = ctrlC("launch");
             run.addAll(command);
         }
-        process = new ProcessBuilder(run).redirectErrorStream(true).start();
+        process = new ProcessBuilder(run).directory(dir == null ? null : dir.toFile()).redirectErrorStream(true)
+                .start();
         Thread reader = new Thread(() -> {
             try (BufferedReader in = new BufferedReader(new InputStreamReader(process.getInputStream(),
                     StandardCharsets.UTF_8))) {
@@ -122,6 +128,11 @@ final class Running implements AutoCloseable {
                 lines.wait(Math.max(1, TimeUnit.NANOSECONDS.toMillis(left)));
             }
         }
+    }
+
+    /** Every process under it, at this moment: the runtime, and whatever it started. */
+    List<ProcessHandle> descendants() {
+        return process.descendants().toList();
     }
 
     List<String> lines() {

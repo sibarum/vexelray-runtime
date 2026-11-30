@@ -418,7 +418,11 @@ final class Network {
                     continue;
                 }
                 Value v = model.value(t);
-                if (v == null || !v.intrabuf() || !s.codecs().containsKey(t)) {
+                if (v != null && v.intrabuf() && !s.codecs().containsKey(t)) {
+                    error(s.where(), t.simple() + " crosses " + who + ", and its intrabuf codec is not on the class"
+                            + " path. The intrabuf processor writes it where the record is compiled: add"
+                            + " intrabuf-processor to that module's annotation processors");
+                } else if (v == null || !v.intrabuf()) {
                     error(s.where(), t.simple() + " crosses " + who + ", and is not an intrabuf record. What crosses"
                             + " a link is carried as it is: annotate the record @IntrabufMessage, or mark its topic"
                             + " @Local");

@@ -697,8 +697,10 @@ final class Reader {
             for (TypeElement t : classes(surface, out == sends ? "sends" : "hears")) {
                 Type type = type(t.asType());
                 out.add(type);
-                if (codecs != null && has(t, INTRABUF)) {
-                    codecs.put(type, codec(t));
+                String codec = codec(t);
+                if (codecs != null && has(t, INTRABUF)
+                        && elements.getTypeElement(codec.substring(0, codec.length() - ".CODEC".length())) != null) {
+                    codecs.put(type, codec);
                 }
             }
         }
@@ -738,6 +740,9 @@ final class Reader {
             }
             String expression = payload.getQualifiedName() + "." + f.getSimpleName();
             String kind = factory(f);
+            if (kind == null && has(payload, BINDABLE)) {
+                kind = "state";     // from a class file, with no initializer to read: a bound value is a state
+            }
             Channel channel = new Channel(t, expression, "state".equals(kind), where(f, expression),
                     "state".equals(kind) && keyed(f));
             model.channel(has(f, LOCAL) ? channel.asLocal() : channel);

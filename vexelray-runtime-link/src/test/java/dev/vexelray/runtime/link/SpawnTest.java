@@ -310,6 +310,17 @@ final class SpawnTest {
         }
     }
 
+    /** A child compiled without the intrabuf processor has no codecs, and its parent is told where to add it. */
+    @Test
+    void aCrossingRecordNeedsItsCodec() {
+        Compiled noCodecs = Compilation.of(PING, PONG, BEAT, ANSWERER, WORKER).in(dir.resolve("no-codecs"))
+                .processors(new dev.vexelray.runtime.processor.RuntimeProcessor()).run();
+        assertTrue(noCodecs.ok(), noCodecs.toString());
+        Compiled parent = parent(noCodecs, ASKER, PARENT);
+        parent.errorAt("Ping crosses @Spawn worker, and its intrabuf codec is not on the class path",
+                "public final class Parent");
+    }
+
     /** A child compiled without the runtime processor has no wiring, so no surface, for its parent to read. */
     @Test
     void aSpawnedRuntimeIsCompiledFirstWithTheProcessor() {

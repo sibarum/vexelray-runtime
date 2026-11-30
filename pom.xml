@@ -42,6 +42,8 @@
         <module>vexelray-runtime-link</module>
         <!-- The acceptance runtime, compiled with the processor; -Pnative builds and runs its binary. -->
         <module>vexelray-runtime-acceptance</module>
+        <!-- A parent spawning the acceptance runtime as a child process from its own binary (R5b); -Pnative as well. -->
+        <module>vexelray-runtime-acceptance-spawn</module>
         <!-- Guards by constant pool: no GUI, engine or framework name anywhere in the runtime. Test scope only. -->
         <module>vexelray-runtime-architecture</module>
     </modules>
