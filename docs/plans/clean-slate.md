@@ -679,7 +679,7 @@ exists, against the milestones below:
 | **R2** | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)`, `@Local`/`@Deadline`/`@IdempotencyKey` (Q16). **2026-11-28:** ruled by the author, each as drafted (*R2's rulings*, below); `@MainThread`'s text rewritten as the profile's flag; Q3, Q10, Q11, Q15, Q16 closed | Of Q11's additions (built 2026-11-28, §2.9.1): an *each* stage hooked by a source, destination or view. The framework annotations R2 keeps as they were are not re-read one by one |
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime. **Later on 2026-11-21:** the generator (`Generator`, `GeneratorTest`), and a sample built through a hand-written model whose wiring is held to a golden file, compiled with `-Xlint:all -Werror`, and run on a real `Host` (`-host`'s `GeneratedWiringTest`: a daemon with hooks, a component, a job, `All<T>`, a setting, a session-only recipe, a closeable) . **2026-11-23:** the annotation processor (`RuntimeProcessor`, `Reader`): the sample, annotated, is compiled by `-host`'s build with the processor and generates the same golden wiring as the hand-built model, which then runs; each refusal is shown at its Java element (`RuntimeProcessorTest`, 14); static `@Provides`, named job lanes, `@Daemon(name)`; Q16's spellings drafted as `@Local`, `@Deadline`, `@IdempotencyKey` . **Later on 2026-11-23:** destinations (at start, or a connection per key, reading too when also a `@Source`), a source's `run(request, closer)` and `stop`, `Absences` for a recipe answering null; `-testing` (`Compilation`, `Golden`, `ProfileTableTest`, `Models`), which the processor's, the sample's and the headless table tests now use; `-acceptance`'s greeter, compiled by the processor, run as a JVM program and, with `-Pnative`, as a 15 MB native binary built in 21 s with no reachability config, both by test. **2026-11-29:** bindings B2 built and closed (bindings plan §7.3, §7.4): generation, `@Derive` purity, BQ6's identity opt-in, BQ3's diamond note, and the greeter binding across three parts, JVM and native | `vexelray-build` stamping |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9). **2026-11-23:** Q20's pacing (`Pacing`: the frame gap with its two parks, a batch limit on atchung's new `Pump.drain(max)`, back to back as the opt-out), shown by `DaemonPacingTest` (a lone message at once, a storm a batch a frame, a batch limit in order, a ping-pong paced to the frame and spinning without it); the watchdog's per-daemon timeouts (`stall`, `busy`) and its heartbeat; `@Daemon(frame, batch, stall, busy)`, read by the processor and written into the daemon's declaration; the model refuses a misspelt pace and an unbounded mailbox on a daemon, and reports each loop of topics between daemons, refusing one that nothing paces; `-acceptance`'s greeter grows a journal daemon (a file opened while starting, flushed while stopping) and a listener on a loopback socket built from the journal's own file, and its tests check, on the JVM and as a native binary with empty reachability config, that it starts its daemons, answers on its socket, logs the watchdog's heartbeat, and on Ctrl+C (SIGTERM elsewhere) runs the stopping hooks in reverse order and exits 130 | The shared frame clock and staggered frames (Q20's item 1: each daemon has its own clock); the static analysis past loops (what each loop writes, and conflicting writes, Q20's item 5); the SIGTERM run on Linux, which the tests do but this machine cannot |
-| **R5** | **2026-11-29:** Q12–Q14 ruled (§5.1). R5a by hand: `-link` (`Link`, `Child`, `LinkState`, `ChildExited`), an in-JVM child over the in-VM, `uds` or `tcp` transport, its start in the parent's `started`, its close first in the parent's, `required`; `Host.stop(status)`, `Host.closing`, `Daemons.settle`, `Headless.spawned()`; `LinkTest` (8), the guard seeing the wire in `-link` only (R5a, under R5 below) Q7 ruled D (§5.2). The processor's half: `@Spawn`, `@Local` on a topic, `@Surface` on every generated wiring, `Model.spawns`, `Network.links`, the generated `Link.child` call; `LinkModelTest` (9), `SpawnTest` (4, compiled and run) R5b: `--runtime` dispatch (`Wiring.runtime`, `Headless`), the child process (`in = CHILD_PROCESS`, `ChildReady`, `CloseChild`, closing by itself on a lost link), `restarts`; `ProcessTest` (6), `SpawnTest` run as processes; a native parent and child (`-acceptance-spawn`, `SpawnerNativeTest`) and a child's settings from its parent's command line (`Wiring.settingKeys`) and the placement as a setting (`spawn.<name>.in`) and the outbox (`Outbox`) and the link under loss (`LossTest`, after a fix in elektro-Q's `ReliableTransport`) | The child's half of Q7's counting; `-testing`'s two-runtime harness |
+| **R5** | **2026-11-29:** Q12–Q14 ruled (§5.1). R5a by hand: `-link` (`Link`, `Child`, `LinkState`, `ChildExited`), an in-JVM child over the in-VM, `uds` or `tcp` transport, its start in the parent's `started`, its close first in the parent's, `required`; `Host.stop(status)`, `Host.closing`, `Daemons.settle`, `Headless.spawned()`; `LinkTest` (8), the guard seeing the wire in `-link` only (R5a, under R5 below) Q7 ruled D (§5.2). The processor's half: `@Spawn`, `@Local` on a topic, `@Surface` on every generated wiring, `Model.spawns`, `Network.links`, the generated `Link.child` call; `LinkModelTest` (9), `SpawnTest` (4, compiled and run) R5b: `--runtime` dispatch (`Wiring.runtime`, `Headless`), the child process (`in = CHILD_PROCESS`, `ChildReady`, `CloseChild`, closing by itself on a lost link), `restarts`; `ProcessTest` (6), `SpawnTest` run as processes; a native parent and child (`-acceptance-spawn`, `SpawnerNativeTest`) and a child's settings from its parent's command line (`Wiring.settingKeys`) and the placement as a setting (`spawn.<name>.in`) and the outbox (`Outbox`) and the link under loss (`LossTest`, after a fix in elektro-Q's `ReliableTransport`) and the two-runtime harness (`Runtimes`, in `-link`) | The child's half of Q7's counting |
 
 
 #### What building the model decided (2026-11-21), for ruling
@@ -898,7 +898,8 @@ throughout, so they keep building at every step by construction.
 
 - **Deliverable:** `-link`. A parent spawns a child by its wiring class, and their buses are bridged by
   `ElektroBridge` over the in-VM transport, and over `uds`/`tcp` for a child process (per Q12). The child's
-  failure reaches its parent (per Q14). `-testing` gains the two-runtime harness.
+  failure reaches its parent (per Q14). `-testing` gains the two-runtime harness (built in `-link` instead, as
+  `Runtimes`: see *The two-runtime harness* below).
 - **Acceptance:**
   - **One conversation, every transport.** The same conversation test between R4's daemons passes in one
     runtime, in two runtimes in one JVM over the in-VM transport, and in two processes over `uds` and `tcp`
@@ -1017,8 +1018,8 @@ model and the processor next.
   JVM down, from somewhere below the link. Parent and child are one build by construction, so their registries agree,
   and both now register the link's own messages whatever placement each was described with. Whether an unknown wire
   type should be fatal is elektro-Q's question, and worth asking.
-- **Not built yet:** `-testing`'s two-runtime harness. (A child's settings, the placement as a setting, the outbox
-  and the link under loss: built since, below.)
+- **Not built yet:** nothing of R5's deliverable. (A child's settings, the placement as a setting, the outbox, the
+  link under loss and the two-runtime harness: built since, below.)
 
 **A native parent and child** (2026-11-29). `vexelray-runtime-acceptance-spawn`: `Spawner`, an application that spawns
 the greeter (`@Spawn(runtime = Greeter.class, in = CHILD_PROCESS, over = UDS)`), compiled in its own module against the
@@ -1099,6 +1100,31 @@ the parent's command line takes it, and a child passes on its own children's.
 - **Shown by** `OutboxTest` (2: coalescing, order, capacity, discard) and `LossTest`'s outbox case: a child process
   failed and restarted while the parent sends three pings into an outbox of 2, two held and one refused, then both
   answered, in order, by the restarted process. The spawner's `Line`s, native and on a JVM, now go through the outbox.
+
+**The two-runtime harness** (2026-11-30). `Runtimes`: a runtime and its children run in a test as an application runs
+them, and what reaches the parent waited for by what it says, not by sleeping.
+
+```java
+try (Runtimes.Running app = Runtimes.of(new ParentWiring()).hearing(Pong.TOPIC).launch("--worker.factor=7")) {
+    app.publish(Ping.TOPIC, new Ping("p1", 1));
+    Pong pong = app.await(Pong.TOPIC, p -> p.n() == 7, Duration.ofSeconds(10));
+    assertEquals(List.of(LinkState.CONNECTED), app.states("worker"));
+    assertEquals(0, app.stop());
+}
+```
+
+- **What it does.** It launches the runtime as `Headless.host().spawned()` does, on a thread of its own, and returns
+  once it runs, its children started, or once it has ended trying (`started()` false, with its status). It records the
+  parent's bus from before the start, on each topic named, and always `LinkState` and `ChildExited`: `heard(topic)`,
+  `await(topic, wanted, within)`, `await(topic, count, within)`, `states(link)`, `exits()`, `awaitExit(link, within)`.
+  `stop()` closes it in order and returns its status, `status(within)` waits for it to end by itself, and `close()`
+  stops whatever a test left running, child processes included.
+- **Where it lives: `-link`, not `-testing`** (as §4.1's R5 said). `-link`'s tests use `-testing`'s `Compilation`, so
+  `-testing` cannot depend on `-link`: Maven refuses the cycle. It is plain Java, no test framework, so a wait that
+  runs out throws an `AssertionError` saying what was heard; a runtime that spawns nothing never loads it.
+- **Shown by** `RuntimesTest` (2: a failed wait's message, an unheard topic refused, a close stopping a child process
+  first), and by `ProcessTest` and `LossTest`, rewritten on it: their parent is now only its spawn, with no daemon to
+  record answers, no launch thread and no polling loop. The `-link` suite (29) ran three times in a row green.
 
 #### R6: The knowledge engine adopts it
 

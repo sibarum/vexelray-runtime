@@ -1,21 +1,16 @@
 package dev.vexelray.runtime.link;
 
-import dev.vexelray.runtime.core.Daemons;
 import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.core.RuntimeInfo;
 import dev.vexelray.runtime.core.Wiring;
 import dev.vexelray.runtime.host.Headless;
-import dev.vexelray.runtime.host.HeadlessHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-import java.util.ArrayList;
-import java.util.Collections;
+import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -26,22 +21,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * A child runtime as a process of its own (clean-slate plan R5b): launched from this JVM's {@code java} and class path
  * as {@link ProcessMain} {@code --runtime=worker}, linked over {@code uds} or {@code tcp}, restarted on failure when its
- * spawn says so, asked to close when its parent closes, and closing by itself when its link is lost.
+ * spawn says so, asked to close when its parent closes, and closing by itself when its link is lost. Run through the
+ * two-runtime harness ({@link Runtimes}).
  */
 final class ProcessTest {
 
-    /** The parent: spawns the worker as a process, and keeps what its asker daemon hears. */
+    static final Duration WAIT = Duration.ofSeconds(30);
+
+    /** The parent: it spawns the worker, as a process unless told otherwise, and has no part of its own. */
     static final class Parent extends Wiring {
-        final List<LinkTest.Pong> pongs = Collections.synchronizedList(new ArrayList<>());
-        final List<ChildExited> exits = Collections.synchronizedList(new ArrayList<>());
-        final List<String> ready = Collections.synchronizedList(new ArrayList<>());
-        final CompletableFuture<HeadlessHost> host = new CompletableFuture<>();
         final Link.Transport transport;
         final boolean required;
         final int restarts;
         final String[] args;
         Link.In in = Link.In.CHILD_PROCESS;
-        String[] own = new String[0];
         int outbox = 256;
         Link.Wrap wrap;
         Child child;
@@ -66,46 +59,23 @@ final class ProcessTest {
 
         @Override
         public void run(Host host) {
-            Daemons daemons = host.daemons();
-            Daemons.Daemon asker = daemons.daemon("asker");
-            daemons.mailbox(asker, "Asker#pong", LinkTest.Pong.TOPIC, (pong, s) -> pongs.add(pong), Daemons.CAPACITY);
-            daemons.mailbox(asker, "Asker#exited", ChildExited.TOPIC, (exit, s) -> exits.add(exit), Daemons.CAPACITY);
-            host.bus().subscribe(ChildReady.TOPIC, r -> ready.add(r.runtime()));
             Link.Spawn spawn = ProcessMain.worker().in(in).over(transport).required(required)
                     .restartOnFailure(restarts).entry(ProcessMain.class.getName()).args(args).outbox(outbox);
             child = (wrap == null ? spawn : spawn.wrapped(wrap)).spawn(host);
         }
 
-        CompletableFuture<Integer> launch() {
-            CompletableFuture<Integer> status = new CompletableFuture<>();
-            Thread.ofPlatform().name("parent-main").start(() -> {
-                try {
-                    status.complete(Headless.host().spawned().at(Headless.Point.RUNNING, host::complete)
-                            .launch(this, own));
-                } catch (Throwable t) {
-                    status.completeExceptionally(t);
-                }
-            });
-            return status;
-        }
-
-        HeadlessHost running() throws Exception {
-            return host.get(60, TimeUnit.SECONDS);
-        }
-
-        void ping(int n) throws Exception {
-            running().bus().publish(LinkTest.Ping.TOPIC, new LinkTest.Ping("p" + n + "-" + System.nanoTime(), n));
+        /** Launched through the harness, hearing the worker's answers and its readiness. */
+        Runtimes.Running launch(String... own) {
+            return Runtimes.of(this).hearing(LinkTest.Pong.TOPIC, ChildReady.TOPIC).launch(own);
         }
     }
 
-    private static void await(String what, BooleanSupplier until) throws InterruptedException {
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-        while (!until.getAsBoolean()) {
-            if (System.nanoTime() > end) {
-                throw new AssertionError("timed out waiting for " + what);
-            }
-            Thread.sleep(20);
-        }
+    static void ping(Runtimes.Running app, int n) {
+        app.publish(LinkTest.Ping.TOPIC, new LinkTest.Ping("p" + n + "-" + System.nanoTime(), n));
+    }
+
+    static List<LinkTest.Pong> pongs(Runtimes.Running app, int count) {
+        return app.await(LinkTest.Pong.TOPIC, count, WAIT);
     }
 
     private static boolean ended(long pid) {
@@ -114,76 +84,79 @@ final class ProcessTest {
 
     @ParameterizedTest
     @EnumSource(value = Link.Transport.class, names = {"UDS", "TCP"})
-    void aChildProcessAnswersAndClosesWhenItsParentDoes(Link.Transport transport) throws Exception {
+    void aChildProcessAnswersAndClosesWhenItsParentDoes(Link.Transport transport) {
         Parent parent = new Parent(transport, true, 0);
-        CompletableFuture<Integer> status = parent.launch();
-        HeadlessHost host = parent.running();
-        assertTrue(parent.child.running(), "running once the parent's started returned");
-        long pid = parent.child.pids().get(0);
-        assertNotEquals(ProcessHandle.current().pid(), pid);
+        try (Runtimes.Running app = parent.launch()) {
+            assertTrue(parent.child.running(), "running once the parent's started returned");
+            long pid = parent.child.pids().get(0);
+            assertNotEquals(ProcessHandle.current().pid(), pid);
+            assertEquals(List.of(LinkState.CONNECTED), app.states("worker"));
 
-        for (int n = 1; n <= 3; n++) {
-            parent.ping(n);
+            for (int n = 1; n <= 3; n++) {
+                ping(app, n);
+            }
+            List<LinkTest.Pong> pongs = pongs(app, 3);
+            assertEquals(List.of(10, 20, 30), pongs.stream().map(LinkTest.Pong::n).toList(), "in order");
+            assertTrue(pongs.stream().allMatch(p -> p.thread().equals("vexel-daemon-worker@" + pid)),
+                    "answered on the child's daemon, in its own process: " + pongs);
+
+            assertEquals(0, app.stop(), "an orderly close");
+            assertEquals(1, app.exits().size(), app.exits().toString());
+            assertEquals(0, app.exits().get(0).status(), "asked to close, it closed in order");
+            assertTrue(app.exits().get(0).parent(), "ended by its parent's close");
+            assertTrue(ended(pid), "the process is gone");
         }
-        await("three pongs over " + transport, () -> parent.pongs.size() == 3);
-        assertEquals(List.of(10, 20, 30), parent.pongs.stream().map(LinkTest.Pong::n).toList(), "in order");
-        assertTrue(parent.pongs.stream().allMatch(p -> p.thread().equals("vexel-daemon-worker@" + pid)),
-                "answered on the child's daemon, in its own process: " + parent.pongs);
-
-        host.stop();
-        assertEquals(0, status.get(60, TimeUnit.SECONDS), "an orderly close");
-        assertEquals(1, parent.exits.size(), parent.exits.toString());
-        assertEquals(0, parent.exits.get(0).status(), "asked to close, it closed in order");
-        assertTrue(parent.exits.get(0).parent(), "ended by its parent's close");
-        assertTrue(ended(pid), "the process is gone");
     }
 
     @Test
-    void aFailedChildProcessIsStartedAgainWhileItHasRestartsLeft() throws Exception {
+    void aFailedChildProcessIsStartedAgainWhileItHasRestartsLeft() {
         Parent parent = new Parent(Link.Transport.UDS, true, 1);
-        CompletableFuture<Integer> status = parent.launch();
-        parent.running();
-        long first = parent.child.pids().get(0);
+        try (Runtimes.Running app = parent.launch()) {
+            long first = parent.child.pids().get(0);
 
-        parent.ping(-2);
-        await("a second ready", () -> parent.ready.size() == 2);
-        long second = parent.child.pids().get(1);
-        assertNotEquals(first, second, "a new process");
-        assertTrue(ended(first));
-        assertEquals(3, parent.exits.get(0).status());
-        assertFalse(parent.exits.get(0).parent());
-        assertFalse(status.isDone(), "restarted, so the parent goes on");
+            ping(app, -2);
+            app.await(ChildReady.TOPIC, 2, WAIT);
+            long second = parent.child.pids().get(1);
+            assertNotEquals(first, second, "a new process");
+            assertTrue(ended(first));
+            assertEquals(3, app.exits().get(0).status());
+            assertFalse(app.exits().get(0).parent());
+            assertFalse(app.ended(), "restarted, so the parent goes on");
 
-        parent.ping(4);
-        await("the restarted child's pong", () -> parent.pongs.size() == 1);
-        assertEquals("vexel-daemon-worker@" + second, parent.pongs.get(0).thread());
+            ping(app, 4);
+            assertEquals("vexel-daemon-worker@" + second, pongs(app, 1).get(0).thread());
 
-        parent.ping(-2);
-        assertEquals(3, status.get(60, TimeUnit.SECONDS), "no restarts left, and required: closed with its status");
-        assertEquals(List.of(3, 3), parent.exits.stream().map(ChildExited::status).toList());
+            ping(app, -2);
+            assertEquals(3, app.status(WAIT), "no restarts left, and required: closed with its status");
+            assertEquals(List.of(3, 3), app.exits().stream().map(ChildExited::status).toList());
+        }
     }
 
     /** A parent that ends without asking (its link dropped) is not waited on: the child closes by itself. */
     @Test
     void aChildProcessWhoseLinkIsLostClosesByItself() throws Exception {
         Parent parent = new Parent(Link.Transport.TCP, false, 0);
-        CompletableFuture<Integer> status = parent.launch();
-        HeadlessHost host = parent.running();
-        long pid = parent.child.pids().get(0);
-        parent.child.dropLink();
-        assertEquals(Link.LOST, (int) parent.child.exited().toCompletableFuture().get(30, TimeUnit.SECONDS));
-        assertTrue(ended(pid));
-        assertFalse(status.isDone(), "not required: the parent goes on");
-        host.stop();
-        assertEquals(0, status.get(60, TimeUnit.SECONDS));
+        try (Runtimes.Running app = parent.launch()) {
+            long pid = parent.child.pids().get(0);
+            parent.child.dropLink();
+            assertEquals(Link.LOST, app.awaitExit("worker", WAIT).status());
+            assertTrue(ended(pid), "it has ended: the parent heard of it from the process's own exit");
+            assertFalse(app.ended(), "not required: the parent goes on");
+            assertEquals(LinkState.LOST, app.states("worker").getLast());
+            assertEquals(0, app.stop());
+        }
     }
 
     @Test
     void aRequiredChildProcessThatFailsToStartFailsItsParentsStart() throws Exception {
         Parent parent = new Parent(Link.Transport.UDS, true, 2, "--worker.fail=true");
-        assertEquals(Headless.START_FAILED, parent.launch().get(60, TimeUnit.SECONDS));
-        assertEquals(1, parent.child.pids().size(), "a start that fails is not restarted");
-        assertEquals(Headless.START_FAILED, (int) parent.child.exited().toCompletableFuture().get(5, TimeUnit.SECONDS));
+        try (Runtimes.Running app = parent.launch()) {
+            assertFalse(app.started());
+            assertEquals(Headless.START_FAILED, app.status(WAIT));
+            assertEquals(1, parent.child.pids().size(), "a start that fails is not restarted");
+            assertEquals(Headless.START_FAILED,
+                    (int) parent.child.exited().toCompletableFuture().get(5, TimeUnit.SECONDS));
+        }
     }
 
     @Test
@@ -205,31 +178,26 @@ final class ProcessTest {
      */
     @ParameterizedTest
     @EnumSource(Link.In.class)
-    void aChildIsPassedTheSettingsItDeclaresFromItsParentsCommandLine(Link.In in) throws Exception {
+    void aChildIsPassedTheSettingsItDeclaresFromItsParentsCommandLine(Link.In in) {
         Parent parent = new Parent(in == Link.In.CHILD_PROCESS ? Link.Transport.UDS : Link.Transport.LOCAL, true, 0);
         parent.in = in;
-        parent.own = new String[]{"--worker.factor=7"};
-        CompletableFuture<Integer> status = parent.launch();
-        HeadlessHost host = parent.running();
-        parent.ping(3);
-        await("a pong " + in, () -> parent.pongs.size() == 1);
-        assertEquals(21, parent.pongs.get(0).n(), "the parent's --worker.factor reached the worker");
-        host.stop();
-        assertEquals(0, status.get(60, TimeUnit.SECONDS));
+        try (Runtimes.Running app = parent.launch("--worker.factor=7")) {
+            ping(app, 3);
+            assertEquals(21, pongs(app, 1).get(0).n(), "the parent's --worker.factor reached the worker");
+            assertEquals(0, app.stop());
+        }
 
         Parent given = new Parent(Link.Transport.UDS, true, 0, "--worker.factor=2");
         given.in = in;
-        given.own = new String[]{"--worker.factor=7"};
-        CompletableFuture<Integer> second = given.launch();
-        given.ping(3);
-        await("a pong with the spawn's own setting", () -> given.pongs.size() == 1);
-        assertEquals(6, given.pongs.get(0).n(), "what the spawn gives wins over what the parent passes on");
-        given.running().stop();
-        assertEquals(0, second.get(60, TimeUnit.SECONDS));
+        try (Runtimes.Running app = given.launch("--worker.factor=7")) {
+            ping(app, 3);
+            assertEquals(6, pongs(app, 1).get(0).n(), "what the spawn gives wins over what the parent passes on");
+            assertEquals(0, app.stop());
+        }
 
-        Parent typo = new Parent(Link.Transport.UDS, true, 0);
-        typo.own = new String[]{"--worker.factr=7"};
-        assertEquals(Headless.USAGE, typo.launch().get(60, TimeUnit.SECONDS), "a key no runtime declares is refused");
+        try (Runtimes.Running app = new Parent(Link.Transport.UDS, true, 0).launch("--worker.factr=7")) {
+            assertEquals(Headless.USAGE, app.status(WAIT), "a key no runtime declares is refused");
+        }
     }
 
     /**
@@ -237,36 +205,32 @@ final class ProcessTest {
      * child out of the JVM, over a socket, or into it, over the in-VM transport (clean-slate plan Q12).
      */
     @Test
-    void aChildIsMovedInOrOutOfItsParentsJvmByASetting() throws Exception {
+    void aChildIsMovedInOrOutOfItsParentsJvmByASetting() {
         Parent out = new Parent(Link.Transport.LOCAL, true, 0);
         out.in = Link.In.SAME_PROCESS;
-        out.own = new String[]{"--spawn.worker.in=child"};
-        CompletableFuture<Integer> moved = out.launch();
-        out.ping(1);
-        await("a pong from the moved-out child", () -> out.pongs.size() == 1);
-        assertEquals(Link.In.CHILD_PROCESS, out.child.in());
-        assertEquals(Link.Transport.UDS, out.child.transport(), "out of the JVM, the in-VM transport becomes uds");
-        assertEquals("vexel-daemon-worker@" + out.child.pids().get(0), out.pongs.get(0).thread());
-        out.running().stop();
-        assertEquals(0, moved.get(60, TimeUnit.SECONDS));
+        try (Runtimes.Running app = out.launch("--spawn.worker.in=child")) {
+            ping(app, 1);
+            LinkTest.Pong pong = pongs(app, 1).get(0);
+            assertEquals(Link.In.CHILD_PROCESS, out.child.in());
+            assertEquals(Link.Transport.UDS, out.child.transport(), "out of the JVM, the in-VM transport becomes uds");
+            assertEquals("vexel-daemon-worker@" + out.child.pids().get(0), pong.thread());
+            assertEquals(0, app.stop());
+        }
 
         Parent in = new Parent(Link.Transport.TCP, true, 2);
-        in.own = new String[]{"--spawn.worker.in=same"};
-        CompletableFuture<Integer> kept = in.launch();
-        in.ping(1);
-        await("a pong from the moved-in child", () -> in.pongs.size() == 1);
-        assertEquals(Link.In.SAME_PROCESS, in.child.in());
-        assertEquals(Link.Transport.LOCAL, in.child.transport());
-        assertEquals(List.of(), in.child.pids(), "no process");
-        assertEquals("vexel-daemon-worker@" + ProcessHandle.current().pid(), in.pongs.get(0).thread());
-        in.running().stop();
-        assertEquals(0, kept.get(60, TimeUnit.SECONDS));
+        try (Runtimes.Running app = in.launch("--spawn.worker.in=same")) {
+            ping(app, 1);
+            LinkTest.Pong pong = pongs(app, 1).get(0);
+            assertEquals(Link.In.SAME_PROCESS, in.child.in());
+            assertEquals(Link.Transport.LOCAL, in.child.transport());
+            assertEquals(List.of(), in.child.pids(), "no process");
+            assertEquals("vexel-daemon-worker@" + ProcessHandle.current().pid(), pong.thread());
+            assertEquals(0, app.stop());
+        }
 
-        Parent wrong = new Parent(Link.Transport.UDS, true, 0);
-        wrong.own = new String[]{"--spawn.worker.in=elsewhere"};
-        java.util.concurrent.ExecutionException e = assertThrows(java.util.concurrent.ExecutionException.class,
-                () -> wrong.launch().get(60, TimeUnit.SECONDS));
-        assertTrue(e.getCause().getMessage().contains("spawn.worker.in is 'elsewhere': same, to run worker in this"
-                + " JVM, or child"), e.getCause().getMessage());
+        AssertionError wrong = assertThrows(AssertionError.class,
+                () -> new Parent(Link.Transport.UDS, true, 0).launch("--spawn.worker.in=elsewhere"));
+        assertTrue(wrong.getCause().getMessage().contains("spawn.worker.in is 'elsewhere': same, to run worker in"
+                + " this JVM, or child"), wrong.getCause().getMessage());
     }
 }
