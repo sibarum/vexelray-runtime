@@ -8,8 +8,6 @@ import dev.vexelray.runtime.host.HeadlessHost;
 import sibarum.atchung.elektroq.ElektroBridge;
 import sibarum.elektro.queue.Conduit;
 import sibarum.elektro.queue.DefaultConduit;
-import sibarum.elektro.queue.message.ArrayMessageRegistry;
-import sibarum.elektro.queue.message.MessageRegistry;
 import sibarum.elektro.queue.message.PeerId;
 import sibarum.elektro.queue.transport.PeerListener;
 import sibarum.elektro.queue.transport.local.ElektroLocal;
@@ -24,6 +22,8 @@ import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
@@ -33,7 +33,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * A spawned runtime, as its parent holds it ({@link Link}): started in the parent's {@code started}, closed first in
- * the parent's close, and reported on the parent's bus as {@link LinkState} and {@link ChildExited}.
+ * the parent's close, and reported on the parent's bus as {@link LinkState} and {@link ChildExited}. In the parent's
+ * JVM on a thread of its own, or as a process of its own, restarted on failure if its spawn says so.
  */
 @Stability(Stability.Level.EXPERIMENTAL)
 public final class Child {
@@ -41,6 +42,15 @@ public final class Child {
     private static final Log LOG = Log.of("runtime.link");
     /** Runs in this JVM, for names no two links share. */
     private static final AtomicInteger RUNS = new AtomicInteger();
+
+    /** The first wait before a failed child process is started again; each further one doubles, to {@link #BACKOFF_MAX}. */
+    public static final Duration BACKOFF = Duration.ofMillis(250);
+
+    /** The longest wait before a restart. */
+    public static final Duration BACKOFF_MAX = Duration.ofSeconds(5);
+
+    /** How long a parent's close waits for a child process it asked to close, before it ends it. */
+    public static final Duration CLOSE_BOUND = Duration.ofSeconds(15);
 
     private final Host parent;
     private final Link.Spawn spec;
@@ -59,9 +69,18 @@ public final class Child {
     private volatile boolean parentClosing;
     private Thread thread;
 
-    Child(Link.Spawn spec) {
+    // A child process: the one running now, whether it has said it is ready, and what is left of its restarts.
+    private volatile Process process;
+    private volatile CompletableFuture<Void> ready = new CompletableFuture<>();
+    private volatile boolean starting = true;
+    private int restartsLeft;
+    private int incarnation;
+    private final List<Long> pids = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    Child(Host parent, Link.Spawn spec) {
+        this.parent = parent;
         this.spec = spec;
-        this.parent = spec.parent;
+        this.restartsLeft = spec.restarts;
     }
 
     /** The child's name, as it was spawned. */
@@ -74,17 +93,27 @@ public final class Child {
         return spec.transport;
     }
 
-    /** Whether it has started and not yet ended. */
+    /** Where it runs. */
+    public Link.In in() {
+        return spec.in;
+    }
+
+    /** Whether it has started and not yet ended for good. */
     public boolean running() {
         return running.isDone() && !exited.isDone();
     }
 
-    /** Completed with its exit status when it has ended. */
+    /** Completed with its exit status when it has ended for good. */
     public CompletionStage<Integer> exited() {
         return exited;
     }
 
-    /** The child's host once it is built, for tests: null before. */
+    /** The process ids of a child process, one for each time it was started, the first first: empty in the JVM. */
+    public List<Long> pids() {
+        return List.copyOf(pids);
+    }
+
+    /** The child's host once it is built, for tests: null before, and always for a child process. */
     HeadlessHost host() {
         return child;
     }
@@ -118,7 +147,19 @@ public final class Child {
                 state(LinkState.DISCONNECTED);      // ignored once lost
             }
         });
-        thread = Thread.ofPlatform().name("vexel-runtime-" + spec.name).start(this::run);
+        if (spec.in == Link.In.CHILD_PROCESS) {
+            parentBridge.inbound(ChildReady.TOPIC, Link.READY);
+            parentBridge.outbound(CloseChild.TOPIC, Link.CLOSE);
+            parent.bus().subscribe(ChildReady.TOPIC, r -> {
+                if (r.runtime().equals(spec.name)) {
+                    ready.complete(null);
+                    running.complete(null);
+                }
+            });
+            launch();
+        } else {
+            thread = Thread.ofPlatform().name("vexel-runtime-" + spec.name).start(this::run);
+        }
         try {
             CompletableFuture.anyOf(running.thenCombine(connected, (a, b) -> null), exited)
                     .get(Link.START_BOUND.toMillis(), TimeUnit.MILLISECONDS);
@@ -132,16 +173,23 @@ public final class Child {
             Thread.currentThread().interrupt();
             notStarted("was interrupted while starting");
             return;
+        } finally {
+            starting = false;
         }
         if (exited.isDone()) {
             notStarted("ended while starting, with status " + exited.join());
             return;
         }
-        LOG.info("{} spawned {} over {}", parent.info().name(), spec.name, spec.transport);
+        LOG.info("{} spawned {} {} over {}", parent.info().name(), spec.name,
+                spec.in == Link.In.CHILD_PROCESS ? "as process " + process.pid() : "in its JVM", spec.transport);
     }
 
     /** A required child that did not start fails the parent's {@code started}; another is only reported. */
     private void notStarted(String why) {
+        Process p = process;
+        if (p != null && p.isAlive()) {
+            p.destroyForcibly();
+        }
         String said = parent.info().name() + "'s child " + spec.name + " " + why;
         if (spec.required) {
             throw new IllegalStateException(said);
@@ -149,7 +197,7 @@ public final class Child {
         LOG.warn("{}; it is not required, so {} goes on", said, parent.info().name());
     }
 
-    // ---- the child's own thread -----------------------------------------------------------------------------------
+    // ---- in the JVM: the child's own thread -----------------------------------------------------------------------
 
     private void run() {
         int status;
@@ -196,10 +244,129 @@ public final class Child {
         childBridge = b;
     }
 
+    // ---- a child process ------------------------------------------------------------------------------------------
+
+    /** Start the child process: this binary, as the child's runtime, given the link's address. */
+    private void launch() {
+        CompletableFuture<Void> now = new CompletableFuture<>();
+        ready = now;
+        incarnation++;
+        List<String> command = command();
+        command.add(Headless.RUNTIME + spec.name);
+        command.addAll(List.of(spec.args));
+        ProcessBuilder builder = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.INHERIT);
+        builder.environment().put(Link.ADDRESS, address());
+        String main = mainClass();
+        if (main != null) {
+            builder.environment().put(Link.MAIN, main);
+        }
+        Process p;
+        try {
+            p = builder.start();
+        } catch (IOException e) {
+            LOG.error("{}'s child {} could not be launched as {}: {}", parent.info().name(), spec.name, command,
+                    e.toString());
+            processEnded(null, Headless.START_FAILED);
+            return;
+        }
+        process = p;
+        pids.add(p.pid());
+        relay(p.getInputStream(), System.out);
+        relay(p.getErrorStream(), System.err);
+        p.onExit().thenAccept(done -> processEnded(done, done.exitValue()));
+    }
+
+    /** One run of the child process has ended: start it again if its spawn says so, or it has ended for good. */
+    private void processEnded(Process p, int status) {
+        if (p != null && p != process) {
+            return;
+        }
+        boolean byParent = parentClosing;
+        boolean wasReady = ready.isDone();
+        if (!byParent && !starting && restartsLeft > 0 && (status != 0 || !wasReady)) {
+            restartsLeft--;
+            parent.bus().publish(ChildExited.TOPIC, new ChildExited(id(), spec.name, status, false));
+            long wait = Math.min(BACKOFF.toMillis() << (spec.restarts - restartsLeft - 1), BACKOFF_MAX.toMillis());
+            LOG.warn("{}'s child {} ended with status {}; starting it again in {} ms, {} restart(s) left",
+                    parent.info().name(), spec.name, status, wait, restartsLeft);
+            Thread.ofVirtual().name("vexel-restart-" + spec.name).start(() -> {
+                try {
+                    Thread.sleep(wait);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                if (parentClosing) {
+                    ended(status);
+                } else {
+                    launch();
+                }
+            });
+            return;
+        }
+        ended(status);
+    }
+
+    /**
+     * The child's output, line by line, through the parent's own stream, each line marked with the child's name: not
+     * the parent's file handles inherited, which whatever reads the parent's output (a test runner, a supervisor) may
+     * use for itself.
+     */
+    private void relay(java.io.InputStream from, java.io.PrintStream to) {
+        Thread.ofVirtual().name("vexel-output-" + spec.name).start(() -> {
+            try (var lines = new java.io.BufferedReader(new java.io.InputStreamReader(from,
+                    java.nio.charset.StandardCharsets.UTF_8))) {
+                for (String line; (line = lines.readLine()) != null; ) {
+                    to.println("[" + spec.name + "] " + line);
+                }
+            } catch (IOException e) {
+                // the process is gone
+            }
+        });
+    }
+
+    private String id() {
+        return spec.name + "#" + run + "." + incarnation;
+    }
+
+    /** The binary itself, before {@code --runtime}: a native image runs itself; a JVM, its java with its class path. */
+    private List<String> command() {
+        if (spec.command != null) {
+            return new ArrayList<>(spec.command);
+        }
+        if ("runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"))) {
+            return new ArrayList<>(List.of(ProcessHandle.current().info().command().orElseThrow(
+                    () -> new IllegalStateException("this native image cannot tell its own path, to start "
+                            + spec.name + " from"))));
+        }
+        String main = mainClass();
+        if (main == null) {
+            throw new IllegalStateException(spec.name + " runs as a child process on a JVM, and names no entry class"
+                    + " to launch it from: entry(...)");
+        }
+        return new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
+                System.getProperty("java.class.path"), main));
+    }
+
+    /** The entry class this JVM's tree of runtimes is launched from: the one this process was, or the spawn's. */
+    private String mainClass() {
+        String inherited = System.getenv(Link.MAIN);
+        return inherited != null && !inherited.isBlank() ? inherited : spec.entry;
+    }
+
+    private String address() {
+        return switch (spec.transport) {
+            case UDS -> "uds:" + socket;
+            case TCP -> "tcp:" + InetAddress.getLoopbackAddress().getHostAddress() + ":" + tcp.boundPort();
+            case LOCAL -> throw new IllegalStateException("the in-VM transport has no address outside the JVM");
+        };
+    }
+
+    // ---- the end --------------------------------------------------------------------------------------------------
+
     private void ended(int status) {
         boolean byParent = parentClosing;
         state(LinkState.LOST);
-        parent.bus().publish(ChildExited.TOPIC, new ChildExited(spec.name + "#" + run, spec.name, status, byParent));
+        parent.bus().publish(ChildExited.TOPIC, new ChildExited(id(), spec.name, status, byParent));
         if (parentBridge != null) {
             parentBridge.close();
         }
@@ -215,7 +382,7 @@ public final class Child {
         }
         boolean wasRunning = running.isDone();
         exited.complete(status);
-        if (byParent || !wasRunning) {
+        if (byParent || !wasRunning || starting) {
             return;     // the parent's close, or a start that failed: the parent's started said so already
         }
         String said = spec.name + " ended with status " + status;
@@ -232,6 +399,15 @@ public final class Child {
     /** First in the parent's close: the child closes in order, and the parent waits for it within its bound. */
     private void closeWithParent() {
         parentClosing = true;
+        if (spec.in == Link.In.CHILD_PROCESS) {
+            closeProcess();
+        } else {
+            closeThread();
+        }
+        parent.daemons().settle(SETTLE_BOUND);     // its last state heard before the parent's daemons are superseded
+    }
+
+    private void closeThread() {
         HeadlessHost c = child;
         if (c != null) {
             c.stop();
@@ -249,11 +425,48 @@ public final class Child {
         if (t.isAlive()) {
             LOG.error("{}'s child {} did not close within {} ms", parent.info().name(), spec.name, bound.toMillis());
         }
-        parent.daemons().settle(SETTLE_BOUND);     // its last state heard before the parent's daemons are superseded
+    }
+
+    /** Ask the child process to close over its link, wait for it, and end it if it does not. */
+    private void closeProcess() {
+        Process p = process;
+        if (p != null && p.isAlive()) {
+            parent.bus().publish(CloseChild.TOPIC, new CloseChild(spec.name));
+            if (!waitFor(p, CLOSE_BOUND)) {
+                LOG.error("{}'s child {} did not close within {} ms; ending it", parent.info().name(), spec.name,
+                        CLOSE_BOUND.toMillis());
+                p.destroy();
+                if (!waitFor(p, Duration.ofSeconds(2))) {
+                    p.destroyForcibly();
+                    waitFor(p, Duration.ofSeconds(2));
+                }
+            }
+        }
+        try {
+            exited.get(SETTLE_BOUND.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException | ExecutionException e) {
+            LOG.warn("{}'s child {} was not reported ended", parent.info().name(), spec.name);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static boolean waitFor(Process p, Duration bound) {
+        try {
+            return p.waitFor(bound.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     /** How long the parent's close waits for its daemons to hear a closed child's last messages. */
     private static final Duration SETTLE_BOUND = Duration.ofSeconds(2);
+
+    /** For tests: drop the link as a parent that died would, without asking the child to close. */
+    void dropLink() {
+        server.close();
+    }
 
     // ---- the wire -------------------------------------------------------------------------------------------------
 
@@ -272,17 +485,6 @@ public final class Child {
     /** Whether {@code lost} has been published. */
     private boolean lost;
 
-    private MessageRegistry registry() {
-        MessageRegistry registry = new ArrayMessageRegistry();
-        for (Link.Carried<?> c : spec.down) {
-            registry.register(c.type());
-        }
-        for (Link.Carried<?> c : spec.up) {
-            registry.register(c.type());
-        }
-        return registry;
-    }
-
     private String endpoint() {
         return "vexel-link-" + parent.info().name() + "-" + spec.name + "-" + run;
     }
@@ -290,7 +492,7 @@ public final class Child {
     private Conduit serverConduit() {
         String name = parent.info().name();
         return switch (spec.transport) {
-            case LOCAL -> ElektroLocal.server(name, endpoint(), registry());
+            case LOCAL -> ElektroLocal.server(name, endpoint(), spec.registry());
             case UDS -> {
                 socket = Path.of(System.getProperty("java.io.tmpdir"),
                         "vexel-" + ProcessHandle.current().pid() + "-" + run + ".sock");
@@ -299,21 +501,21 @@ public final class Child {
                 } catch (IOException e) {
                     throw new IllegalStateException("cannot clear " + socket + " for " + spec.name + "'s link", e);
                 }
-                yield ElektroUds.server(name, socket, registry());
+                yield ElektroUds.server(name, socket, spec.registry());
             }
             case TCP -> {
                 tcp = TcpTransport.listening(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
-                yield new DefaultConduit(name, tcp, registry());
+                yield new DefaultConduit(name, tcp, spec.registry());
             }
         };
     }
 
     private Conduit clientConduit() {
         return switch (spec.transport) {
-            case LOCAL -> ElektroLocal.client(spec.name, endpoint(), registry());
-            case UDS -> ElektroUds.client(spec.name, socket, registry());
+            case LOCAL -> ElektroLocal.client(spec.name, endpoint(), spec.registry());
+            case UDS -> ElektroUds.client(spec.name, socket, spec.registry());
             case TCP -> ElektroTcp.client(spec.name, InetAddress.getLoopbackAddress().getHostAddress(),
-                    tcp.boundPort(), registry());
+                    tcp.boundPort(), spec.registry());
         };
     }
 
@@ -327,6 +529,6 @@ public final class Child {
 
     @Override
     public String toString() {
-        return "child " + spec.name + " of " + parent.info().name() + " over " + spec.transport;
+        return "child " + spec.name + " of " + parent.info().name() + " " + spec.in + " over " + spec.transport;
     }
 }

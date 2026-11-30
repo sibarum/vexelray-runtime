@@ -378,6 +378,18 @@ final class Network {
                 error(s.where(), "two spawns are named '" + s.name() + "'. A link has a name of its own, in its"
                         + " thread and its LinkState: give one of them @Spawn(name = ...)");
             }
+            if (s.childProcess() && s.over().equals("LOCAL")) {
+                error(s.where(), who + " runs as a child process, and the in-VM transport does not leave the JVM:"
+                        + " over = UDS or over = TCP");
+            }
+            if (!s.childProcess() && s.restarts() > 0) {
+                error(s.where(), who + " runs in its parent's JVM and asks for " + s.restarts() + " restart(s). An"
+                        + " in-JVM runtime fails with its parent and is not restarted (clean-slate plan Q14): run it"
+                        + " in = CHILD_PROCESS, or leave restarts at 0");
+            }
+            if (s.restarts() < 0) {
+                error(s.where(), who + " asks for " + s.restarts() + " restarts; a count of restarts is 0 or more");
+            }
             Surface child = s.surface();
             List<Type> down = own.carried(child);
             List<Type> up = child.carried(own);

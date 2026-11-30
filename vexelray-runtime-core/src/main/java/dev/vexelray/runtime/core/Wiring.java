@@ -45,6 +45,21 @@ public abstract class Wiring {
         return null;
     }
 
+    /**
+     * The runtime this binary runs when launched with {@code --runtime=<name>} (clean-slate plan Q13, ruled 2026-11-29):
+     * this one by its own name, or a runtime it spawns, followed as far as those spawn in turn; {@code null} when it
+     * cannot be that runtime. A generated wiring that spawns overrides it, so one binary holds every runtime it may
+     * become, and a parent starts a child process from its own executable.
+     */
+    public Wiring runtime(String name) {
+        return info().name().equals(name) ? this : null;
+    }
+
+    /** The names {@link #runtime} answers to, this runtime's first: what a usage error lists. */
+    public java.util.List<String> runtimes() {
+        return java.util.List.of(info().name());
+    }
+
     /** A fresh wiring of the same runtime, for a replay or a spawn to build its parts again from; null for none. */
     public Wiring again() {
         return null;

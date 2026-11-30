@@ -55,10 +55,24 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
      * @param codecs   each payload of the child's surface by the expression naming its intrabuf codec; one with none is
      *                 not an intrabuf record
      * @param where    the {@code @Spawn}
+     * @param in       where it runs, as {@code -link}'s {@code Link.In} names it: {@code SAME_PROCESS} or
+     *                 {@code CHILD_PROCESS}
+     * @param restarts how many times a child process that fails is started again
      */
     public record Spawn(String name, Type entry, String wiring, boolean required, String over, Surface surface,
-                        Map<Type, String> codecs, Where where) {
+                        Map<Type, String> codecs, Where where, String in, int restarts) {
+
+        public static final String SAME_PROCESS = "SAME_PROCESS";
+        public static final String CHILD_PROCESS = "CHILD_PROCESS";
+
+        /** In the parent's JVM, not restarted. */
+        public Spawn(String name, Type entry, String wiring, boolean required, String over, Surface surface,
+                     Map<Type, String> codecs, Where where) {
+            this(name, entry, wiring, required, over, surface, codecs, where, SAME_PROCESS, 0);
+        }
+
         public Spawn {
+            Objects.requireNonNull(in, "in");
             Objects.requireNonNull(name, "name");
             Objects.requireNonNull(entry, "entry");
             Objects.requireNonNull(wiring, "wiring");
@@ -72,6 +86,15 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         public static Spawn of(Type entry, String wiring, Surface surface, Map<Type, String> codecs) {
             return new Spawn(surface.runtime(), entry, wiring, true, "LOCAL", surface, codecs,
                     Where.named("@Spawn(" + entry.simple() + ")"));
+        }
+
+        /** This spawn, run as a child process over {@code over}, restarted up to {@code restarts} times. */
+        public Spawn asProcess(String over, int restarts) {
+            return new Spawn(name, entry, wiring, required, over, surface, codecs, where, CHILD_PROCESS, restarts);
+        }
+
+        public boolean childProcess() {
+            return in.equals(CHILD_PROCESS);
         }
     }
 

@@ -679,9 +679,13 @@ final class Reader {
                     Set.of(child.getQualifiedName().toString())));
             String name = string(spawn, "name");
             Object over = value(spawn, "over");
+            Object in = value(spawn, "in");
+            Object restarts = value(spawn, "restarts");
             model.spawn(new Model.Spawn(name.isEmpty() ? read.runtime() : name, type(child.asType()), wiringName,
                     !Boolean.FALSE.equals(value(spawn, "required")),
-                    over == null ? "LOCAL" : over.toString(), read, codecs, where(entry, simple(entry))));
+                    over == null ? "LOCAL" : over.toString(), read, codecs, where(entry, simple(entry)),
+                    in == null ? Model.Spawn.SAME_PROCESS : in.toString(),
+                    restarts instanceof Integer n ? n : 0));
         }
     }
 

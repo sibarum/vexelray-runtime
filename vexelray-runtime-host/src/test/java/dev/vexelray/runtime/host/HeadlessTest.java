@@ -203,4 +203,56 @@ final class HeadlessTest {
         };
         assertEquals(Headless.USAGE, Headless.host().launch(wiring, new String[]{"--verbse"}));
     }
+
+    /** A runtime that says it ran, and knows the one it may become: what a spawning wiring's dispatch is. */
+    static final class Named extends Wiring {
+        final String name;
+        final List<String> ran;
+        final Named other;
+
+        Named(String name, List<String> ran, Named other) {
+            this.name = name;
+            this.ran = ran;
+            this.other = other;
+        }
+
+        @Override
+        public RuntimeInfo info() {
+            return new RuntimeInfo(name, Set.of(name + ".greeting"));
+        }
+
+        @Override
+        public Wiring runtime(String name) {
+            Wiring own = super.runtime(name);
+            return own != null || other == null ? own : other.runtime(name);
+        }
+
+        @Override
+        public List<String> runtimes() {
+            List<String> all = new ArrayList<>(super.runtimes());
+            if (other != null) {
+                all.addAll(other.runtimes());
+            }
+            return all;
+        }
+
+        @Override
+        public void run(Host host) {
+            ran.add(name + " " + host.setting(name + ".greeting", "-"));
+        }
+    }
+
+    /** {@code --runtime=<name>} runs the runtime of that name, with the rest of the command line its own. */
+    @Test
+    void theRuntimeFlagPicksWhichRuntimeOfTheBinaryRuns() {
+        List<String> ran = new ArrayList<>();
+        Named parent = new Named("parent", ran, new Named("worker", ran, null));
+        Headless run = Headless.host().spawned().at(Headless.Point.RUNNING, HeadlessHost::stop);
+        assertEquals(0, run.launch(parent, new String[]{"--runtime=worker", "--worker.greeting=hi"}));
+        assertEquals(0, Headless.host().spawned().at(Headless.Point.RUNNING, HeadlessHost::stop)
+                .launch(parent, new String[0]));
+        assertEquals(List.of("worker hi", "parent -"), ran);
+        assertEquals(Headless.USAGE, Headless.host().spawned().launch(parent, new String[]{"--runtime=shard"}));
+        assertEquals(List.of("parent", "worker"), parent.runtimes());
+    }
 }

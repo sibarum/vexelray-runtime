@@ -25,7 +25,11 @@ import java.lang.annotation.Target;
  * crosses, the runtime's own topics never cross, and a link does not relay. The processor refuses a state written on
  * both sides and a topic that would cross both ways, and says what each link carries as a note.
  *
- * <p><b>Draft spelling</b>: {@code in} (a child process, R5b) and a restart policy are not here yet.
+ * <p><b>Where it runs</b> (Q12): {@link #in()}, in the parent's JVM by default, or as a process of its own, started
+ * from the parent's own executable with {@code --runtime=<name>} (Q13), which may be restarted on failure
+ * ({@link #restarts()}). A child process whose parent ends without asking closes by itself.
+ *
+ * <p><b>Draft spellings</b>: {@code in}, {@code restarts}.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.CLASS)
@@ -47,6 +51,18 @@ public @interface Spawn {
 
     /** The transport between the two: in-VM by default; {@code uds} and {@code tcp} work in one JVM too. */
     Over over() default Over.LOCAL;
+
+    /** Where the child runs: in the parent's JVM, or as a process of its own over {@code UDS} or {@code TCP}. */
+    In in() default In.SAME_PROCESS;
+
+    /**
+     * How many times a child process that fails while running is started again, after a backoff that doubles; 0, the
+     * default, never. An in-JVM child is not restarted (Q14): it fails with its parent.
+     */
+    int restarts() default 0;
+
+    /** Where a child runs (Q12). */
+    enum In { SAME_PROCESS, CHILD_PROCESS }
 
     /** A transport, as {@code -link} names it. */
     enum Over { LOCAL, UDS, TCP }

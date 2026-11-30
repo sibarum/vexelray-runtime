@@ -31,6 +31,8 @@ import java.util.function.IntConsumer;
  * <h2>The run</h2>
  *
  * <ol>
+ *   <li>{@code --runtime=<name>}, if given, picks which runtime of the binary runs ({@link Wiring#runtime}); an
+ *       unknown name prints the binary's runtimes and exits with {@link #USAGE}.</li>
  *   <li>The command line is parsed against the runtime's {@code @Setting} keys; a mistake prints the usage and exits
  *       with {@link #USAGE}.</li>
  *   <li>The fault policy is installed, before anything can publish.</li>
@@ -162,6 +164,32 @@ public final class Headless {
      * exit status. Does not exit the process.
      */
     public int launch(Wiring wiring, String[] args) {
+        String[] rest = args;
+        for (int i = 0; i < args.length; i++) {
+            if (args[i].startsWith(RUNTIME)) {
+                String name = args[i].substring(RUNTIME.length());
+                Wiring chosen = wiring.runtime(name);
+                if (chosen == null) {
+                    System.err.println("no runtime '" + name + "' in this binary; it runs " + wiring.runtimes());
+                    return USAGE;
+                }
+                wiring = chosen;
+                List<String> others = new ArrayList<>(List.of(args));
+                others.remove(i);
+                rest = others.toArray(String[]::new);
+                break;
+            }
+        }
+        return launchChosen(wiring, rest);
+    }
+
+    /**
+     * The flag that picks which runtime of the binary runs (clean-slate plan Q13): {@code --runtime=shard}. Without it,
+     * the binary runs the runtime it was launched with; with it, the one {@link Wiring#runtime} answers for the name.
+     */
+    public static final String RUNTIME = "--runtime=";
+
+    private int launchChosen(Wiring wiring, String[] args) {
         RuntimeInfo info = wiring.info();
         Launch launch;
         try {

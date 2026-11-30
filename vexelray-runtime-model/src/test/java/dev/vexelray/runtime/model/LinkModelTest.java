@@ -137,6 +137,20 @@ final class LinkModelTest {
                 + " and send it on"), notes(out).toString());
     }
 
+    /** A child process runs over a socket, and only a child process is restarted (Q12, Q14). */
+    @Test
+    void aChildProcessLeavesTheJvmAndOnlyItIsRestarted() {
+        Model.Spawn worker = worker(List.of(PONG), List.of(PING));
+        error(parent().part(asker()).spawn(worker.asProcess("LOCAL", 0)).build().check(),
+                "@Spawn worker runs as a child process, and the in-VM transport does not leave the JVM");
+        Model.Spawn inJvm = new Model.Spawn("worker", WORKER, "app.worker.WorkerWiring", true, "LOCAL",
+                worker.surface(), CODECS, Where.named("@Spawn(Worker)"), Model.Spawn.SAME_PROCESS, 2);
+        error(parent().part(asker()).spawn(inJvm).build().check(),
+                "runs in its parent's JVM and asks for 2 restart(s)");
+        Model.Outcome fine = parent().part(asker()).spawn(worker.asProcess("UDS", 3)).build().check();
+        assertFalse(fine.failed(), fine.problems().toString());
+    }
+
     /** A job's reply the child hears, and a read the child writes, count as heard and written here. */
     @Test
     void whatTheChildHearsOrWritesCountsHere() {

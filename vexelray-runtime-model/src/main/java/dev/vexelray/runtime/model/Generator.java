@@ -24,9 +24,11 @@ import java.util.Set;
  * throughout, because two parts from two packages can share a simple name.
  *
  * <p>The class is public and carries {@code @Surface}, what its parts send and hear, so a parent compiled elsewhere can
- * spawn it and work out what the link carries (clean-slate plan Q7). Each {@code @Spawn} becomes a {@code Link.child}
- * call at the start of the first phase, listing each topic the link carries with its intrabuf codec. Its start is the
- * first started hook, so the parent's own started hooks run with the child up and the link connected.
+ * spawn it and work out what the link carries (clean-slate plan Q7). Each {@code @Spawn} becomes a link factory
+ * ({@code link0()}: {@code Link.child}, where it runs, each topic the link carries with its intrabuf codec), spawned at
+ * the start of the first phase, so its start is the first started hook and the parent's own run with the child up; and
+ * {@code runtime(name)} and {@code runtimes()} answer for each child, so the binary runs it with {@code --runtime}
+ * (Q13), as a child process does.
  *
  * <p><b>What it does not write yet</b>, each refused by name rather than written half: a destination (its open, write
  * and close are not on the model), a view (no profile here drives one), and a source
@@ -105,7 +107,7 @@ public final class Generator {
     // Taken by the class itself: a field named like a phase method's parameter or local would shadow it, and an accessor
     // named like one of Wiring's methods taking nothing would override it. A phase method only overloads an accessor.
     private final Set<String> names = new HashSet<>(List.of("INFO", "host", "mode", "info", "again", "topics",
-            "busGraph"));
+            "busGraph", "runtime", "runtimes"));
 
     private Generator(Model model, Plan plan, Target target) {
         this.model = model;
@@ -263,6 +265,9 @@ public final class Generator {
 
         src.append("\n    @Override\n    public ").append(target.wiringBase()).append(" again() {\n        return new ")
                 .append(target.simpleName()).append("();\n    }\n");
+        if (!model.spawns().isEmpty()) {
+            links(src);
+        }
 
         // What was built, readable by whoever holds the wiring: typed and checked by javac, so nothing looks anything up.
         declared.clear();
@@ -324,18 +329,51 @@ public final class Generator {
         return out.append(")\n").toString();
     }
 
-    /** Each {@code @Spawn}: the child linked, with what the link carries each way, started in the parent's started. */
+    /** Each {@code @Spawn}, declared in the parent: its factory's link spawned in this host. */
     private void spawns(StringBuilder src) {
+        for (int i = 0; i < model.spawns().size(); i++) {
+            src.append("        link").append(i).append("().spawn(host);\n");
+        }
+    }
+
+    /**
+     * Each {@code @Spawn}'s link, described once ({@code link0()}, ...): what the parent spawns, and what this binary
+     * runs as for {@code --runtime=<name>} in a child process (Q13), with {@code runtime} and {@code runtimes}.
+     */
+    private void links(StringBuilder src) {
         Surface own = Surface.of(target.runtimeName(), model);
-        for (Model.Spawn s : model.spawns()) {
-            src.append("        ").append(LINK).append(".child(host, ").append(literal(s.name())).append(", new ")
-                    .append(s.wiring()).append("())\n")
-                    .append("                .over(").append(LINK).append(".Transport.").append(s.over()).append(")\n")
-                    .append("                .required(").append(s.required()).append(")\n");
+        String entry = target.wiringClass().endsWith("Wiring")
+                ? target.wiringClass().substring(0, target.wiringClass().length() - "Wiring".length())
+                : target.wiringClass();
+        StringBuilder all = new StringBuilder();
+        for (int i = 0; i < model.spawns().size(); i++) {
+            Model.Spawn s = model.spawns().get(i);
+            all.append(i == 0 ? "" : ", ").append("link").append(i).append("()");
+            src.append("\n    /** The link to {@code ").append(s.name()).append("}: what it carries each way. */\n")
+                    .append("    private static ").append(LINK).append(".Spawn link").append(i).append("() {\n")
+                    .append("        return ").append(LINK).append(".child(").append(literal(s.name()))
+                    .append(", new ").append(s.wiring()).append("())\n")
+                    .append("                .over(").append(LINK).append(".Transport.").append(s.over()).append(")\n");
+            if (s.childProcess()) {
+                src.append("                .in(").append(LINK).append(".In.CHILD_PROCESS)\n")
+                        .append("                .entry(").append(literal(entry)).append(")\n");
+            }
+            src.append("                .required(").append(s.required()).append(")\n");
+            if (s.restarts() > 0) {
+                src.append("                .restartOnFailure(").append(s.restarts()).append(")\n");
+            }
             carried(src, "down", own.carried(s.surface()), s);
             carried(src, "up", s.surface().carried(own), s);
-            src.append("                .spawn();\n");
+            src.setLength(src.length() - 1);
+            src.append(";\n    }\n");
         }
+        src.append("\n    @Override\n    public ").append(target.wiringBase()).append(" runtime(String name) {\n")
+                .append("        ").append(target.wiringBase()).append(" own = super.runtime(name);\n")
+                .append("        return own != null ? own : ").append(LINK).append(".runtime(name, ").append(all)
+                .append(");\n    }\n")
+                .append("\n    @Override\n    public java.util.List<String> runtimes() {\n")
+                .append("        return ").append(LINK).append(".runtimes(super.runtimes(), ").append(all)
+                .append(");\n    }\n");
     }
 
     private void carried(StringBuilder src, String way, List<Type> topics, Model.Spawn s) {

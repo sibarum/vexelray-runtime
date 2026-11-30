@@ -79,7 +79,8 @@ final class SpawnTest {
                 }
                 @Subscribe
                 public void ping(Ping ping) {
-                    pongs.send(new Pong(ping.id(), ping.n() * 10, Thread.currentThread().getName()));
+                    pongs.send(new Pong(ping.id(), ping.n() * 10,
+                            Thread.currentThread().getName() + "@" + ProcessHandle.current().pid()));
                     beats.send(new Beat(ping.id()));
                 }
                 @Subscribe
@@ -119,6 +120,7 @@ final class SpawnTest {
                 @Subscribe
                 public void pong(Pong pong) {
                     dev.vexelray.runtime.link.Heard.say("pong " + pong.n() + " on " + pong.thread());
+                    System.out.println("pong " + pong.n() + " on " + pong.thread());
                     beats.send(new Beat("parent-" + pong.id()));
                 }
                 @Subscribe
@@ -168,14 +170,18 @@ final class SpawnTest {
         assertTrue(parent.notes().stream().anyMatch(n -> n.getMessage(null)
                 .equals("@Spawn worker carries down Ping, and up Pong")), parent.toString());
         String wiring = parent.generated("app/ParentWiring.java");
+        assertTrue(wiring.contains("        link0().spawn(host);\n"), wiring);
         assertTrue(wiring.contains("""
-                        dev.vexelray.runtime.link.Link.child(host, "worker", new app.worker.WorkerWiring())
+                    private static dev.vexelray.runtime.link.Link.Spawn link0() {
+                        return dev.vexelray.runtime.link.Link.child("worker", new app.worker.WorkerWiring())
                                 .over(dev.vexelray.runtime.link.Link.Transport.LOCAL)
                                 .required(true)
                                 .down(app.wire.Ping.TOPIC, app.wire.PingIntrabuf.CODEC)
-                                .up(app.wire.Pong.TOPIC, app.wire.PongIntrabuf.CODEC)
-                                .spawn();
+                                .up(app.wire.Pong.TOPIC, app.wire.PongIntrabuf.CODEC);
+                    }
                 """), wiring);
+        assertTrue(wiring.contains("return own != null ? own : dev.vexelray.runtime.link.Link.runtime(name, link0());"),
+                wiring);
         assertTrue(wiring.contains("spawns = {\n                app.worker.Worker.class}"), wiring);
     }
 
@@ -208,8 +214,9 @@ final class SpawnTest {
                     (line.startsWith("pong") ? pongs : beats).add(line);
                 }
             }
-            assertEquals(List.of("pong 10 on vexel-daemon-answerer", "pong 20 on vexel-daemon-answerer",
-                    "pong 30 on vexel-daemon-answerer"), pongs, "answered across the link, in order, on the child");
+            String on = " on vexel-daemon-answerer@" + ProcessHandle.current().pid();
+            assertEquals(List.of("pong 10" + on, "pong 20" + on, "pong 30" + on), pongs,
+                    "answered across the link, in order, on the child, in this JVM");
             assertEquals(3, beats.stream().filter(t -> t.startsWith("worker beat p")).count(), beats.toString());
             assertEquals(3, beats.stream().filter(t -> t.startsWith("parent beat parent-")).count(),
                     "a @Local topic stays in its runtime: " + beats);
@@ -223,6 +230,84 @@ final class SpawnTest {
         Compiled child = child();
         Compiled parent = parent(child, ASKER, PARENT.replace("app.worker.Worker.class", "app.worker.Answerer.class"));
         parent.errorAt("names a class that is not a runtime's entry", "public final class Parent");
+    }
+
+    /** The parent as an application: its own main, spawning its worker as a process of its own. */
+    static final String PARENT_PROCESS = """
+            package app;
+            import dev.vexelray.runtime.api.*;
+            @VexelRuntime(name = "parent")
+            @Spawn(runtime = app.worker.Worker.class, in = Spawn.In.CHILD_PROCESS, over = Spawn.Over.UDS, restarts = 1)
+            public final class Parent {
+                public static void main(String[] args) {
+                    dev.vexelray.runtime.host.Headless.run(new ParentWiring(), args);
+                }
+            }
+            """;
+
+    /**
+     * The generated parent run as an application, from its own main: it starts its worker from its own binary with
+     * {@code --runtime=worker}, the two talk across processes, and when the parent is killed without a close, its
+     * worker, losing its link, closes by itself.
+     */
+    @Test
+    void aGeneratedParentRunsItsChildAsAProcessFromItsOwnBinary() throws Exception {
+        Compiled child = child();
+        Compiled parent = parent(child, ASKER, PARENT_PROCESS);
+        assertTrue(parent.ok(), parent.toString());
+        String wiring = parent.generated("app/ParentWiring.java");
+        assertTrue(wiring.contains(".in(dev.vexelray.runtime.link.Link.In.CHILD_PROCESS)\n"
+                + "                .entry(\"app.Parent\")\n"), wiring);
+        assertTrue(wiring.contains(".restartOnFailure(1)\n"), wiring);
+
+        String cp = System.getProperty("java.class.path") + java.io.File.pathSeparator + parent.classes()
+                + java.io.File.pathSeparator + child.classes();
+        String javaExe = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+
+        Process unknown = new ProcessBuilder(javaExe, "-cp", cp, "app.Parent", "--runtime=shard")
+                .redirectErrorStream(true).start();
+        String said = new String(unknown.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(Headless.USAGE, unknown.waitFor());
+        assertTrue(said.contains("no runtime 'shard' in this binary; it runs [parent, worker]"), said);
+
+        Process app = new ProcessBuilder(javaExe, "-cp", cp, "app.Parent").redirectErrorStream(true).start();
+        java.util.concurrent.BlockingQueue<String> lines = new java.util.concurrent.LinkedBlockingQueue<>();
+        Thread.ofVirtual().start(() -> {
+            try (var in = new java.io.BufferedReader(new java.io.InputStreamReader(app.getInputStream(),
+                    java.nio.charset.StandardCharsets.UTF_8))) {
+                for (String line; (line = in.readLine()) != null; ) {
+                    lines.add(line);
+                }
+            } catch (java.io.IOException e) {
+                // the process is gone
+            }
+        });
+        try {
+            List<String> pongs = new ArrayList<>();
+            List<String> all = new ArrayList<>();
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            while (pongs.size() < 3 && System.nanoTime() < until) {
+                String line = lines.poll(100, TimeUnit.MILLISECONDS);
+                if (line != null) {
+                    all.add(line);
+                    if (line.startsWith("pong ")) {
+                        pongs.add(line);
+                    }
+                }
+            }
+            assertEquals(3, pongs.size(), String.join("\n", all));
+            long worker = Long.parseLong(pongs.get(0).substring(pongs.get(0).lastIndexOf('@') + 1));
+            assertTrue(worker != app.pid() && worker != ProcessHandle.current().pid(), pongs.toString());
+            assertEquals(List.of("pong 10 on vexel-daemon-answerer@" + worker, "pong 20 on vexel-daemon-answerer@"
+                    + worker, "pong 30 on vexel-daemon-answerer@" + worker), pongs, "answered in the worker's process");
+
+            app.destroyForcibly();      // no close: the worker only sees its link drop
+            assertTrue(app.waitFor(30, TimeUnit.SECONDS));
+            ProcessHandle w = ProcessHandle.of(worker).orElse(null);
+            assertTrue(w == null || w.onExit().get(30, TimeUnit.SECONDS) != null, "the worker closed by itself");
+        } finally {
+            app.destroyForcibly();
+        }
     }
 
     /** A child compiled without the runtime processor has no wiring, so no surface, for its parent to read. */

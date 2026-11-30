@@ -51,7 +51,7 @@ These are mechanical and are not repeated per file:
 | `Inboxes` | `-shell` | The `CloseRequested` addressing is cut until Q5. |
 | `Faults` | `-shell` | Public, with a public `install(RuntimeInfo)`, so any host installs it. |
 | `Host` | `-shell` `Shell` | The generic half: launch, info, bus, timer, senders, disposer, lanes, job lane, owed, `--logic`, inboxes, settings (`--key`, `-D`, then the overridable `stored(key)`, then the default). New: `lifecycle()`, `daemons()`, `start()`, `close()`'s ordered stages, `stages()` for a subclass's own. `startComponents()` keeps its name. New for bindings: `bindingGraph()`, a component's `bindings(...)`, and `start()` checking the graph first. New for links (R5a): `stop()`, `stop(status, why)`, `stopStatus()`, `closing(hook)`. |
-| `Wiring` | `-shell` | Two phases, `config(Host)` and `run(Host)`, for the headless profile; the window's members stay in the GUI's. |
+| `Wiring` | `-shell` | Two phases, `config(Host)` and `run(Host)`, for the headless profile; the window's members stay in the GUI's. New for R5b: `runtime(name)` and `runtimes()`, what `--runtime` picks from. |
 | `RuntimeInfo` | `-shell` `AppInfo` | `name`, `formerNames`, `settingKeys`; the window's title and size stay in `AppInfo`. |
 | `Diagnostics` | `vexelray` `vexelray-diagnostics` | `dropped`, `recorded`, `reset` only. |
 | *Not copied:* `Heard` | `-shell` | It is what `Frames` (the GUI's headless test runner) hands back; it belongs with `-testing`. |
