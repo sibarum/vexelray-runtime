@@ -497,6 +497,19 @@ final class RuntimeProcessorTest {
         spun.errorAt("every one runs back to back", "public final class A");
     }
 
+    /** Q20, item 5: an unkeyed state two daemons send is a race, reported at the second writer's class. */
+    @Test
+    void aStateTwoDaemonsSendIsReportedAtTheSecond() throws IOException {
+        String status = IMPORTS + "@sibarum.intrabuf.annotation.IntrabufMessage(name = \"app.Status\")\n"
+                + "public record Status(String text) {\n"
+                + "    public static final Topic<Status> TOPIC = Topic.state(Status.class);\n}\n";
+        String writer = "@Daemon\npublic final class %s {\n    public %s(Sender<Status> status) {}\n}\n";
+        Compiled c = compile(ENTRY, status, IMPORTS + writer.formatted("Journal", "Journal"),
+                IMPORTS + writer.formatted("Printer", "Printer"));
+        c.errorAt("Status is written by Journal (its own thread) and by Printer (its own thread)",
+                "public final class Printer");
+    }
+
     // --- the reader's own refusals ---------------------------------------------------------------------------------
 
     @Test

@@ -79,6 +79,7 @@ final class Network {
             }
         }
         loops();
+        conflicts();
     }
 
     private void duration(Part.Daemon d, String who, String what, String written, boolean zeroAllowed) {
@@ -137,6 +138,7 @@ final class Network {
                 Part.Daemon b = loop.get((i + 1) % loop.size());
                 chain.append(" -").append(via.get(a).get(b).simple()).append("-> ").append(b.name());
             }
+            chain.append(turn(loop));
             if (loop.stream().allMatch(d -> d.pace().backToBack())) {
                 error(start.where(), "Daemons answer each other in a loop, " + chain + ", and every one runs back to"
                         + " back (frame = \"0\"), so nothing paces the loop and it can spin their threads flat out:"
@@ -145,6 +147,125 @@ final class Network {
                 note(start.where(), "Daemons answer each other in a loop, " + chain + ". It is paced to their"
                         + " frames, and the watchdog reports a daemon found busy at every frame (clean-slate plan Q20)");
             }
+        }
+    }
+
+    /**
+     * What one turn of {@code loop} writes, for its note: each state a daemon of it publishes, by owning, deriving or
+     * sending it, with who does (Q20, item 5: "what kinds of updates happen during the loop"). Empty when it writes no
+     * state, only edges: then a turn changes nothing a reader keeps.
+     */
+    private String turn(List<Part.Daemon> loop) {
+        List<String> said = new ArrayList<>();
+        for (Part.Daemon d : loop) {
+            for (Type state : states(d)) {
+                said.add(state.simple() + " (" + d.name() + ")");
+            }
+        }
+        return said.isEmpty() ? "" : "; each turn writes " + String.join(", ", said);
+    }
+
+    /** The states {@code p} publishes: those it owns or derives, then those it is given a sender of, each once. */
+    private Set<Type> states(Part p) {
+        Set<Type> out = new LinkedHashSet<>();
+        for (Bound b : p.bound()) {
+            if (b.writes()) {
+                out.add(b.state());
+            }
+        }
+        for (Param param : p.params()) {
+            Type sent = param.sends();
+            Channel c = sent == null ? null : model.channel(sent);
+            if (c != null && c.state()) {
+                out.add(sent);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Where a part writes from, in words: a daemon its own thread, a component its lane (one delivery at a time, in
+     * order), a job its job lane, whose pool runs jobs side by side, and a recipe wherever its sender was handed to.
+     * Which writers share a thread is {@link #thread}'s, as the binding rules decide it.
+     */
+    private static String from(Part p) {
+        return switch (p) {
+            case Part.Daemon d -> "its own thread";
+            case Part.Component c -> "lane " + c.lane();
+            case Part.Job j -> "its job lane";
+            case Part.Provider r -> "wherever its sender is used";
+        };
+    }
+
+    /** Whether two parts can be in one build: one of them is in every mode, or they share one. */
+    private static boolean together(Part a, Part b) {
+        if (a.modes().isEmpty() || b.modes().isEmpty()) {
+            return true;
+        }
+        Set<String> both = new HashSet<>(a.modes());
+        both.retainAll(b.modes());
+        return !both.isEmpty();
+    }
+
+    /**
+     * Conflicting writes (Q20, item 5: "how they might conflict with others"): a state keeps the latest message sent
+     * on it, so one that parts on two threads write holds whichever arrived last, and which that is depends on timing,
+     * not on the program. The binding rules already refuse two writers of a bound state (bindings plan §4.1); this is
+     * the same rule for every state a part publishes, by binding it or by a sender.
+     *
+     * <ul>
+     *   <li>Unkeyed, it is refused at the second writer: its value is a race.</li>
+     *   <li>Keyed, it is a note: each writer may keep to keys of its own, which the declarations cannot show.</li>
+     * </ul>
+     * Two parts on one thread (two components on one lane) write in that thread's order, and parts that are never
+     * in one build (in modes that do not meet) never race, so neither is said.
+     */
+    private void conflicts() {
+        Map<Type, List<Part>> writers = new LinkedHashMap<>();
+        for (Part p : model.parts()) {
+            for (Type state : states(p)) {
+                writers.computeIfAbsent(state, k -> new ArrayList<>()).add(p);
+            }
+        }
+        for (Map.Entry<Type, List<Part>> e : writers.entrySet()) {
+            List<Part> ps = e.getValue();
+            for (int i = 1; i < ps.size(); i++) {
+                Part second = ps.get(i);
+                for (int j = 0; j < i; j++) {
+                    Part first = ps.get(j);
+                    if (!together(first, second) || bothBound(e.getKey(), first, second)
+                            || oneThread(first, second)) {
+                        continue;
+                    }
+                    race(e.getKey(), first, second);
+                    j = i;      // one report per later writer
+                }
+            }
+        }
+    }
+
+    /** Two components on one lane, which delivers one at a time, in order: the only writers that share a thread. */
+    private static boolean oneThread(Part a, Part b) {
+        return a instanceof Part.Component && b instanceof Part.Component && thread(a).equals(thread(b));
+    }
+
+    /** Both bind it as a writer: already refused by the binding rules, so not said twice. */
+    private static boolean bothBound(Type state, Part a, Part b) {
+        return a.bound().stream().anyMatch(x -> x.writes() && x.state().equals(state))
+                && b.bound().stream().anyMatch(x -> x.writes() && x.state().equals(state));
+    }
+
+    private void race(Type state, Part first, Part second) {
+        Channel c = model.channel(state);
+        String said = state.simple() + " is written by " + first.name() + " (" + from(first) + ") and by "
+                + second.name() + " (" + from(second) + "), and a state keeps the latest message sent on it";
+        if (c != null && c.keyed()) {
+            note(second.where(), said + ". It is keyed, so they do not conflict while each writes keys of its own;"
+                    + " a key both write holds whichever arrived last (clean-slate plan Q20)");
+        } else {
+            error(second.where(), said + ": which one it holds depends on which thread got there last, not on the"
+                    + " program. Keep one writer and have the other send it a message, or key the state so each"
+                    + " writes its own (clean-slate plan Q20)");
         }
     }
 

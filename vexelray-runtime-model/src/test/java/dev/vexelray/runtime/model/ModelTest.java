@@ -320,6 +320,84 @@ final class ModelTest {
         error(check.apply(List.of(a.paced(fast), b.paced(fast), c)), "every one runs back to back");
     }
 
+    /** Q20, item 5: a loop's note says what each turn writes, the states its daemons keep, and who writes each. */
+    @Test
+    void aLoopsNoteSaysWhatEachTurnWrites() {
+        Type ping = Type.of("app.Ping");
+        Type pong = Type.of("app.Pong");
+        Type tally = Type.of("app.Tally");
+        Part.Daemon a = daemon(Type.of("app.A"), List.of(Mailbox.of("ping", ping)), p("pong", sender(pong)),
+                p("tally", sender(tally)));
+        Part.Daemon b = daemon(Type.of("app.B"), List.of(Mailbox.of("pong", pong)), p("ping", sender(ping)));
+        Model.Outcome out = model().value(Value.wire(ping, false, true)).value(Value.wire(pong, false, true))
+                .value(Value.wire(tally, false, false)).channel(Channel.edge(ping, "app.Ping.TOPIC"))
+                .channel(Channel.edge(pong, "app.Pong.TOPIC")).channel(Channel.state(tally, "app.Tally.TOPIC"))
+                .part(a).part(b).build().check();
+        assertTrue(out.problems().stream().anyMatch(p -> p.message().startsWith("Daemons answer each other in a loop,"
+                + " A -Pong-> B -Ping-> A; each turn writes Tally (A). It is paced")), out.problems().toString());
+    }
+
+    static final Type STATUS = Type.of("app.Status");
+
+    /** Two writers of Status, as the test gives them, on a model where Status is a state, keyed or not. */
+    static Model.Outcome status(boolean keyed, Part... writers) {
+        Model.Builder m = model().value(Value.wire(STATUS, false, false))
+                .channel(new Channel(STATUS, "app.Status.TOPIC", true, Where.named("Status.TOPIC"), keyed));
+        for (Part w : writers) {
+            m.part(w);
+        }
+        return m.build().check();
+    }
+
+    static Part.Daemon statusDaemon(String name, Set<String> modes) {
+        return new Part.Daemon(Type.of("app." + name), false, List.of(p("status", sender(STATUS))), List.of(),
+                List.of(), List.of(), modes, Where.named(name));
+    }
+
+    /**
+     * Q20, item 5: a state keeps the latest message sent on it, so one written from two threads holds whichever got
+     * there last. Unkeyed, a race, refused at the second writer; keyed, a note, since each may keep to its own keys.
+     */
+    @Test
+    void aStateWrittenFromTwoThreadsIsARaceAndRefusedUnlessKeyed() {
+        Model.Outcome race = status(false, statusDaemon("Journal", Set.of()), statusDaemon("Printer", Set.of()));
+        Problem p = error(race, "Status is written by Journal (its own thread) and by Printer (its own thread), and a"
+                + " state keeps the latest message sent on it: which one it holds depends on which thread got there"
+                + " last");
+        assertEquals("Printer", p.where().name(), "said at the second writer");
+
+        Model.Outcome mixed = status(false, statusDaemon("Journal", Set.of()),
+                component(Type.of("app.Panel"), p("status", sender(STATUS))));
+        error(mixed, "Status is written by Journal (its own thread) and by Panel (lane " + Part.Component.DEFAULT_LANE
+                + ")");
+
+        Model.Outcome keyed = status(true, statusDaemon("Journal", Set.of()), statusDaemon("Printer", Set.of()));
+        assertFalse(keyed.failed(), keyed.problems().toString());
+        assertTrue(keyed.notes().stream().anyMatch(n -> n.message().contains("It is keyed, so they do not conflict"
+                + " while each writes keys of its own")), keyed.problems().toString());
+    }
+
+    /** One thread writes in its own order, and parts never in one build never race: neither is said. */
+    @Test
+    void writersOnOneLaneOrInModesThatNeverMeetDoNotRace() {
+        clean(status(false, component(Type.of("app.Panel"), p("status", sender(STATUS))),
+                component(Type.of("app.Gauge"), p("status", sender(STATUS)))));
+        clean(status(false, statusDaemon("Journal", Set.of("session")), statusDaemon("Printer", Set.of("fixed"))));
+        error(status(false, statusDaemon("Journal", Set.of("session")),
+                statusDaemon("Printer", Set.of("session", "fixed"))), "Status is written by Journal");
+    }
+
+    /** Two owners of a bound state are the binding rules' to refuse; it is said once, by them. */
+    @Test
+    void twoBoundWritersAreSaidOnceByTheBindingRules() {
+        Model.Outcome out = model().value(Value.wire(STATUS, false, false))
+                .channel(Channel.state(STATUS, "app.Status.TOPIC"))
+                .part(bindingDaemon(Type.of("app.Journal"), Bound.owns(STATUS)))
+                .part(bindingDaemon(Type.of("app.Printer"), Bound.owns(STATUS))).build().check();
+        assertEquals(1, out.errors().stream().filter(e -> e.message().contains("Status")).count(), out.toString());
+        error(out, "Status has two writers");
+    }
+
     @Test
     void aDaemonAnsweringItselfIsALoopOfOne() {
         Type tick = Type.of("app.Tick");
