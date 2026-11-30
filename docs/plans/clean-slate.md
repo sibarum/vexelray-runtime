@@ -1411,13 +1411,14 @@ the migration is designed against a finished API and not alongside one. What tha
   to javac. Since the generator takes a model (§2.10), the dependency facts are carried on the model, and Pontif's
   compiler, which has the whole program, can supply them more easily. The first user is the knowledge engine's
   MVCC transactions, which meets Q19.
-- **Q22: A spawn count chosen at launch.** `@Spawn` is fixed at compile time: one spawn, one child. The knowledge
+- **Q22: A spawn count chosen at launch. Closed** (the author, 2026-11-30): **A, as recommended in §5.4**; not built
+  yet. The question was: `@Spawn` is fixed at compile time: one spawn, one child. The knowledge
   engine runs a shard replica per shard, and a machine holding eight runs eight runtimes (its architecture.md §11.0),
   a number its placement sets, not its source. Options: a count on `@Spawn` read from a setting
   (`spawn.<name>.count`), each instance named `<name>-<i>` with its own settings; or the hand-written `Link` API, called
   from a daemon of the parent. The first keeps the link's surface checked at compile time; the second already works.
-  Found by the engine's slice R (2026-11-30), which runs one shard per server; needed by its M9. **Drafted for
-  ruling in §5.4 (2026-11-30):** a count on `@Spawn`, overridable by `spawn.<name>.count`, instances named
+  Found by the engine's slice R (2026-11-30), which runs one shard per server; needed by its M9. **Ruled in §5.4
+  (2026-11-30):** a count on `@Spawn`, overridable by `spawn.<name>.count`, instances named
   `<name>-<i>` and given their own settings by placeholder, and a state carried up from them keyed.
 
 ### 5.1 Q12, Q13 and Q14, drafted for ruling (2026-11-29)
@@ -1670,7 +1671,7 @@ generated report rather than a hand-kept one. The parts are:
 - `StackCheck` on a planted mismatch;
 - the native acceptance binary's `--version`, answering the source its build was stamped with.
 
-### 5.4 Q22, drafted for ruling (2026-11-30)
+### 5.4 Q22, drafted for ruling (2026-11-30); ruled A (the author, 2026-11-30)
 
 **The question:** how does a parent spawn a runtime several times, a number its deployment chooses rather than its
 source? The knowledge engine runs one shard-replica runtime per shard, so a machine holding eight runs eight
@@ -1706,7 +1707,7 @@ for want of this, and its M9 needs it.
 - **C. One runtime holding N shards inside it.** This is ruled out by the engine's own architecture (multiplicity
   comes from runtimes), and it would put N shards' work on one runtime's daemons.
 
-#### Recommendation: A
+#### Recommendation: A. Ruled as recommended (the author, 2026-11-30)
 
 - **Declared counted, launched at a count.**
   - `@Spawn(count = 1)` is the default and means one child, named as today.
