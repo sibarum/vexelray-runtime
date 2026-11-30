@@ -37,15 +37,11 @@ final class LossTest {
     }
 
     /**
-     * <b>Disabled</b> (2026-11-30): elektro-Q's {@code ReliableTransport} does not yet keep a reliable-ordered stream
-     * whole under {@code SimTransport}. Over the in-VM transport, latency alone passes; jitter alone (frames reordered,
-     * none lost) stalls the stream for good after some messages, and so does loss; and elektro-Q alone, with no
-     * runtime code, a server emitting 50 messages to a client, stalls in 11 seeds of 12 at 25% loss. Waiting after the
-     * connection before sending does not help, so it is not only the handshake. To be enabled when elektro-Q's
-     * netcode is fixed (clean-slate plan R5, "robust under loss").
+     * What found elektro-Q's handshake race (fixed there, 2026-11-30): {@code DefaultConduit} sends its hello the moment
+     * a peer connects, which over {@code ReliableTransport} is when the server takes the client's {@code CONNECT}, so
+     * under jitter the hello could reach the child before the {@code ACCEPT}. The child dropped it and acknowledged it
+     * anyway, and the ordered channel waited for it for ever: no ping, or none past some point, was ever answered.
      */
-    @org.junit.jupiter.api.Disabled("elektro-Q's ReliableTransport stalls a reliable-ordered stream under SimTransport"
-            + " reordering or loss; see the javadoc")
     @Test
     void theConversationIsAnsweredOnceEachAndInOrderOverALossyLink() throws Exception {
         ProcessTest.Parent parent = new ProcessTest.Parent(Link.Transport.LOCAL, true, 0);
