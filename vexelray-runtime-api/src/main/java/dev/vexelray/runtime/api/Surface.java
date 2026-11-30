@@ -25,6 +25,15 @@ public @interface Surface {
     /** The payloads a part of the runtime hears: a mailbox, {@code @Hears}, a job's request, a bound state it reads. */
     Class<?>[] hears() default {};
 
+    /**
+     * For a runtime {@linkplain VexelRuntime#spawned() spawned only}: the states its parts read that nothing in it owns,
+     * which the runtime that spawns it must write.
+     */
+    Class<?>[] fromParent() default {};
+
+    /** For a runtime spawned only: the replies its parts give that nothing in it hears, which its parent must hear. */
+    Class<?>[] toParent() default {};
+
     /** The entries of the runtimes it spawns, for the note that a link does not relay. */
     Class<?>[] spawns() default {};
 }

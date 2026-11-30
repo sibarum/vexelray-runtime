@@ -324,6 +324,106 @@ final class SpawnTest {
                 "public final class Parent");
     }
 
+    /** A state the parent owns and its spawned-only child reads: the child's half of Q7. */
+    static final String MODE = """
+            package app.wire;
+            import dev.vexelray.runtime.api.*;
+            import sibarum.atchung.*;
+            import sibarum.intrabuf.annotation.IntrabufMessage;
+            @Bindable
+            @IntrabufMessage(name = "spawn.Mode")
+            public record Mode(String name) {
+                public static final Topic<Mode> TOPIC = Topic.state(Mode.class);
+                public static final Mode INITIAL = new Mode("idle");
+            }
+            """;
+
+    static final String WATCHER = """
+            package app.watch;
+            import app.wire.*;
+            import dev.vexelray.runtime.api.*;
+            @Daemon
+            public final class Watcher {
+                private final Live<Mode> mode;
+                public Watcher(Live<Mode> mode) {
+                    this.mode = mode;
+                }
+                @Changed
+                void changed(Mode now) {
+                    dev.vexelray.runtime.link.Heard.say("watcher saw " + now.name() + " on "
+                            + Thread.currentThread().getName());
+                }
+            }
+            """;
+
+    static final String WATCH = """
+            package app.watch;
+            import dev.vexelray.runtime.api.*;
+            @VexelRuntime(name = "watcher", spawned = true)
+            public final class Watch {
+            }
+            """;
+
+    static final String SETTER = """
+            package app;
+            import app.wire.*;
+            import dev.vexelray.runtime.api.*;
+            @Daemon
+            public final class Setter {
+                private final Owned<Mode> mode;
+                public Setter(Owned<Mode> mode) {
+                    this.mode = mode;
+                }
+                @Started
+                public void set() {
+                    mode.update(m -> new Mode("busy"));
+                }
+            }
+            """;
+
+    static final String HOME = """
+            package app;
+            import dev.vexelray.runtime.api.*;
+            @VexelRuntime(name = "home")
+            @Spawn(runtime = app.watch.Watch.class)
+            public final class Home {
+            }
+            """;
+
+    /**
+     * The child's half of Q7: a runtime that runs only as a spawned one reads a state nothing in it owns. Its own
+     * compilation notes it and carries it on its surface; the compilation that spawns it is refused without an owner,
+     * and with one, the two run, the parent's write reaching the child.
+     */
+    @Test
+    void aSpawnedOnlyChildReadsWhatItsParentOwns() throws Exception {
+        Compiled refused = Compilation.of(MODE, WATCHER, WATCH.replace(", spawned = true", ""))
+                .in(dir.resolve("standalone")).run();
+        refused.errorAt("Watcher reads Mode, and nothing in this runtime owns it", "public Watcher(Live<Mode> mode)");
+
+        Compiled child = Compilation.of(MODE, WATCHER, WATCH).in(dir.resolve("watch")).run();
+        assertTrue(child.ok(), child.toString());
+        assertTrue(child.notes().stream().anyMatch(n -> n.getMessage(null).startsWith("Watcher reads Mode, and nothing"
+                + " in this runtime owns it. It runs only as a spawned runtime")), child.toString());
+        assertTrue(child.generated("app/watch/WatchWiring.java").contains("fromParent = {\n"
+                + "                app.wire.Mode.class}"), child.generated("app/watch/WatchWiring.java"));
+
+        Compiled orphan = parent(child, HOME);
+        orphan.errorAt("watcher reads Mode, and nothing in it owns it: it runs only as a spawned runtime, so the runtime"
+                + " that spawns it must, and nothing here writes Mode", "public final class Home");
+
+        Compiled parent = Compilation.of(SETTER, HOME).in(dir.resolve("home")).classpath(child.classes()).run();
+        assertTrue(parent.ok(), parent.toString());
+        try (URLClassLoader loader = new URLClassLoader(new URL[]{parent.classes().toUri().toURL(),
+                child.classes().toUri().toURL()}, SpawnTest.class.getClassLoader());
+             Runtimes.Running app = Runtimes.of((Wiring) loader.loadClass("app.HomeWiring").getConstructor()
+                     .newInstance()).launch()) {
+            String saw = Heard.LINES.poll(30, TimeUnit.SECONDS);
+            assertEquals("watcher saw busy on vexel-daemon-watcher", saw, "the parent's write reached the child");
+            assertEquals(0, app.stop());
+        }
+    }
+
     /** A child compiled without the runtime processor has no wiring, so no surface, for its parent to read. */
     @Test
     void aSpawnedRuntimeIsCompiledFirstWithTheProcessor() {

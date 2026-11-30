@@ -16,15 +16,27 @@ import java.util.Set;
  * @param runtime the runtime's name
  * @param sends   what a part sends: a {@code Sender<T>}, a job's reply, a bound state it owns or derives
  * @param hears   what a part hears: a mailbox, {@code @Hears}, a job's request or stop, a bound state it reads
- * @param spawns  the surfaces of the runtimes it spawns in turn
+ * @param spawns     the surfaces of the runtimes it spawns in turn
+ * @param fromParent for a runtime spawned only: the states it reads that nothing in it (or below it) owns, which its
+ *                   parent must write (Q7, the child's half)
+ * @param toParent   for a runtime spawned only: the replies it gives that nothing in it (or below it) hears, which its
+ *                   parent must hear
  */
-public record Surface(String runtime, List<Type> sends, List<Type> hears, List<Surface> spawns) {
+public record Surface(String runtime, List<Type> sends, List<Type> hears, List<Surface> spawns, List<Type> fromParent,
+                      List<Type> toParent) {
 
     public Surface {
         Objects.requireNonNull(runtime, "runtime");
         sends = List.copyOf(sends);
         hears = List.copyOf(hears);
         spawns = List.copyOf(spawns);
+        fromParent = List.copyOf(fromParent);
+        toParent = List.copyOf(toParent);
+    }
+
+    /** A surface that needs nothing of a parent. */
+    public Surface(String runtime, List<Type> sends, List<Type> hears, List<Surface> spawns) {
+        this(runtime, sends, hears, spawns, List.of(), List.of());
     }
 
     /** A surface that spawns nothing. */
@@ -71,7 +83,29 @@ public record Surface(String runtime, List<Type> sends, List<Type> hears, List<S
         for (Model.Spawn s : model.spawns()) {
             spawns.add(s.surface());
         }
-        return new Surface(runtime, List.copyOf(sends), List.copyOf(hears), spawns);
+        List<Type> fromParent = new ArrayList<>();
+        List<Type> toParent = new ArrayList<>();
+        if (model.spawned()) {
+            Set<Type> below = new LinkedHashSet<>();
+            Set<Type> heardBelow = new LinkedHashSet<>();
+            for (Surface s : spawns) {
+                below.addAll(s.sends());
+                heardBelow.addAll(s.hears());
+            }
+            for (Part p : model.parts()) {
+                for (Bound b : p.bound()) {
+                    if (b.kind() == Bound.Kind.READS && !sends.contains(b.state()) && !below.contains(b.state())
+                            && !local(model, b.state()) && !fromParent.contains(b.state())) {
+                        fromParent.add(b.state());
+                    }
+                }
+                if (p instanceof Part.Job j && j.reply() != null && !hears.contains(j.reply())
+                        && !heardBelow.contains(j.reply()) && !local(model, j.reply()) && !toParent.contains(j.reply())) {
+                    toParent.add(j.reply());
+                }
+            }
+        }
+        return new Surface(runtime, List.copyOf(sends), List.copyOf(hears), spawns, fromParent, toParent);
     }
 
     private static boolean local(Model model, Type payload) {

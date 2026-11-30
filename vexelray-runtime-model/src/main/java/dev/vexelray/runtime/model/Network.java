@@ -275,9 +275,16 @@ final class Network {
                         + " request type of its own");
             }
             if (model.complete() && j.reply() != null && !heard(j.reply()) && !across(j.reply(), false)) {
-                error(j.where(), j.kind() + " " + j.name() + " answers with " + j.reply().simple() + ", and nothing"
-                        + " in this runtime hears it. A reply nobody hears is work thrown away: subscribe to it where"
-                        + " the request was sent from, or answer with nothing");
+                String said = j.kind() + " " + j.name() + " answers with " + j.reply().simple() + ", and nothing"
+                        + " in this runtime hears it";
+                if (model.spawned()) {
+                    note(j.where(), said + ". It runs only as a spawned runtime, so the runtime that spawns it must hear"
+                            + " it, and is held to that where it spawns it");
+                } else {
+                    error(j.where(), said + ". A reply nobody hears is work thrown away: subscribe to it where the"
+                            + " request was sent from, or answer with nothing; or, if a parent hears it and this runs"
+                            + " only as a spawned runtime, say so: @VexelRuntime(spawned = true)");
+                }
             }
         }
     }
@@ -393,6 +400,23 @@ final class Network {
             Surface child = s.surface();
             List<Type> down = own.carried(child);
             List<Type> up = child.carried(own);
+            // The child's half of Q7: a runtime spawned only leaves to its parent what it reads and nothing in it owns,
+            // and the replies nothing in it hears. Its own compilation could only note them; here they are decided.
+            for (Type t : child.fromParent()) {
+                if (!own.sends().contains(t)) {
+                    error(s.where(), child.runtime() + " reads " + t.simple() + ", and nothing in it owns it: it runs"
+                            + " only as a spawned runtime, so the runtime that spawns it must, and nothing here"
+                            + " writes " + t.simple() + ". Own it here (an Owned<" + t.simple() + "> or a"
+                            + " derivation), or have " + child.runtime() + " own it");
+                }
+            }
+            for (Type t : child.toParent()) {
+                if (!own.hears().contains(t)) {
+                    error(s.where(), child.runtime() + " answers with " + t.simple() + ", and nothing in it hears it: it"
+                            + " runs only as a spawned runtime, so the runtime that spawns it must, and nothing here"
+                            + " hears " + t.simple() + ". Hear it here, where the request is sent from");
+                }
+            }
             Set<Type> refused = new HashSet<>();
             for (Type t : own.sends()) {
                 Channel c = model.channel(t);
@@ -563,9 +587,16 @@ final class Network {
             for (Bound b : p.bound()) {
                 if (b.kind() == Bound.Kind.READS && !writers.containsKey(b.state())
                         && !across(b.state(), true)) {
-                    error(b.where(), p.name() + " reads " + b.state().simple() + ", and nothing in this runtime owns"
-                            + " it. A Live<" + b.state().simple() + "> with no Owned<" + b.state().simple() + "> or"
-                            + " derivation is a value that never changes from its initial one");
+                    String said = p.name() + " reads " + b.state().simple() + ", and nothing in this runtime owns it";
+                    if (model.spawned()) {
+                        note(b.where(), said + ". It runs only as a spawned runtime, so the runtime that spawns it must"
+                                + " own it, and is held to that where it spawns it");
+                    } else {
+                        error(b.where(), said + ". A Live<" + b.state().simple() + "> with no Owned<"
+                                + b.state().simple() + "> or derivation is a value that never changes from its initial"
+                                + " one; or, if a parent owns it and this runs only as a spawned runtime, say so:"
+                                + " @VexelRuntime(spawned = true)");
+                    }
                 }
             }
         }

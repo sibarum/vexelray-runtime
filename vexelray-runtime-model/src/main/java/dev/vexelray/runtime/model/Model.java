@@ -24,9 +24,11 @@ import java.util.Objects;
  * @param values      what is known about value types; a type with none is shareable, not main-thread, not portable
  * @param complete    whether this is the whole runtime
  * @param spawns      the runtimes it spawns ({@code @Spawn}, clean-slate plan R5), each with its surface
+ * @param spawned     it runs only as one another spawns ({@code @VexelRuntime(spawned = true)}): what it reads and
+ *                    nothing in it owns, and the replies nothing in it hears, are its parent's, checked there
  */
 public record Model(Environment environment, List<Part> parts, List<Channel> channels, List<Value> values,
-                    boolean complete, List<Spawn> spawns) {
+                    boolean complete, List<Spawn> spawns, boolean spawned) {
 
     public Model {
         Objects.requireNonNull(environment, "environment");
@@ -34,6 +36,12 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         channels = List.copyOf(channels);
         values = List.copyOf(values);
         spawns = List.copyOf(spawns);
+    }
+
+    /** A runtime that is not only spawned. */
+    public Model(Environment environment, List<Part> parts, List<Channel> channels, List<Value> values,
+                 boolean complete, List<Spawn> spawns) {
+        this(environment, parts, channels, values, complete, spawns, false);
     }
 
     /** A runtime that spawns nothing. */
@@ -207,6 +215,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         private final List<Value> values = new ArrayList<>();
         private final List<Spawn> spawns = new ArrayList<>();
         private boolean complete = true;
+        private boolean spawned;
 
         private Builder(Environment environment) {
             this.environment = Objects.requireNonNull(environment, "environment");
@@ -233,6 +242,12 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
             return this;
         }
 
+        /** A runtime that runs only as one another spawns. */
+        public Builder spawned() {
+            spawned = true;
+            return this;
+        }
+
         /** A library compiled with no entry: allowed to need what another module supplies. */
         public Builder library() {
             complete = false;
@@ -240,7 +255,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         }
 
         public Model build() {
-            return new Model(environment, parts, channels, values, complete, spawns);
+            return new Model(environment, parts, channels, values, complete, spawns, spawned);
         }
     }
 }

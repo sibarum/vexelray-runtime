@@ -313,7 +313,8 @@ public final class Generator {
         StringBuilder out = new StringBuilder("@dev.vexelray.runtime.api.Surface(");
         String sep = "";
         for (Map.Entry<String, List<Type>> e : List.of(Map.entry("sends", own.sends()), Map.entry("hears", own.hears()),
-                Map.entry("spawns", model.spawns().stream().map(Model.Spawn::entry).toList()))) {
+                Map.entry("spawns", model.spawns().stream().map(Model.Spawn::entry).toList()),
+                Map.entry("fromParent", own.fromParent()), Map.entry("toParent", own.toParent()))) {
             if (e.getValue().isEmpty()) {
                 continue;
             }

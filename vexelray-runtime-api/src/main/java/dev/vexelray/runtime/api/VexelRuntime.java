@@ -49,4 +49,13 @@ public @interface VexelRuntime {
      * reasons {@code @VexelApp#starters()} gives.
      */
     Class<?>[] starters() default {};
+
+    /**
+     * This runtime runs only as one another spawns (clean-slate plan R5, Q7): what its parts read that nothing in it
+     * owns, and the replies it gives that nothing in it hears, are its parent's to own and hear. In its own
+     * compilation they are then notes, and its wiring's {@link Surface} carries them, so the compilation of every
+     * runtime that spawns it holds that runtime to them, as errors at the {@link Spawn}. A runtime that also runs on its
+     * own leaves this false and is held to them itself. <b>Draft spelling.</b>
+     */
+    boolean spawned() default false;
 }

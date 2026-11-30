@@ -150,6 +150,8 @@ final class Reader {
         Model.Builder model = Model.in(environment);
         if (entry == null) {
             model.library();
+        } else if (Boolean.TRUE.equals(value(find(entry, VEXEL_RUNTIME), "spawned"))) {
+            model.spawned();       // what it reads and nothing in it owns is its parent's (Q7, the child's half)
         }
         for (TypeElement part : parts) {
             if (!live(part)) {
@@ -712,7 +714,9 @@ final class Reader {
                 spawns.add(surface(string(find(further, VEXEL_RUNTIME), "name"), next, null, seen));
             }
         }
-        return new Surface(runtime, sends, hears, spawns);
+        List<Type> fromParent = classes(surface, "fromParent").stream().map(t -> type(t.asType())).toList();
+        List<Type> toParent = classes(surface, "toParent").stream().map(t -> type(t.asType())).toList();
+        return new Surface(runtime, sends, hears, spawns, fromParent, toParent);
     }
 
     /** The intrabuf processor's codec for a record: {@code app.Outer_RecIntrabuf.CODEC}, enclosing names joined. */

@@ -151,6 +151,48 @@ final class LinkModelTest {
         assertFalse(fine.failed(), fine.problems().toString());
     }
 
+    /**
+     * The child's half of Q7: a runtime spawned only notes what it reads and nothing in it owns, and the replies nothing
+     * in it hears, and carries them on its surface; another runtime is still refused, told how to say it is spawned.
+     */
+    @Test
+    void aSpawnedRuntimeLeavesToItsParentWhatNothingInItOwnsOrHears() {
+        Part.Job job = new Part.Job(Type.of("app.Answerer"), Part.Job.Kind.JOB, ASK, PONG, List.of(), List.of(),
+                List.of(), Set.of(), Where.named("Answerer"));
+        Model child = parent().spawned().part(job).part(bindingDaemon(ASKER, Bound.reads(DOC))).build();
+        Model.Outcome out = child.check();
+        assertFalse(out.failed(), out.problems().toString());
+        assertTrue(notes(out).stream().anyMatch(n -> n.startsWith("Asker reads Doc, and nothing in this runtime owns it."
+                + " It runs only as a spawned runtime, so the runtime that spawns it must own it")), notes(out).toString());
+        assertTrue(notes(out).stream().anyMatch(n -> n.contains("answers with Pong, and nothing in this runtime hears it."
+                + " It runs only as a spawned runtime")), notes(out).toString());
+        Surface surface = Surface.of("worker", child);
+        assertEquals(List.of(DOC), surface.fromParent());
+        assertEquals(List.of(PONG), surface.toParent());
+
+        Model.Outcome alone = parent().part(bindingDaemon(ASKER, Bound.reads(DOC))).build().check();
+        assertTrue(error(alone, "reads Doc, and nothing in this runtime owns it").message()
+                .endsWith("say so: @VexelRuntime(spawned = true)"));
+    }
+
+    /** What a spawned-only child leaves to its parent is an error at the parent's spawn when the parent does not do it. */
+    @Test
+    void aParentMustOwnWhatItsSpawnedChildReadsAndHearWhatItAnswers() {
+        Surface needy = new Surface("worker", List.of(PONG), List.of(DOC, ASK), List.of(), List.of(DOC), List.of(PONG));
+        Model.Spawn spawn = Model.Spawn.of(WORKER, "app.worker.WorkerWiring", needy, CODECS);
+        Model.Outcome neither = parent().part(daemon(ASKER, List.of(), p("asks", sender(ASK)))).spawn(spawn).build()
+                .check();
+        error(neither, "worker reads Doc, and nothing in it owns it: it runs only as a spawned runtime, so the runtime"
+                + " that spawns it must, and nothing here writes Doc");
+        error(neither, "worker answers with Pong, and nothing in it hears it");
+
+        Part.Daemon both = new Part.Daemon(ASKER, false, List.of(p("asks", sender(ASK))), List.of(Mailbox.of("pong", PONG)),
+                List.of(Bound.owns(DOC)), List.of(), Set.of(), Where.named("Asker"));
+        Model.Outcome met = parent().part(both).spawn(spawn).build().check();
+        assertFalse(met.failed(), met.problems().toString());
+        assertTrue(notes(met).contains("@Spawn worker carries down Ask, Doc, and up Pong"), notes(met).toString());
+    }
+
     /** A job's reply the child hears, and a read the child writes, count as heard and written here. */
     @Test
     void whatTheChildHearsOrWritesCountsHere() {
