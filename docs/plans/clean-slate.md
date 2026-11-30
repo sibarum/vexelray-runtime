@@ -680,6 +680,7 @@ exists, against the milestones below:
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime. **Later on 2026-11-21:** the generator (`Generator`, `GeneratorTest`), and a sample built through a hand-written model whose wiring is held to a golden file, compiled with `-Xlint:all -Werror`, and run on a real `Host` (`-host`'s `GeneratedWiringTest`: a daemon with hooks, a component, a job, `All<T>`, a setting, a session-only recipe, a closeable) . **2026-11-23:** the annotation processor (`RuntimeProcessor`, `Reader`): the sample, annotated, is compiled by `-host`'s build with the processor and generates the same golden wiring as the hand-built model, which then runs; each refusal is shown at its Java element (`RuntimeProcessorTest`, 14); static `@Provides`, named job lanes, `@Daemon(name)`; Q16's spellings drafted as `@Local`, `@Deadline`, `@IdempotencyKey` . **Later on 2026-11-23:** destinations (at start, or a connection per key, reading too when also a `@Source`), a source's `run(request, closer)` and `stop`, `Absences` for a recipe answering null; `-testing` (`Compilation`, `Golden`, `ProfileTableTest`, `Models`), which the processor's, the sample's and the headless table tests now use; `-acceptance`'s greeter, compiled by the processor, run as a JVM program and, with `-Pnative`, as a 15 MB native binary built in 21 s with no reachability config, both by test. **2026-11-29:** bindings B2 built and closed (bindings plan §7.3, §7.4): generation, `@Derive` purity, BQ6's identity opt-in, BQ3's diamond note, and the greeter binding across three parts, JVM and native | `vexelray-build` stamping |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9). **2026-11-23:** Q20's pacing (`Pacing`: the frame gap with its two parks, a batch limit on atchung's new `Pump.drain(max)`, back to back as the opt-out), shown by `DaemonPacingTest` (a lone message at once, a storm a batch a frame, a batch limit in order, a ping-pong paced to the frame and spinning without it); the watchdog's per-daemon timeouts (`stall`, `busy`) and its heartbeat; `@Daemon(frame, batch, stall, busy)`, read by the processor and written into the daemon's declaration; the model refuses a misspelt pace and an unbounded mailbox on a daemon, and reports each loop of topics between daemons, refusing one that nothing paces; `-acceptance`'s greeter grows a journal daemon (a file opened while starting, flushed while stopping) and a listener on a loopback socket built from the journal's own file, and its tests check, on the JVM and as a native binary with empty reachability config, that it starts its daemons, answers on its socket, logs the watchdog's heartbeat, and on Ctrl+C (SIGTERM elsewhere) runs the stopping hooks in reverse order and exits 130 | The shared frame clock and staggered frames (Q20's item 1: each daemon has its own clock); the static analysis past loops (what each loop writes, and conflicting writes, Q20's item 5); the SIGTERM run on Linux, which the tests do but this machine cannot |
 | **R5** | **2026-11-29:** Q12–Q14 ruled (§5.1). R5a by hand: `-link` (`Link`, `Child`, `LinkState`, `ChildExited`), an in-JVM child over the in-VM, `uds` or `tcp` transport, its start in the parent's `started`, its close first in the parent's, `required`; `Host.stop(status)`, `Host.closing`, `Daemons.settle`, `Headless.spawned()`; `LinkTest` (8), the guard seeing the wire in `-link` only (R5a, under R5 below) Q7 ruled D (§5.2). The processor's half: `@Spawn`, `@Local` on a topic, `@Surface` on every generated wiring, `Model.spawns`, `Network.links`, the generated `Link.child` call; `LinkModelTest` (9), `SpawnTest` (4, compiled and run) R5b: `--runtime` dispatch (`Wiring.runtime`, `Headless`), the child process (`in = CHILD_PROCESS`, `ChildReady`, `CloseChild`, closing by itself on a lost link), `restarts`; `ProcessTest` (6), `SpawnTest` run as processes; a native parent and child (`-acceptance-spawn`, `SpawnerNativeTest`) and a child's settings from its parent's command line (`Wiring.settingKeys`) and the placement as a setting (`spawn.<name>.in`) and the outbox (`Outbox`) and the link under loss (`LossTest`, after a fix in elektro-Q's `ReliableTransport`) and the two-runtime harness (`Runtimes`, in `-link`); the child's half of Q7 (`@VexelRuntime(spawned = true)`, `fromParent`, `toParent`) | Ends outside parts stay the hand-written `Link` API's |
+| **R6** | **2026-11-30:** split in two and R6a planned as the engine's slice R, its decisions ruled (R6, below) | R6a's build, after the engine's slice 3; R6b with the engine's M8 |
 
 
 #### What building the model decided (2026-11-21), for ruling
@@ -1155,11 +1156,20 @@ check moves to where it can be decided:
   - An architecture test there shows that only the deployables and the daemon modules depend on
     `vexelray-runtime-core`, not `knowledge-api`.
 
-**Drafted for ruling (2026-11-30):** the engine's slice R,
-[slice-R-runtime.md](../../../vexelray-knowledge-engine/docs/plans/slice-R-runtime.md), is R6's first half: the shard
-on daemons, spawned in-JVM and as a child process, native. It proposes moving the cluster test above to the engine's M8
-(replication), as R6's second half (its decision R-1), and lists what the runtime lacks for it (its §5: a long step's
-`busy`, a spawn count chosen at launch, Q9's shape).
+**R6 in two halves, ruled** (the author, 2026-11-30, the engine's slice R decision R-1):
+
+- **R6a, the engine's slice R**
+  ([slice-R-runtime.md](../../../vexelray-knowledge-engine/docs/plans/slice-R-runtime.md)): the shard's four steps
+  on daemons, woken and never polling; a shard-replica runtime spawned by a server runtime in-JVM or as a child
+  process, chosen by `spawn.shard.in`; one native binary for both, through a kill and a restart; the engine's suites
+  passing on daemons through `Runtimes`. Its acceptance replaces the first and third bullets above, and is the slice's
+  own §1.
+- **R6b, with the engine's M8** (replication): the three-node cluster on loopback and its first replication test, the
+  second bullet above. `knowledge-embedded` as an application's client over the in-VM transport comes with the
+  engine's M7 wire protocol, between the two.
+
+What slice R found the runtime lacks is in its §5: a long step needs `busy` set (nothing to build), a spawn count
+chosen at launch (Q22, below), and Q9's shape, which slice R is the first real use of.
 
 The knowledge engine is the runtime's first real user. It can start as early as R3 (headless, no daemons yet) if
 its own milestones want it, since nothing in the runtime depends on it.
@@ -1387,6 +1397,12 @@ the migration is designed against a finished API and not alongside one. What tha
   to javac. Since the generator takes a model (§2.10), the dependency facts are carried on the model, and Pontif's
   compiler, which has the whole program, can supply them more easily. The first user is the knowledge engine's
   MVCC transactions, which meets Q19.
+- **Q22: A spawn count chosen at launch.** `@Spawn` is fixed at compile time: one spawn, one child. The knowledge
+  engine runs a shard replica per shard, and a machine holding eight runs eight runtimes (its architecture.md §11.0),
+  a number its placement sets, not its source. Options: a count on `@Spawn` read from a setting
+  (`spawn.<name>.count`), each instance named `<name>-<i>` with its own settings; or the hand-written `Link` API, called
+  from a daemon of the parent. The first keeps the link's surface checked at compile time; the second already works.
+  Found by the engine's slice R (2026-11-30), which runs one shard per server; needed by its M9.
 
 ### 5.1 Q12, Q13 and Q14, drafted for ruling (2026-11-29)
 
