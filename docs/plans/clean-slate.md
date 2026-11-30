@@ -1008,7 +1008,8 @@ the migration is designed against a finished API and not alongside one. What tha
   with `vexelray-build-maven-plugin`, or does the bill become optional for the runtime?
 - **Q7: What a link carries.** When two runtimes are linked, does the bridge carry every topic both have, or only
   topics a runtime declares as exported? The second keeps a runtime's internal traffic internal and makes the
-  link's surface something the processor can show.
+  link's surface something the processor can show. Drafted in §5.2: derived from the ends, a topic kept home by
+  `@Local`, and each link's surface shown.
 - **Q8: `vexelray-framework-native`.** A second checkout of `vexelray-framework`, on branch `native-metadata`. Does its work
   land before R1 copies from it, so the copies start from the newer code?
 - **Q9: One logic, two hosts.** This plan says one entry per compilation. A multi-module application whose `-core`
@@ -1274,11 +1275,83 @@ default that keeps running half a program is the quiet version of it.
 
 #### What else R5 needs ruled
 
-- **Q7, what a link carries.** The bridge needs its list of topics. The clusters plan proposes what the role graph
-  says crosses between the two runtimes, which for a spawn is the topics one publishes and the other hears. R5a can
-  build that rule without the cluster.
+- **Q7, what a link carries.** The bridge needs its list of topics. Drafted in §5.2.
 - **The spellings.** `@Spawn`, `in`, `restart`, `required`, `ChildExited` and `--runtime` are drafts, as the clusters
   plan's names are (its CQ7).
+
+### 5.2 Q7, drafted for ruling (2026-11-29)
+
+The rest of R5 waits on this one: `@Spawn` cannot generate a link until something says which topics it carries.
+R5a lists them by hand, each with its codec and its direction (`Link.child(...).down(...).up(...)`). The draft gives
+what the code already decides, the options, a recommendation, and what the recommendation makes the processor check.
+
+#### What exists, which narrows the choices
+
+- **The model already knows each runtime's ends.** Every part's senders (`Sender<T>` parameters), mailboxes,
+  `@Hears`, bound reads and writes and derivation inputs are on the model, and `Network` already asks "does any
+  part hear this?" (`heard`, used to refuse a job's reply that nobody hears). So "the topics one runtime publishes
+  and the other hears" is a join of two lists the processor already builds, not new analysis.
+- **The bridge is per topic and per direction.** `ElektroBridge` takes an outbound and an inbound set, each topic
+  with its codec, suppresses echoes and does not relay. R5a refuses a topic listed both ways, so nothing loops.
+- **A crossing payload is already an intrabuf record**, by §2.5's first rule, for every daemon payload. The codec's
+  name is the intrabuf processor's (`<Outer>_<Record>Intrabuf.CODEC`), so the generator can name it, as R5a's test
+  does by hand.
+- **A child may be compiled elsewhere.** Q13 keeps one entry per compilation, so a parent may name a child whose
+  `@VexelRuntime` sits in another module and reaches the parent's processor only as class files. The processor
+  cannot read a constant's initializer from a jar (§4.0, R1's notes), but it can read an annotation on a class file.
+  Whatever rule is chosen, the child's surface has to travel to the parent that way.
+- **Each runtime has topics of its own.** `LinkState`, `ChildExited`, the lifecycle stages and a profile's stages
+  are the runtime's, published by its host, and mean nothing in the other runtime. A child's `LinkState` arriving
+  at its parent would be read as the parent's own link.
+
+#### The options
+
+| Option | For | Against |
+|---|---|---|
+| **A. Every topic either side has** | No rule to learn; the bus behaves as one bus | Internal traffic crosses (a child's progress ticks fill the link); every state both sides own is a race across the link; the runtime's own topics need excluding anyway |
+| **B. An export list per runtime** (`@VexelRuntime(exports = {...})`, or `@Exported` on a topic) | The surface is written down and reviewable; nothing crosses by accident | A list kept by hand beside ends that already say the same; it drifts; it still needs the direction worked out, or an import list too |
+| **C. Derived from the ends** | A topic crosses from X to Y when a part of X sends it and a part of Y hears it, and in no other case. No list; internal traffic stays internal by construction; the same rule as the clusters plan's role graph (its §3.3), so a spawn and a cluster agree | A topic two runtimes each use internally, by chance, crosses; the surface is implicit unless something shows it |
+| **D. C, with a way to keep a topic home, and the surface shown** | C's rule, plus `@Local` on a topic's constant (Q16's spelling, already used for a local parameter) for a topic that must never cross, and the processor printing each link's surface | One more annotation's meaning |
+
+**Recommended: D.** It is what the clusters plan proposes (its §9), and the B-style list exists anyway, as a
+generated report rather than a hand-kept one. The parts are:
+
+- **The rule.** Down: topics a part of the parent sends and a part of the child hears. Up: the reverse. A topic in
+  both lists is refused (below). The runtime's own topics never cross: only channels declared by parts are
+  candidates, and the host's topics are not.
+- **Keeping one home.** `@Local` on a `Topic` constant keeps it out of every link. A topic heard on both sides and
+  sent on one still crosses, and is also delivered at home, as on one bus.
+- **No relay.** A link joins two runtimes. A topic sent in a grandchild and heard in its grandparent does not cross
+  the middle runtime unless a part there hears it and sends it on. The processor sees all three when it follows
+  `@Spawn`s for Q13's dispatch, so it says so as a **note** naming the topic and the runtime in the middle, not
+  silently.
+- **The surface travels on the generated wiring.** Each generated wiring carries what it sends and hears as an
+  annotation (*proposed spelling*: `@Surface(sends = {...}, hears = {...})`, class retention, payload classes as
+  values). A parent's processor reads the child's from its class file, wherever the child was compiled, and the
+  generated `Link` call lists each topic with its codec, so the native image stays reflection-free.
+- **The surface is shown.** The processor writes each link's two lists as a note on the `@Spawn`, and the generated
+  wiring's javadoc lists them, so the B-style list is there to review without being kept by hand.
+
+#### What the recommendation makes the processor check
+
+- **One owner across a link.** A state topic written in both runtimes is a compile error at the `@Spawn`, naming
+  both writers, as the one-owner check already is within a runtime (bindings plan §6 asks exactly this).
+- **A topic crosses one way.** An edge sent and heard on both sides is refused at the `@Spawn` with the fix: split
+  it into two topics, or mark it `@Local` and keep each side's traffic home. Echo suppression would let it work, but
+  "who hears my send" would then depend on where the child runs, which §2.5 exists to rule out.
+- **A crossing payload is portable.** A topic that crosses carries an `@IntrabufMessage` record even when its ends
+  are components or bound state rather than daemons, since those are not held to §2.5 today.
+- **"Nobody hears it" counts the link.** `Network`'s existing check (a job's reply that nothing in this runtime
+  hears) becomes "nothing in this runtime or across its links", so a child answering its parent is not refused.
+- **A required child with an empty surface** is a note: a link that carries nothing is likely a typo.
+
+#### What it leaves open
+
+- **Topics published outside parts.** A profile, or code with the host in hand, may publish on the bus directly
+  (R5a's test does). Those ends are not on the model, so the rule does not see them. The hand-written
+  `Link.child(...).down(...)` stays as the way to add one, and the generated call uses it. Whether `@Spawn` should
+  take an explicit `carries = {...}` for this is a spelling for later, if a real case appears.
+- **The spellings.** `@Local` on a topic and `@Surface` are drafts, beside the clusters plan's names (its CQ7).
 
 ---
 
