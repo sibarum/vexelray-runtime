@@ -5,7 +5,23 @@ package dev.vexelray.runtime.host.sample;
  * {@code vexelray-runtime-model}. Not to be edited: change what it was generated from.
  */
 @javax.annotation.processing.Generated("dev.vexelray.runtime.model.Generator")
-final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
+@dev.vexelray.runtime.api.Surface(
+        sends = {
+                dev.vexelray.runtime.host.sample.Mark.class,
+                dev.vexelray.runtime.host.sample.Counted.class,
+                dev.vexelray.runtime.host.sample.Heard.class,
+                dev.vexelray.runtime.host.sample.Total.class,
+                dev.vexelray.runtime.host.sample.Level.class,
+                dev.vexelray.runtime.host.sample.Shouted.class,
+                dev.vexelray.runtime.host.sample.Stored.class},
+        hears = {
+                dev.vexelray.runtime.host.sample.Level.class,
+                dev.vexelray.runtime.host.sample.Stored.class,
+                dev.vexelray.runtime.host.sample.Shouted.class,
+                dev.vexelray.runtime.host.sample.Total.class,
+                dev.vexelray.runtime.host.sample.Shout.class,
+                dev.vexelray.runtime.host.sample.Put.class})
+public final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
 
     private static final dev.vexelray.runtime.core.RuntimeInfo INFO = new dev.vexelray.runtime.core.RuntimeInfo("sample", java.util.Set.of("sample.greeting"));
 

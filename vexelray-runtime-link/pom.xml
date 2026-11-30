@@ -56,6 +56,23 @@
             <artifactId>elektroq-transport-tcp</artifactId>
             <version>${elektroq.version}</version>
         </dependency>
+        <!-- SpawnTest: a child runtime and its parent compiled in-process, each with the processors, then run. -->
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-testing</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-processor</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>sibarum.intrabuf</groupId>
+            <artifactId>intrabuf-processor</artifactId>
+            <version>${intrabuf.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

@@ -1,0 +1,152 @@
+package dev.vexelray.runtime.model;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static dev.vexelray.runtime.model.ModelTest.bindingDaemon;
+import static dev.vexelray.runtime.model.ModelTest.component;
+import static dev.vexelray.runtime.model.ModelTest.daemon;
+import static dev.vexelray.runtime.model.ModelTest.error;
+import static dev.vexelray.runtime.model.ModelTest.model;
+import static dev.vexelray.runtime.model.ModelTest.p;
+import static dev.vexelray.runtime.model.ModelTest.sender;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * What a link carries (clean-slate plan Q7, ruled 2026-11-29), on hand-built models: derived from both runtimes' ends,
+ * kept home by {@code @Local}, and refused where it would make the program depend on where a runtime runs.
+ */
+final class LinkModelTest {
+
+    static final Type PING = Type.of("app.Ping");
+    static final Type PONG = Type.of("app.Pong");
+    static final Type TICK = Type.of("app.Tick");
+    static final Type DOC = Type.of("app.Doc");
+    static final Type ASK = Type.of("app.Ask");
+    static final Type ASKER = Type.of("app.Asker");
+    static final Type WORKER = Type.of("app.worker.Worker");
+
+    static final Map<Type, String> CODECS = Map.of(PING, "app.PingIntrabuf.CODEC", PONG, "app.PongIntrabuf.CODEC",
+            TICK, "app.TickIntrabuf.CODEC", DOC, "app.DocIntrabuf.CODEC", ASK, "app.AskIntrabuf.CODEC");
+
+    /** Ping, Pong, Tick and Ask as edges, Doc as a state, all wire records a daemon may hear. */
+    static Model.Builder parent() {
+        Model.Builder b = model();
+        for (Type t : List.of(PING, PONG, TICK, ASK)) {
+            b.channel(Channel.edge(t, t.name() + ".TOPIC")).value(Value.wire(t, true, true));
+        }
+        return b.channel(Channel.state(DOC, "app.Doc.TOPIC")).value(Value.wire(DOC, false, false));
+    }
+
+    /** The asker: sends Ping, hears Pong. */
+    static Part.Daemon asker() {
+        return daemon(ASKER, List.of(Mailbox.of("pong", PONG)), p("pings", sender(PING)));
+    }
+
+    static Model.Spawn worker(List<Type> sends, List<Type> hears) {
+        return Model.Spawn.of(WORKER, "app.worker.WorkerWiring", new Surface("worker", sends, hears), CODECS);
+    }
+
+    static List<String> notes(Model.Outcome out) {
+        return out.notes().stream().map(Problem::message).toList();
+    }
+
+    @Test
+    void whatOneSendsAndTheOtherHearsCrossesAndNothingElse() {
+        Model model = parent().part(asker()).spawn(worker(List.of(PONG, TICK), List.of(PING, TICK))).build();
+        Model.Outcome out = model.check();
+        assertFalse(out.failed(), out.problems().toString());
+        assertTrue(notes(out).contains("@Spawn worker carries down Ping, and up Pong"), notes(out).toString());
+        Surface own = Surface.of("parent", model);
+        assertEquals(List.of(PING), own.sends());
+        assertEquals(List.of(PONG), own.hears());
+        assertEquals(List.of(PING), own.carried(worker(List.of(PONG, TICK), List.of(PING, TICK)).surface()));
+    }
+
+    @Test
+    void aStateWrittenOnBothSidesOfALinkIsRefused() {
+        Model.Outcome out = parent().part(bindingDaemon(ASKER, Bound.owns(DOC)))
+                .spawn(worker(List.of(DOC), List.of(DOC))).build().check();
+        error(out, "Doc is written here and in worker, and @Spawn worker carries it across. A state has one owner"
+                + " across a link");
+    }
+
+    @Test
+    void anEdgeSentAndHeardOnBothSidesWouldCrossBothWaysAndIsRefused() {
+        Model.Outcome out = parent()
+                .part(daemon(ASKER, List.of(Mailbox.of("tick", TICK)), p("ticks", sender(TICK))))
+                .spawn(worker(List.of(TICK), List.of(TICK))).build().check();
+        error(out, "Tick would cross @Spawn worker both ways: it is sent and heard here and in worker. Who hears a"
+                + " send must not depend on where a runtime runs: split it into a topic for each way, or mark"
+                + " app.Tick.TOPIC @Local");
+    }
+
+    /** A topic both runtimes use for their own traffic stays home when marked: no refusal, nothing carried. */
+    @Test
+    void aLocalTopicNeverCrosses() {
+        Model model = model().channel(Channel.edge(TICK, "app.Tick.TOPIC").asLocal())
+                .value(Value.wire(TICK, false, true))
+                .part(daemon(ASKER, List.of(Mailbox.of("tick", TICK)), p("ticks", sender(TICK))))
+                .spawn(worker(List.of(TICK), List.of(TICK))).build();
+        Model.Outcome out = model.check();
+        assertFalse(out.failed(), out.problems().toString());
+        assertTrue(Surface.of("parent", model).empty());
+        assertTrue(notes(out).stream().anyMatch(n -> n.startsWith("@Spawn worker carries nothing")),
+                notes(out).toString());
+    }
+
+    @Test
+    void aCrossingPayloadIsAnIntrabufRecord() {
+        Type plain = Type.of("app.Plain");
+        Model.Outcome out = parent().channel(Channel.edge(plain, "app.Plain.TOPIC")).value(Value.plain(plain))
+                .part(component(Type.of("app.Shouter"), p("plains", sender(plain))))
+                .spawn(worker(List.of(), List.of(plain))).build().check();
+        error(out, "Plain crosses @Spawn worker, and is not an intrabuf record");
+    }
+
+    @Test
+    void aRequiredRuntimeThatCarriesNothingIsANote() {
+        Model.Outcome out = parent().part(asker()).spawn(worker(List.of(TICK), List.of(TICK))).build().check();
+        assertFalse(out.failed(), out.problems().toString());
+        assertTrue(notes(out).contains("@Spawn worker carries nothing: no part here sends what a part of worker hears,"
+                + " or hears what it sends. A required runtime with no link to speak of is likely a mistake"),
+                notes(out).toString());
+    }
+
+    @Test
+    void twoSpawnsNamedAlikeAreRefused() {
+        Model.Outcome out = parent().part(asker()).spawn(worker(List.of(PONG), List.of(PING)))
+                .spawn(worker(List.of(PONG), List.of(PING))).build().check();
+        error(out, "two spawns are named 'worker'");
+    }
+
+    /** What a grandchild sends and this runtime hears is not relayed by the runtime between them. */
+    @Test
+    void aLinkDoesNotRelay() {
+        Surface far = new Surface("far", List.of(PONG), List.of());
+        Model.Spawn middle = new Model.Spawn("middle", WORKER, "app.worker.WorkerWiring", true, "LOCAL",
+                new Surface("middle", List.of(), List.of(PING), List.of(far)), CODECS, Where.named("@Spawn(Middle)"));
+        Model.Outcome out = parent().part(asker()).spawn(middle).build().check();
+        assertTrue(notes(out).contains("Pong is sent in one of this runtime and far and heard in the other, and a link"
+                + " does not relay: middle, between them, neither hears nor sends it. Have a part of middle hear it"
+                + " and send it on"), notes(out).toString());
+    }
+
+    /** A job's reply the child hears, and a read the child writes, count as heard and written here. */
+    @Test
+    void whatTheChildHearsOrWritesCountsHere() {
+        Part.Job job = new Part.Job(Type.of("app.Answerer"), Part.Job.Kind.JOB, ASK, PONG, List.of(), List.of(),
+                List.of(), Set.of(), Where.named("Answerer"));
+        Model.Outcome alone = parent().part(job).part(bindingDaemon(ASKER, Bound.reads(DOC))).build().check();
+        error(alone, "answers with Pong, and nothing in this runtime hears it");
+        error(alone, "reads Doc, and nothing in this runtime owns it");
+        Model.Outcome linked = parent().part(job).part(bindingDaemon(ASKER, Bound.reads(DOC)))
+                .spawn(worker(List.of(DOC, ASK), List.of(PONG))).build().check();
+        assertFalse(linked.failed(), linked.problems().toString());
+    }
+}

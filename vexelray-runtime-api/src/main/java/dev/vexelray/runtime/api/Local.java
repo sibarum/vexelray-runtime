@@ -12,8 +12,12 @@ import java.lang.annotation.Target;
  *
  * <p><b>Ruled</b> (plan Q16, how "local" is spelled, 2026-11-28). Checked by {@code vexelray-runtime-processor}: an
  * unmarked parameter whose type is not an intrabuf record is a compile error at the parameter.
+ *
+ * <p><b>On a topic</b> ({@code @Local static final Topic<Tick> TOPIC}): the topic never crosses a link, even when a
+ * part of a linked runtime sends it and a part of this one hears it (plan Q7, ruled 2026-11-29). For a topic two linked
+ * runtimes each use for their own traffic.
  */
-@Target(ElementType.PARAMETER)
+@Target({ElementType.PARAMETER, ElementType.FIELD})
 @Retention(RetentionPolicy.CLASS)
 @Stability(Stability.Level.EXPERIMENTAL)
 public @interface Local {

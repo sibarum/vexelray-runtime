@@ -46,6 +46,7 @@ public final class Compilation {
     private Path dir;
     private List<Processor> processors;
     private final List<String> options = new ArrayList<>();
+    private final List<Path> classpath = new ArrayList<>();
 
     private Compilation(List<String> sources) {
         this.sources = List.copyOf(sources);
@@ -65,6 +66,15 @@ public final class Compilation {
     /** These processors and no others; by default, every processor on the class path. */
     public Compilation processors(Processor... processors) {
         this.processors = List.of(processors);
+        return this;
+    }
+
+    /**
+     * More class path ahead of the test's own: another compilation's classes, as a runtime spawned by this one is
+     * compiled before it ({@code Compiled#classes()}).
+     */
+    public Compilation classpath(Path... more) {
+        classpath.addAll(List.of(more));
         return this;
     }
 
@@ -95,7 +105,12 @@ public final class Compilation {
             Path generated = Files.createDirectories(dir.resolve("generated"));
             JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
             DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
-            List<String> args = new ArrayList<>(List.of("-classpath", System.getProperty("java.class.path"),
+            StringBuilder path = new StringBuilder();
+            for (Path p : classpath) {
+                path.append(p).append(java.io.File.pathSeparatorChar);
+            }
+            path.append(System.getProperty("java.class.path"));
+            List<String> args = new ArrayList<>(List.of("-classpath", path.toString(),
                     "-d", classes.toString(), "-s", generated.toString()));
             args.addAll(options);
             try (StandardJavaFileManager fm = javac.getStandardFileManager(diagnostics, null, null)) {

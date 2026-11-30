@@ -16,6 +16,7 @@ import dev.vexelray.runtime.model.Model;
 import dev.vexelray.runtime.model.Param;
 import dev.vexelray.runtime.model.Part;
 import dev.vexelray.runtime.model.Problem;
+import dev.vexelray.runtime.model.Surface;
 import dev.vexelray.runtime.model.Type;
 import dev.vexelray.runtime.model.Value;
 import dev.vexelray.runtime.model.Where;
@@ -84,6 +85,11 @@ final class Reader {
     static final String BINDABLE = API + "Bindable";
     static final String TOPIC = "sibarum.atchung.Topic";
     static final String INTRABUF = "sibarum.intrabuf.annotation.IntrabufMessage";
+    static final String VEXEL_RUNTIME = API + "VexelRuntime";
+    static final String SPAWN = API + "Spawn";
+    static final String SPAWNS = API + "Spawn.All";
+    static final String SURFACE = API + "Surface";
+    static final String LINK = "dev.vexelray.runtime.link.Link";
 
     static final java.util.Comparator<TypeElement> BY_NAME =
             java.util.Comparator.comparing(t -> t.getQualifiedName().toString());
@@ -177,6 +183,9 @@ final class Reader {
             if (element != null) {
                 model.value(value(e.getKey(), element, e.getValue()));
             }
+        }
+        if (entry != null) {
+            spawns(entry, model);
         }
         return model.build();
     }
@@ -621,6 +630,98 @@ final class Reader {
         return out;
     }
 
+    // --- spawns (clean-slate plan R5, Q7) --------------------------------------------------------------------------
+
+    /**
+     * Each {@code @Spawn} on the entry: the child's entry, its generated wiring, and the {@code @Surface} that wiring
+     * carries. A child is compiled before its parent (one entry per compilation), so it is read from its class files.
+     */
+    private void spawns(TypeElement entry, Model.Builder model) {
+        List<AnnotationMirror> found = new ArrayList<>();
+        if (find(entry, SPAWN) != null) {
+            found.add(find(entry, SPAWN));
+        }
+        if (value(find(entry, SPAWNS), "value") instanceof List<?> list) {
+            for (Object o : list) {
+                if (((AnnotationValue) o).getValue() instanceof AnnotationMirror a) {
+                    found.add(a);
+                }
+            }
+        }
+        if (!found.isEmpty() && elements.getTypeElement(LINK) == null) {
+            error(entry, simple(entry) + " spawns a runtime, and vexelray-runtime-link is not on its class path. The"
+                    + " link is a module of its own, so a runtime that spawns nothing never loads it: add it");
+        }
+        for (AnnotationMirror spawn : found) {
+            if (!(value(spawn, "runtime") instanceof TypeMirror m) || element(m) == null) {
+                continue;   // javac has said why
+            }
+            TypeElement child = element(m);
+            AnnotationMirror runtime = find(child, VEXEL_RUNTIME);
+            if (runtime == null) {
+                error(entry, "@Spawn(runtime = " + simple(child) + ".class) names a class that is not a runtime's"
+                        + " entry. A spawn names the child's @VexelRuntime class");
+                continue;
+            }
+            String wiringName = child.getQualifiedName() + "Wiring";
+            TypeElement wiring = elements.getTypeElement(wiringName);
+            AnnotationMirror surface = wiring == null ? null : find(wiring, SURFACE);
+            if (surface == null) {
+                error(entry, simple(entry) + " spawns " + simple(child) + ", and " + (wiring == null
+                        ? "its generated wiring, " + wiringName + ", is not on the class path"
+                        : wiringName + " carries no @Surface") + ". A spawned runtime is compiled before its parent,"
+                        + " in its own compilation, with this processor, and its parent reads what its parts send and"
+                        + " hear from there");
+                continue;
+            }
+            Map<Type, String> codecs = new LinkedHashMap<>();
+            Surface read = surface(string(runtime, "name"), surface, codecs, new java.util.HashSet<>(
+                    Set.of(child.getQualifiedName().toString())));
+            String name = string(spawn, "name");
+            Object over = value(spawn, "over");
+            model.spawn(new Model.Spawn(name.isEmpty() ? read.runtime() : name, type(child.asType()), wiringName,
+                    !Boolean.FALSE.equals(value(spawn, "required")),
+                    over == null ? "LOCAL" : over.toString(), read, codecs, where(entry, simple(entry))));
+        }
+    }
+
+    /** A wiring's {@code @Surface}, its spawns' followed as far as their wirings are on the class path. */
+    private Surface surface(String runtime, AnnotationMirror surface, Map<Type, String> codecs, Set<String> seen) {
+        List<Type> sends = new ArrayList<>();
+        List<Type> hears = new ArrayList<>();
+        for (List<Type> out : List.of(sends, hears)) {
+            for (TypeElement t : classes(surface, out == sends ? "sends" : "hears")) {
+                Type type = type(t.asType());
+                out.add(type);
+                if (codecs != null && has(t, INTRABUF)) {
+                    codecs.put(type, codec(t));
+                }
+            }
+        }
+        List<Surface> spawns = new ArrayList<>();
+        for (TypeElement further : classes(surface, "spawns")) {
+            TypeElement wiring = elements.getTypeElement(further.getQualifiedName() + "Wiring");
+            AnnotationMirror next = wiring == null ? null : find(wiring, SURFACE);
+            if (next != null && seen.add(further.getQualifiedName().toString())) {
+                spawns.add(surface(string(find(further, VEXEL_RUNTIME), "name"), next, null, seen));
+            }
+        }
+        return new Surface(runtime, sends, hears, spawns);
+    }
+
+    /** The intrabuf processor's codec for a record: {@code app.Outer_RecIntrabuf.CODEC}, enclosing names joined. */
+    static String codec(TypeElement record) {
+        java.util.Deque<String> names = new java.util.ArrayDeque<>();
+        Element e = record;
+        while (e != null && e.getKind() != ElementKind.PACKAGE) {
+            names.push(e.getSimpleName().toString());
+            e = e.getEnclosingElement();
+        }
+        String pkg = e == null ? "" : ((javax.lang.model.element.PackageElement) e).getQualifiedName().toString();
+        String simple = String.join("_", names) + "Intrabuf";
+        return (pkg.isEmpty() ? simple : pkg + "." + simple) + ".CODEC";
+    }
+
     // --- channels and values ---------------------------------------------------------------------------------------
 
     /** Every {@code static final Topic<P>} the payload declares; its kind read from the initializer where there is one. */
@@ -633,8 +734,9 @@ final class Reader {
             }
             String expression = payload.getQualifiedName() + "." + f.getSimpleName();
             String kind = factory(f);
-            model.channel(new Channel(t, expression, "state".equals(kind), where(f, expression),
-                    "state".equals(kind) && keyed(f)));
+            Channel channel = new Channel(t, expression, "state".equals(kind), where(f, expression),
+                    "state".equals(kind) && keyed(f));
+            model.channel(has(f, LOCAL) ? channel.asLocal() : channel);
         }
     }
 

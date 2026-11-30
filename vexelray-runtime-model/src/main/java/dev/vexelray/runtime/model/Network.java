@@ -7,6 +7,7 @@ package dev.vexelray.runtime.model;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,10 @@ import java.util.function.Consumer;
  *   <li><b>Bindings</b> (bindings plan §4.1): bound state is on a state channel, has one writer, and its derivations
  *       form no cycle; a read has a writer in a complete model; a derivation takes no main-thread value; a diamond
  *       across threads is a note naming its paths (BQ3).</li>
+ *   <li><b>Links</b> (clean-slate plan Q7): what each {@code @Spawn} carries, derived from both runtimes' ends; a state
+ *       written on both sides of a link, a topic crossing both ways and a crossing payload that is not an intrabuf
+ *       record are refused; what a link carries, and what a link does not relay, are notes. A reply, a read or a
+ *       derivation a spawned runtime hears or writes counts as heard or written here.</li>
  * </ul>
  */
 final class Network {
@@ -47,6 +52,7 @@ final class Network {
         portability();
         bindings();
         daemons();
+        links();
     }
 
     // --- daemons: pacing, bounded mailboxes, loops between them (clean-slate plan Q20, R4) ------------------------
@@ -268,7 +274,7 @@ final class Network {
                         + " on " + j.request().simple() + ". A request has one part that answers it: give each a"
                         + " request type of its own");
             }
-            if (model.complete() && j.reply() != null && !heard(j.reply())) {
+            if (model.complete() && j.reply() != null && !heard(j.reply()) && !across(j.reply(), false)) {
                 error(j.where(), j.kind() + " " + j.name() + " answers with " + j.reply().simple() + ", and nothing"
                         + " in this runtime hears it. A reply nobody hears is work thrown away: subscribe to it where"
                         + " the request was sent from, or answer with nothing");
@@ -354,6 +360,127 @@ final class Network {
         return null;
     }
 
+    // --- links (clean-slate plan Q7, ruled 2026-11-29) ----------------------------------------------------------------
+
+    /**
+     * What each spawn's link carries, and what makes it wrong. Down: what a part here sends and a part of the child
+     * hears; up: the reverse. A topic marked {@code @Local} is in neither runtime's surface, so it never crosses.
+     */
+    private void links() {
+        if (model.spawns().isEmpty()) {
+            return;
+        }
+        Surface own = Surface.of("", model);
+        Set<String> names = new HashSet<>();
+        for (Model.Spawn s : model.spawns()) {
+            String who = "@Spawn " + s.name();
+            if (!names.add(s.name())) {
+                error(s.where(), "two spawns are named '" + s.name() + "'. A link has a name of its own, in its"
+                        + " thread and its LinkState: give one of them @Spawn(name = ...)");
+            }
+            Surface child = s.surface();
+            List<Type> down = own.carried(child);
+            List<Type> up = child.carried(own);
+            Set<Type> refused = new HashSet<>();
+            for (Type t : own.sends()) {
+                Channel c = model.channel(t);
+                if (c != null && c.state() && child.sends().contains(t) && (down.contains(t) || up.contains(t))) {
+                    refused.add(t);
+                    error(s.where(), t.simple() + " is written here and in " + child.runtime() + ", and " + who
+                            + " carries it across. A state has one owner across a link as in a runtime, so its value"
+                            + " is never a race: keep one writer, and have the other send it a message, or mark "
+                            + c.expression() + " @Local so each runtime keeps its own");
+                }
+            }
+            for (Type t : down) {
+                if (up.contains(t) && refused.add(t)) {
+                    Channel c = model.channel(t);
+                    error(s.where(), t.simple() + " would cross " + who + " both ways: it is sent and heard here and in "
+                            + child.runtime() + ". Who hears a send must not depend on where a runtime runs: split it"
+                            + " into a topic for each way, or mark " + (c == null ? "its topic" : c.expression())
+                            + " @Local so each runtime keeps its own");
+                }
+            }
+            for (Type t : concat(down, up)) {
+                if (refused.contains(t)) {
+                    continue;
+                }
+                Value v = model.value(t);
+                if (v == null || !v.intrabuf() || !s.codecs().containsKey(t)) {
+                    error(s.where(), t.simple() + " crosses " + who + ", and is not an intrabuf record. What crosses"
+                            + " a link is carried as it is: annotate the record @IntrabufMessage, or mark its topic"
+                            + " @Local");
+                }
+            }
+            if (down.isEmpty() && up.isEmpty()) {
+                note(s.where(), who + " carries nothing: no part here sends what a part of " + child.runtime()
+                        + " hears, or hears what it sends" + (s.required() ? ". A required runtime with no link to"
+                        + " speak of is likely a mistake" : ""));
+            } else {
+                note(s.where(), who + " carries " + (down.isEmpty() ? "nothing down" : "down " + simple(down))
+                        + ", and " + (up.isEmpty() ? "nothing up" : "up " + simple(up)));
+            }
+            relays(s, own, child.spawns(), new HashSet<>());
+        }
+    }
+
+    /** A topic between this runtime and one further away is not carried by the runtime between: links do not relay. */
+    private void relays(Model.Spawn s, Surface own, List<Surface> further, Set<String> seen) {
+        Surface middle = s.surface();
+        for (Surface far : further) {
+            if (!seen.add(far.runtime())) {
+                continue;
+            }
+            for (Type t : concat(common(far.sends(), own.hears()), common(own.sends(), far.hears()))) {
+                if (!middle.sends().contains(t) && !middle.hears().contains(t)) {
+                    note(s.where(), t.simple() + " is sent in one of this runtime and " + far.runtime()
+                            + " and heard in the other, and a link does not relay: " + middle.runtime()
+                            + ", between them, neither hears nor sends it. Have a part of " + middle.runtime()
+                            + " hear it and send it on");
+                }
+            }
+            relays(s, own, far.spawns(), seen);
+        }
+    }
+
+    /**
+     * Whether a spawned runtime hears {@code payload} ({@code written} false) or writes it ({@code written} true), so
+     * that it counts as heard or written here.
+     */
+    private boolean across(Type payload, boolean written) {
+        for (Channel c : model.channelsOf(payload)) {
+            if (c.local()) {
+                return false;
+            }
+        }
+        for (Model.Spawn s : model.spawns()) {
+            if ((written ? s.surface().sends() : s.surface().hears()).contains(payload)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<Type> common(List<Type> a, List<Type> b) {
+        List<Type> out = new ArrayList<>();
+        for (Type t : a) {
+            if (b.contains(t) && !out.contains(t)) {
+                out.add(t);
+            }
+        }
+        return out;
+    }
+
+    private static List<Type> concat(List<Type> a, List<Type> b) {
+        Set<Type> out = new LinkedHashSet<>(a);
+        out.addAll(b);
+        return List.copyOf(out);
+    }
+
+    private static String simple(List<Type> types) {
+        return String.join(", ", types.stream().map(Type::simple).toList());
+    }
+
     // --- bindings (bindings plan §4.1) ---------------------------------------------------------------------------
 
     private void bindings() {
@@ -418,7 +545,8 @@ final class Network {
         }
         for (Part p : model.parts()) {
             for (Bound b : p.bound()) {
-                if (b.kind() == Bound.Kind.READS && !writers.containsKey(b.state())) {
+                if (b.kind() == Bound.Kind.READS && !writers.containsKey(b.state())
+                        && !across(b.state(), true)) {
                     error(b.where(), p.name() + " reads " + b.state().simple() + ", and nothing in this runtime owns"
                             + " it. A Live<" + b.state().simple() + "> with no Owned<" + b.state().simple() + "> or"
                             + " derivation is a value that never changes from its initial one");
@@ -426,7 +554,8 @@ final class Network {
             }
         }
         for (Map.Entry<Type, Bound> e : writes.entrySet()) {
-            if (e.getValue().kind() == Bound.Kind.DERIVES && e.getValue().changed().isEmpty() && !heard(e.getKey())) {
+            if (e.getValue().kind() == Bound.Kind.DERIVES && e.getValue().changed().isEmpty() && !heard(e.getKey())
+                    && !across(e.getKey(), false)) {
                 note(e.getValue().where(), writers.get(e.getKey()).name() + " derives " + e.getKey().simple()
                         + ", and nothing in this runtime reads it");
             }

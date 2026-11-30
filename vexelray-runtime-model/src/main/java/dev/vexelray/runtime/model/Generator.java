@@ -23,6 +23,11 @@ import java.util.Set;
  * costs a native binary what a hand-written wiring costs, and nothing in it reflects. Names are fully qualified
  * throughout, because two parts from two packages can share a simple name.
  *
+ * <p>The class is public and carries {@code @Surface}, what its parts send and hear, so a parent compiled elsewhere can
+ * spawn it and work out what the link carries (clean-slate plan Q7). Each {@code @Spawn} becomes a {@code Link.child}
+ * call at the start of the first phase, listing each topic the link carries with its intrabuf codec. Its start is the
+ * first started hook, so the parent's own started hooks run with the child up and the link connected.
+ *
  * <p><b>What it does not write yet</b>, each refused by name rather than written half: a destination (its open, write
  * and close are not on the model), a view (no profile here drives one), and a source
  * with no reply.
@@ -120,6 +125,10 @@ public final class Generator {
             refuseWhatIsNotWrittenYet(s.part());
         }
         for (String phase : env.phases()) {
+            if (!model.spawns().isEmpty() && !target.phaseMethods().containsKey(env.phases().get(0))) {
+                error(Where.named(target.wiringClass()), "the profile names no method for the phase '"
+                        + env.phases().get(0) + "', where a spawn is written");
+            }
             if (!plan.phase(phase).isEmpty() && !target.phaseMethods().containsKey(phase)) {
                 error(Where.named(target.wiringClass()), "the profile names no method for the phase '" + phase + "'");
             }
@@ -207,7 +216,8 @@ public final class Generator {
                 .append(" * {@code vexelray-runtime-model}. Not to be edited: change what it was generated from.\n")
                 .append(" */\n")
                 .append("@javax.annotation.processing.Generated(\"dev.vexelray.runtime.model.Generator\")\n")
-                .append("final class ").append(target.simpleName()).append(" extends ").append(target.wiringBase())
+                .append(surface())
+                .append("public final class ").append(target.simpleName()).append(" extends ").append(target.wiringBase())
                 .append(" {\n\n");
 
         Set<String> keys = new LinkedHashSet<>();
@@ -267,7 +277,8 @@ public final class Generator {
 
         for (String phase : env.phases()) {
             List<Plan.Step> here = plan.phase(phase);
-            if (here.isEmpty()) {
+            boolean spawnsHere = phase.equals(env.phases().get(0)) && !model.spawns().isEmpty();
+            if (here.isEmpty() && !spawnsHere) {
                 continue;
             }
             src.append("\n    @Override\n    public void ").append(target.phaseMethods().get(phase)).append('(')
@@ -275,12 +286,64 @@ public final class Generator {
             if (here.stream().anyMatch(s -> !s.modes().containsAll(env.modes()))) {
                 src.append("        String mode = host.launch().mode();\n");
             }
+            // First: a child's start is a started hook, so the parent's own started hooks run with the link up.
+            if (spawnsHere) {
+                spawns(src);
+            }
             for (Plan.Step s : here) {
                 statement(s, src);
             }
             src.append("    }\n");
         }
         return src.append("}\n").toString();
+    }
+
+    // --- links (clean-slate plan R5, Q7) ---------------------------------------------------------------------------
+
+    static final String LINK = "dev.vexelray.runtime.link.Link";
+
+    /** {@code @Surface(...)}: what this runtime's parts send and hear, for a parent compiled elsewhere. */
+    private String surface() {
+        Surface own = Surface.of(target.runtimeName(), model);
+        StringBuilder out = new StringBuilder("@dev.vexelray.runtime.api.Surface(");
+        String sep = "";
+        for (Map.Entry<String, List<Type>> e : List.of(Map.entry("sends", own.sends()), Map.entry("hears", own.hears()),
+                Map.entry("spawns", model.spawns().stream().map(Model.Spawn::entry).toList()))) {
+            if (e.getValue().isEmpty()) {
+                continue;
+            }
+            out.append(sep).append("\n        ").append(e.getKey()).append(" = {");
+            String comma = "";
+            for (Type t : e.getValue()) {
+                out.append(comma).append("\n                ").append(t.name()).append(".class");
+                comma = ",";
+            }
+            out.append('}');
+            sep = ",";
+        }
+        return out.append(")\n").toString();
+    }
+
+    /** Each {@code @Spawn}: the child linked, with what the link carries each way, started in the parent's started. */
+    private void spawns(StringBuilder src) {
+        Surface own = Surface.of(target.runtimeName(), model);
+        for (Model.Spawn s : model.spawns()) {
+            src.append("        ").append(LINK).append(".child(host, ").append(literal(s.name())).append(", new ")
+                    .append(s.wiring()).append("())\n")
+                    .append("                .over(").append(LINK).append(".Transport.").append(s.over()).append(")\n")
+                    .append("                .required(").append(s.required()).append(")\n");
+            carried(src, "down", own.carried(s.surface()), s);
+            carried(src, "up", s.surface().carried(own), s);
+            src.append("                .spawn();\n");
+        }
+    }
+
+    private void carried(StringBuilder src, String way, List<Type> topics, Model.Spawn s) {
+        for (Type t : topics) {
+            Channel c = model.channel(t);
+            src.append("                .").append(way).append('(').append(c.expression()).append(", ")
+                    .append(s.codecs().get(t)).append(")\n");
+        }
     }
 
     // --- one part --------------------------------------------------------------------------------------------------

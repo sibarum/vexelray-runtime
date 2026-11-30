@@ -11,13 +11,19 @@ import java.util.Objects;
  * @param state      a state channel (latest per key wins) rather than an edge
  * @param where      the constant's declaration
  * @param keyed      a state keyed by a part of its payload, so it holds one value per key
+ * @param local      marked {@code @Local}: it never crosses a link (clean-slate plan Q7)
  */
-public record Channel(Type payload, String expression, boolean state, Where where, boolean keyed) {
+public record Channel(Type payload, String expression, boolean state, Where where, boolean keyed, boolean local) {
 
     public Channel {
         Objects.requireNonNull(payload, "payload");
         Objects.requireNonNull(expression, "expression");
         Objects.requireNonNull(where, "where");
+    }
+
+    /** A channel that may cross a link. */
+    public Channel(Type payload, String expression, boolean state, Where where, boolean keyed) {
+        this(payload, expression, state, where, keyed, false);
     }
 
     /** A channel with no key. */
@@ -36,6 +42,11 @@ public record Channel(Type payload, String expression, boolean state, Where wher
 
     public static Channel edge(Type payload, String expression) {
         return new Channel(payload, expression, false, Where.named(expression));
+    }
+
+    /** This channel, kept home: {@code @Local} on its constant. */
+    public Channel asLocal() {
+        return new Channel(payload, expression, state, where, keyed, true);
     }
 
     public String kind() {

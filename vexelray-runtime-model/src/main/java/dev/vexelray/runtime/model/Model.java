@@ -2,6 +2,7 @@ package dev.vexelray.runtime.model;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -22,15 +23,56 @@ import java.util.Objects;
  * @param channels    every declared channel
  * @param values      what is known about value types; a type with none is shareable, not main-thread, not portable
  * @param complete    whether this is the whole runtime
+ * @param spawns      the runtimes it spawns ({@code @Spawn}, clean-slate plan R5), each with its surface
  */
 public record Model(Environment environment, List<Part> parts, List<Channel> channels, List<Value> values,
-                    boolean complete) {
+                    boolean complete, List<Spawn> spawns) {
 
     public Model {
         Objects.requireNonNull(environment, "environment");
         parts = List.copyOf(parts);
         channels = List.copyOf(channels);
         values = List.copyOf(values);
+        spawns = List.copyOf(spawns);
+    }
+
+    /** A runtime that spawns nothing. */
+    public Model(Environment environment, List<Part> parts, List<Channel> channels, List<Value> values,
+                 boolean complete) {
+        this(environment, parts, channels, values, complete, List.of());
+    }
+
+    /**
+     * A runtime this one spawns ({@code @Spawn}): the child's entry, its generated wiring, and what its parts send and
+     * hear, read from the wiring's {@code @Surface}.
+     *
+     * @param name     the link's name: {@code @Spawn(name)}, or the child's runtime name
+     * @param entry    the child's entry class
+     * @param wiring   the child's generated wiring, by canonical name
+     * @param required whether the parent needs it (Q14)
+     * @param over     the transport, as {@code -link}'s {@code Link.Transport} names it
+     * @param surface  what the child's parts send and hear
+     * @param codecs   each payload of the child's surface by the expression naming its intrabuf codec; one with none is
+     *                 not an intrabuf record
+     * @param where    the {@code @Spawn}
+     */
+    public record Spawn(String name, Type entry, String wiring, boolean required, String over, Surface surface,
+                        Map<Type, String> codecs, Where where) {
+        public Spawn {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(entry, "entry");
+            Objects.requireNonNull(wiring, "wiring");
+            Objects.requireNonNull(over, "over");
+            Objects.requireNonNull(surface, "surface");
+            codecs = Map.copyOf(codecs);
+            Objects.requireNonNull(where, "where");
+        }
+
+        /** Required, over the in-VM transport, named by the child's runtime name. */
+        public static Spawn of(Type entry, String wiring, Surface surface, Map<Type, String> codecs) {
+            return new Spawn(surface.runtime(), entry, wiring, true, "LOCAL", surface, codecs,
+                    Where.named("@Spawn(" + entry.simple() + ")"));
+        }
     }
 
     public static Builder in(Environment environment) {
@@ -140,6 +182,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         private final List<Part> parts = new ArrayList<>();
         private final List<Channel> channels = new ArrayList<>();
         private final List<Value> values = new ArrayList<>();
+        private final List<Spawn> spawns = new ArrayList<>();
         private boolean complete = true;
 
         private Builder(Environment environment) {
@@ -161,6 +204,12 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
             return this;
         }
 
+        /** A runtime this one spawns. */
+        public Builder spawn(Spawn spawn) {
+            spawns.add(Objects.requireNonNull(spawn, "spawn"));
+            return this;
+        }
+
         /** A library compiled with no entry: allowed to need what another module supplies. */
         public Builder library() {
             complete = false;
@@ -168,7 +217,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         }
 
         public Model build() {
-            return new Model(environment, parts, channels, values, complete);
+            return new Model(environment, parts, channels, values, complete, spawns);
         }
     }
 }
