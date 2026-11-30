@@ -70,4 +70,35 @@ final class SpawnerTest {
                     "what crossed the link was written, and flushed by the child's orderly close");
         }
     }
+
+    @Test
+    void aSettingMovesTheGreeterIntoTheSpawnersJvm() throws Exception {
+        runsTheGreeterInItsJvm(java(), dir);
+    }
+
+    /**
+     * {@code --spawn.greeter.in=same}: the greeter, compiled as a child process, runs in the spawner's own JVM over the
+     * in-VM transport, with no process of its own, and closes first on Ctrl+C or SIGTERM as before.
+     */
+    static void runsTheGreeterInItsJvm(List<String> command, Path dir) throws Exception {
+        Path journal = dir.resolve("same.journal");
+        command = new ArrayList<>(command);
+        command.addAll(List.of("--spawn.greeter.in=same", "--greeter.journal=" + journal));
+        try (Running spawner = new Running(command, dir)) {
+            String heard = spawner.awaitPrefix("spawner heard [2 lines]", 60);
+            assertEquals("spawner heard [2 lines] on vexel-daemon-feeder", heard, String.join("\n", spawner.lines()));
+            assertTrue(spawner.await("progress [2 lines] on vexel-daemon-printer", 10),
+                    "the greeter's output is the spawner's own, unmarked: " + spawner.lines());
+            String fed = spawner.awaitPrefix("fed on vexel-daemon-feeder in ", 10);
+            long parent = Long.parseLong(fed.substring(fed.lastIndexOf(' ') + 1));
+            assertTrue(spawner.descendants().stream().noneMatch(p -> p.parent().map(ProcessHandle::pid)
+                    .orElse(-1L) == parent && !p.info().command().orElse("").toLowerCase(Locale.ROOT)
+                    .endsWith("conhost.exe")), "no process of its own: " + spawner.descendants());
+
+            int status = spawner.interrupt(60);
+            assertTrue(status == 130 || status == 143, "ended by its signal: " + status + "\n" + spawner.lines());
+            assertEquals(List.of("from the spawner", "and again"), Files.readAllLines(journal),
+                    "closed first, in order, in the same JVM");
+        }
+    }
 }

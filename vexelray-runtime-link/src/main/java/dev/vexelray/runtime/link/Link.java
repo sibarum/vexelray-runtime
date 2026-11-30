@@ -99,6 +99,16 @@ public final class Link {
      */
     public static final String MAIN = "VEXEL_MAIN";
 
+    private static final sibarum.probe.Log LOG = sibarum.probe.Log.of("runtime.link");
+
+    /**
+     * The setting that moves a child: {@code spawn.<name>.in}, {@code same} or {@code child}, on the parent's command
+     * line ({@code --spawn.worker.in=child}) or as {@code -D}, over what its spawn says (clean-slate plan Q12).
+     */
+    public static String placementKey(String name) {
+        return "spawn." + name + ".in";
+    }
+
     private Link() {
     }
 
@@ -151,14 +161,15 @@ public final class Link {
     }
 
     /**
-     * {@code own}, and every setting key of each child, as its wiring gives them (its own spawns' included): what a
-     * spawning wiring's {@link Wiring#settingKeys} gives, so the parent's command line may set its children's settings,
-     * and each child is passed those it declares.
+     * {@code own}, every setting key of each child, as its wiring gives them (its own spawns' included), and each
+     * child's {@link #placementKey}: what a spawning wiring's {@link Wiring#settingKeys} gives, so the parent's command
+     * line may set its children's settings and move them, and each child is passed those it declares.
      */
     public static java.util.Set<String> settingKeys(java.util.Set<String> own, Spawn... spawns) {
         java.util.Set<String> all = new java.util.TreeSet<>(own);
         for (Spawn s : spawns) {
             all.addAll(s.wiring.settingKeys());
+            all.add(placementKey(s.name));
         }
         return java.util.Set.copyOf(all);
     }
@@ -289,6 +300,7 @@ public final class Link {
         /** Declare it, in {@code parent}. */
         public Child spawn(Host parent) {
             Objects.requireNonNull(parent, "parent");
+            placed(parent.setting(placementKey(name), "").strip().toLowerCase(java.util.Locale.ROOT));
             if (in == In.CHILD_PROCESS && transport == Transport.LOCAL) {
                 throw new IllegalArgumentException(name + " runs as a child process, and the in-VM transport does not"
                         + " leave the JVM: over(UDS) or over(TCP)");
@@ -300,6 +312,41 @@ public final class Link {
             Child child = new Child(parent, this);
             child.register();
             return child;
+        }
+
+        /**
+         * Where the setting {@code spawn.<name>.in} puts the child, if it is set (clean-slate plan Q12: the compiled
+         * placement is a default a setting overrides): {@code same} or {@code child}. A child moved out of the JVM over
+         * the in-VM transport runs over {@code UDS}; one moved in runs over the in-VM transport, and is not restarted.
+         */
+        private void placed(String setting) {
+            if (setting.isEmpty()) {
+                return;
+            }
+            In chosen = switch (setting) {
+                case "same", "same_process" -> In.SAME_PROCESS;
+                case "child", "child_process" -> In.CHILD_PROCESS;
+                default -> throw new IllegalArgumentException(placementKey(name) + " is '" + setting + "': same, to"
+                        + " run " + name + " in this JVM, or child, to run it as a process of its own");
+            };
+            if (chosen == in) {
+                return;
+            }
+            in = chosen;
+            if (in == In.CHILD_PROCESS) {
+                if (transport == Transport.LOCAL) {
+                    transport = Transport.UDS;
+                }
+            } else {
+                transport = Transport.LOCAL;
+                if (restarts > 0) {
+                    LOG.warn("{} runs in its parent's JVM by its setting, so its {} restart(s) do not apply", name,
+                            restarts);
+                    restarts = 0;
+                }
+            }
+            LOG.info("{} runs {} by its setting {}, over {}", name, in == In.CHILD_PROCESS ? "as a child process"
+                    : "in its parent's JVM", placementKey(name), transport);
         }
 
         /**

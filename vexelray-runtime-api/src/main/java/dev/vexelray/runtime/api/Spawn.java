@@ -28,6 +28,9 @@ import java.lang.annotation.Target;
  * <p><b>Where it runs</b> (Q12): {@link #in()}, in the parent's JVM by default, or as a process of its own, started
  * from the parent's own executable with {@code --runtime=<name>} (Q13), which may be restarted on failure
  * ({@link #restarts()}). A child process whose parent ends without asking closes by itself.
+ * What it compiles with is a default: the setting {@code spawn.<name>.in}, {@code same} or {@code child}, on the
+ * parent's command line or as {@code -D}, moves it ({@code --spawn.worker.in=child}). Moved out over the in-VM
+ * transport it runs over {@code UDS}; moved in, over the in-VM transport, with no restarts.
  *
  * <p><b>Draft spellings</b>: {@code in}, {@code restarts}.
  */

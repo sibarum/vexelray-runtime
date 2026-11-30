@@ -31,4 +31,13 @@ final class SpawnerNativeTest {
         command.addAll(GreeterTest.properties());
         SpawnerTest.runsTheSpawner(command, dir);
     }
+
+    @Test
+    void aSettingMovesTheGreeterIntoTheNativeSpawner() throws Exception {
+        String binary = System.getProperty("native.binary");
+        Path path = Files.exists(Path.of(binary)) ? Path.of(binary) : Path.of(binary + ".exe");
+        List<String> command = new ArrayList<>(List.of(path.toString()));
+        command.addAll(GreeterTest.properties());
+        SpawnerTest.runsTheGreeterInItsJvm(command, dir);
+    }
 }

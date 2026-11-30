@@ -355,9 +355,10 @@ public final class Generator {
                     .append(", new ").append(s.wiring()).append("())\n")
                     .append("                .over(").append(LINK).append(".Transport.").append(s.over()).append(")\n");
             if (s.childProcess()) {
-                src.append("                .in(").append(LINK).append(".In.CHILD_PROCESS)\n")
-                        .append("                .entry(").append(literal(entry)).append(")\n");
+                src.append("                .in(").append(LINK).append(".In.CHILD_PROCESS)\n");
             }
+            // Named whatever the placement: spawn.<name>.in=child may move an in-JVM child out.
+            src.append("                .entry(").append(literal(entry)).append(")\n");
             src.append("                .required(").append(s.required()).append(")\n");
             if (s.restarts() > 0) {
                 src.append("                .restartOnFailure(").append(s.restarts()).append(")\n");

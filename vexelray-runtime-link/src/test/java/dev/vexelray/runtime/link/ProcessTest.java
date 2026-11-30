@@ -228,4 +228,42 @@ final class ProcessTest {
         typo.own = new String[]{"--worker.factr=7"};
         assertEquals(Headless.USAGE, typo.launch().get(60, TimeUnit.SECONDS), "a key no runtime declares is refused");
     }
+
+    /**
+     * The placement a spawn compiles with is a default: {@code spawn.<name>.in} on the parent's command line moves the
+     * child out of the JVM, over a socket, or into it, over the in-VM transport (clean-slate plan Q12).
+     */
+    @Test
+    void aChildIsMovedInOrOutOfItsParentsJvmByASetting() throws Exception {
+        Parent out = new Parent(Link.Transport.LOCAL, true, 0);
+        out.in = Link.In.SAME_PROCESS;
+        out.own = new String[]{"--spawn.worker.in=child"};
+        CompletableFuture<Integer> moved = out.launch();
+        out.ping(1);
+        await("a pong from the moved-out child", () -> out.pongs.size() == 1);
+        assertEquals(Link.In.CHILD_PROCESS, out.child.in());
+        assertEquals(Link.Transport.UDS, out.child.transport(), "out of the JVM, the in-VM transport becomes uds");
+        assertEquals("vexel-daemon-worker@" + out.child.pids().get(0), out.pongs.get(0).thread());
+        out.running().stop();
+        assertEquals(0, moved.get(60, TimeUnit.SECONDS));
+
+        Parent in = new Parent(Link.Transport.TCP, true, 2);
+        in.own = new String[]{"--spawn.worker.in=same"};
+        CompletableFuture<Integer> kept = in.launch();
+        in.ping(1);
+        await("a pong from the moved-in child", () -> in.pongs.size() == 1);
+        assertEquals(Link.In.SAME_PROCESS, in.child.in());
+        assertEquals(Link.Transport.LOCAL, in.child.transport());
+        assertEquals(List.of(), in.child.pids(), "no process");
+        assertEquals("vexel-daemon-worker@" + ProcessHandle.current().pid(), in.pongs.get(0).thread());
+        in.running().stop();
+        assertEquals(0, kept.get(60, TimeUnit.SECONDS));
+
+        Parent wrong = new Parent(Link.Transport.UDS, true, 0);
+        wrong.own = new String[]{"--spawn.worker.in=elsewhere"};
+        java.util.concurrent.ExecutionException e = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> wrong.launch().get(60, TimeUnit.SECONDS));
+        assertTrue(e.getCause().getMessage().contains("spawn.worker.in is 'elsewhere': same, to run worker in this"
+                + " JVM, or child"), e.getCause().getMessage());
+    }
 }

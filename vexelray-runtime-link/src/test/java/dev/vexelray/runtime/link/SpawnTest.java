@@ -175,6 +175,7 @@ final class SpawnTest {
                     private static dev.vexelray.runtime.link.Link.Spawn link0() {
                         return dev.vexelray.runtime.link.Link.child("worker", new app.worker.WorkerWiring())
                                 .over(dev.vexelray.runtime.link.Link.Transport.LOCAL)
+                                .entry("app.Parent")
                                 .required(true)
                                 .down(app.wire.Ping.TOPIC, app.wire.PingIntrabuf.CODEC)
                                 .up(app.wire.Pong.TOPIC, app.wire.PongIntrabuf.CODEC);
