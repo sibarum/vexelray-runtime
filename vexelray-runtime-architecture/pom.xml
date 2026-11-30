@@ -49,6 +49,12 @@
         </dependency>
         <dependency>
             <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-link</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
             <artifactId>vexelray-runtime-testing</artifactId>
             <scope>test</scope>
         </dependency>

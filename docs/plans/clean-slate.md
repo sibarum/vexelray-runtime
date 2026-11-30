@@ -679,6 +679,7 @@ exists, against the milestones below:
 | **R2** | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)`, `@Local`/`@Deadline`/`@IdempotencyKey` (Q16). **2026-11-28:** ruled by the author, each as drafted (*R2's rulings*, below); `@MainThread`'s text rewritten as the profile's flag; Q3, Q10, Q11, Q15, Q16 closed | Of Q11's additions (built 2026-11-28, §2.9.1): an *each* stage hooked by a source, destination or view. The framework annotations R2 keeps as they were are not re-read one by one |
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime. **Later on 2026-11-21:** the generator (`Generator`, `GeneratorTest`), and a sample built through a hand-written model whose wiring is held to a golden file, compiled with `-Xlint:all -Werror`, and run on a real `Host` (`-host`'s `GeneratedWiringTest`: a daemon with hooks, a component, a job, `All<T>`, a setting, a session-only recipe, a closeable) . **2026-11-23:** the annotation processor (`RuntimeProcessor`, `Reader`): the sample, annotated, is compiled by `-host`'s build with the processor and generates the same golden wiring as the hand-built model, which then runs; each refusal is shown at its Java element (`RuntimeProcessorTest`, 14); static `@Provides`, named job lanes, `@Daemon(name)`; Q16's spellings drafted as `@Local`, `@Deadline`, `@IdempotencyKey` . **Later on 2026-11-23:** destinations (at start, or a connection per key, reading too when also a `@Source`), a source's `run(request, closer)` and `stop`, `Absences` for a recipe answering null; `-testing` (`Compilation`, `Golden`, `ProfileTableTest`, `Models`), which the processor's, the sample's and the headless table tests now use; `-acceptance`'s greeter, compiled by the processor, run as a JVM program and, with `-Pnative`, as a 15 MB native binary built in 21 s with no reachability config, both by test. **2026-11-29:** bindings B2 built and closed (bindings plan §7.3, §7.4): generation, `@Derive` purity, BQ6's identity opt-in, BQ3's diamond note, and the greeter binding across three parts, JVM and native | `vexelray-build` stamping |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9). **2026-11-23:** Q20's pacing (`Pacing`: the frame gap with its two parks, a batch limit on atchung's new `Pump.drain(max)`, back to back as the opt-out), shown by `DaemonPacingTest` (a lone message at once, a storm a batch a frame, a batch limit in order, a ping-pong paced to the frame and spinning without it); the watchdog's per-daemon timeouts (`stall`, `busy`) and its heartbeat; `@Daemon(frame, batch, stall, busy)`, read by the processor and written into the daemon's declaration; the model refuses a misspelt pace and an unbounded mailbox on a daemon, and reports each loop of topics between daemons, refusing one that nothing paces; `-acceptance`'s greeter grows a journal daemon (a file opened while starting, flushed while stopping) and a listener on a loopback socket built from the journal's own file, and its tests check, on the JVM and as a native binary with empty reachability config, that it starts its daemons, answers on its socket, logs the watchdog's heartbeat, and on Ctrl+C (SIGTERM elsewhere) runs the stopping hooks in reverse order and exits 130 | The shared frame clock and staggered frames (Q20's item 1: each daemon has its own clock); the static analysis past loops (what each loop writes, and conflicting writes, Q20's item 5); the SIGTERM run on Linux, which the tests do but this machine cannot |
+| **R5** | **2026-11-29:** Q12–Q14 ruled (§5.1). R5a by hand: `-link` (`Link`, `Child`, `LinkState`, `ChildExited`), an in-JVM child over the in-VM, `uds` or `tcp` transport, its start in the parent's `started`, its close first in the parent's, `required`; `Host.stop(status)`, `Host.closing`, `Daemons.settle`, `Headless.spawned()`; `LinkTest` (8), the guard seeing the wire in `-link` only (R5a, under R5 below) | `@Spawn` and the processor; Q7; `--runtime` and the child process (R5b); `SimTransport`; an outbox; native parent and child; `-testing`'s two-runtime harness |
 
 
 #### What building the model decided (2026-11-21), for ruling
@@ -909,6 +910,41 @@ throughout, so they keep building at every step by construction.
   - **Failure is not silent.** Killing the child is reported to the parent as Q14 settles, never as silence.
   - **The fast path stays clean.** The architecture guard shows no elektro-Q name outside `-link`.
 
+##### R5a: the in-JVM spawn, built by hand (2026-11-29)
+
+Built after Q12–Q14 were ruled (§5.1), as B0 was: the runtime half first, driven by hand-written wirings, with the
+model and the processor next.
+
+- **`-link`**, the only module naming the wire: `Link.child(host, name, wiring)` declares a child, with its command
+  line, its transport (`LOCAL`, `UDS` or `TCP` on loopback), whether it is `required` (true unless set), and what the
+  link carries, by hand and per direction (`down`: published in the parent, heard in the child; `up`: the reverse),
+  each topic with its intrabuf codec. A topic crosses one way; listing it both ways is refused. Deriving the list
+  from what each runtime publishes and hears is Q7, still open.
+- **The child's life** (`Child`). It starts in the parent's `started` stage as a hook of its own (`link:<name>`): the
+  parent's end of the link opens, the child is built on `vexel-runtime-<name>` by `Headless.host().spawned()`, its
+  bus bridged once built (so what it sends while starting crosses), started, and waited for until it runs and the
+  link is connected, at most 30 s. A required child that does not start fails the parent's `started`, so the parent
+  exits with `START_FAILED`. The link's state is `LinkState` (keyed by child: `connected`, `disconnected`, `lost`,
+  `lost` final) on the parent's bus, and the end of each run is `ChildExited` (status, and whether the parent's close
+  ended it). A required child that ends by itself closes its parent in order, with the child's status or `Link.LOST`
+  (69) for a clean end; one not required is only reported.
+- **The parent's close reaches the child first.** `Host.closing(hook)` runs before the daemons are superseded: the
+  link stops each child and waits for it, then `Daemons.settle` has each open daemon deliver what is queued for it,
+  so the parent's daemons hear the child's last messages before their own `stopping`. `LinkTest` holds the order:
+  the child's `stopping`, the parent's daemon hearing the exit, then the parent's `stopping`.
+- **What the host gained.** `Host.stop()` and `stop(status, why)` (the first non-zero status asked for is the exit
+  status; `Headless` returns it), `Host.closing`, `Daemons.settle`, and `Headless.spawned()` (no `Faults` install, no
+  signal hook, no exit) with `Headless.at(point, call)`.
+- **Shown by** `LinkTest` (8): one conversation over each transport, answered on the child's daemon, in order; the
+  parent's close; a required child ending itself (the parent exits 69); one not required (reported, the parent goes
+  on); a required child failing to start (the parent's start fails); one not required failing to start; a topic
+  carried both ways refused. Run twelve times in a row green, after one race was found and fixed: the transport's
+  own report of the closed socket could arrive after `lost`. `GuardsTest` now sees the wire in `-link` and only there.
+- **Not built yet:** `@Spawn` and the processor's half (the model's spawn node, the generated `Link` calls, Q7's
+  rule for what crosses); `--runtime` (Q13) and the child process with its restart policy (R5b); `SimTransport`
+  under loss; an outbox (nothing is held while a link is down); the native parent and child; `-testing`'s two-runtime
+  harness, which `LinkTest`'s `ParentWiring` is the first draft of.
+
 #### R6: The knowledge engine adopts it
 
 - **Deliverable:** in `vexelray-knowledge-engine`, the node roles of §2.7 as headless runtimes of portable
@@ -1001,7 +1037,12 @@ the migration is designed against a finished API and not alongside one. What tha
   in the child halts the parent, as a halt in a lane does today. It depends on Q12, since a child process can be
   restarted and an in-JVM runtime that halts has probably taken the JVM with it.
 
-  **Q12, Q13 and Q14 are drafted for ruling in §5.1** (2026-11-29), with options and a recommendation for each.
+  **Q12, Q13 and Q14: Closed** (the author, 2026-11-29): **each as recommended in §5.1.** Spawned both ways, in-JVM
+  first (R5a) and child process next (R5b); several runtimes per binary, chosen by `--runtime`, with Q9's one entry per
+  compilation kept; a child process's failure reported as link states with a `restart`/`required` policy,
+  `required` true by default, and an in-JVM child's halt shared with its parent. The spellings stay drafts. This
+  also settles Q4 (an in-JVM child keeps its own `Lanes`, daemons and watchdog, on a host that neither installs
+  `Faults` nor exits the process) and Q5's "your parent is stopping" half (§5.1). Q7 is not ruled by it.
 - **Q15: Components and jobs under the daemon as the unit. Closed** (the author, 2026-11-28): separate kinds (§4.0,
   *R2's rulings*). The question was: If the daemon is the runtime's basic unit, is a
   `@Component` a daemon that shares the logic lane's tick, and a `@Job` a daemon-owned pool? Or do they stay

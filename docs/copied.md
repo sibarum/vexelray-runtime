@@ -50,12 +50,12 @@ These are mechanical and are not repeated per file:
 | `Jobs` | `-shell` | `reply` and `effect` overloads taking a named job lane; the old ones run on the shared lane. `Host.jobLane(lane)` counts a named lane's jobs in `owesNothing`. |
 | `Inboxes` | `-shell` | The `CloseRequested` addressing is cut until Q5. |
 | `Faults` | `-shell` | Public, with a public `install(RuntimeInfo)`, so any host installs it. |
-| `Host` | `-shell` `Shell` | The generic half: launch, info, bus, timer, senders, disposer, lanes, job lane, owed, `--logic`, inboxes, settings (`--key`, `-D`, then the overridable `stored(key)`, then the default). New: `lifecycle()`, `daemons()`, `start()`, `close()`'s ordered stages, `stages()` for a subclass's own. `startComponents()` keeps its name. New for bindings: `bindingGraph()`, a component's `bindings(...)`, and `start()` checking the graph first. |
+| `Host` | `-shell` `Shell` | The generic half: launch, info, bus, timer, senders, disposer, lanes, job lane, owed, `--logic`, inboxes, settings (`--key`, `-D`, then the overridable `stored(key)`, then the default). New: `lifecycle()`, `daemons()`, `start()`, `close()`'s ordered stages, `stages()` for a subclass's own. `startComponents()` keeps its name. New for bindings: `bindingGraph()`, a component's `bindings(...)`, and `start()` checking the graph first. New for links (R5a): `stop()`, `stop(status, why)`, `stopStatus()`, `closing(hook)`. |
 | `Wiring` | `-shell` | Two phases, `config(Host)` and `run(Host)`, for the headless profile; the window's members stay in the GUI's. |
 | `RuntimeInfo` | `-shell` `AppInfo` | `name`, `formerNames`, `settingKeys`; the window's title and size stay in `AppInfo`. |
 | `Diagnostics` | `vexelray` `vexelray-diagnostics` | `dropped`, `recorded`, `reset` only. |
 | *Not copied:* `Heard` | `-shell` | It is what `Frames` (the GUI's headless test runner) hands back; it belongs with `-testing`. |
-| *New:* `Lifecycle`, `Daemons` | | Plan §2.4, §2.9. `Daemons` flushes a daemon's bindings after each batch, at its opening and as the close begins, and paces each daemon by its `Pacing` (Q20): a timed park after every batch, a batch limit, and what the watchdog asks of it (`stalled()`). |
+| *New:* `Lifecycle`, `Daemons` | | Plan §2.4, §2.9. `Daemons` flushes a daemon's bindings after each batch, at its opening and as the close begins, and paces each daemon by its `Pacing` (Q20): a timed park after every batch, a batch limit, and what the watchdog asks of it (`stalled()`). `settle(bound)`: each open daemon delivers what is queued, for a link closing its children (R5a). |
 | *New:* `Pacing` | | Plan Q20: a daemon's frame, batch limit and watchdog timeouts. |
 | *New:* `Bindings`, `BindingGraph` | | Bindings plan B0. `Bindings.Change` (equals, or identity for `@Bindable(identity = true)`) is BQ6. |
 

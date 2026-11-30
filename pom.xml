@@ -37,6 +37,9 @@
         <module>vexelray-runtime-testing</module>
         <!-- The headless host: runs a wiring, owns the main thread, turns a signal into an orderly close. -->
         <module>vexelray-runtime-host</module>
+        <!-- Runtimes spawning runtimes (R5): the child's host and the elektro-Q bridge. The only module that names the
+             wire, so a runtime that spawns nothing never loads it. -->
+        <module>vexelray-runtime-link</module>
         <!-- The acceptance runtime, compiled with the processor; -Pnative builds and runs its binary. -->
         <module>vexelray-runtime-acceptance</module>
         <!-- Guards by constant pool: no GUI, engine or framework name anywhere in the runtime. Test scope only. -->
@@ -64,6 +67,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <atchung.version>1.5-SNAPSHOT</atchung.version>
         <intrabuf.version>0.1.3</intrabuf.version>
+        <elektroq.version>1.5-SNAPSHOT</elektroq.version>
         <junit.version>5.11.4</junit.version>
     </properties>
 

@@ -350,6 +350,40 @@ public final class Daemons implements AutoCloseable {
     }
 
     /**
+     * Have every open daemon deliver what is queued for it now, on its own thread, and wait at most {@code bound} for
+     * all of them: what a link calls once its children have closed, so the parent's daemons have heard the children's
+     * last messages before the close supersedes them (clean-slate plan §5.1, Q14). A daemon not yet open, or already
+     * superseded or ended, is left alone; one that does not settle within the bound is logged, and the close goes on.
+     */
+    public void settle(java.time.Duration bound) {
+        List<java.util.concurrent.CompletableFuture<Void>> waits = new ArrayList<>();
+        for (Daemon d : all()) {
+            if (!d.open || d.superseding || d.ended()) {
+                continue;
+            }
+            java.util.concurrent.CompletableFuture<Void> done = new java.util.concurrent.CompletableFuture<>();
+            waits.add(done);
+            d.execute(() -> {
+                try {
+                    d.settleNow();
+                } finally {
+                    done.complete(null);
+                }
+            });
+        }
+        try {
+            java.util.concurrent.CompletableFuture.allOf(waits.toArray(java.util.concurrent.CompletableFuture[]::new))
+                    .get(bound.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            LOG.warn("the daemons did not settle within {} ms", bound.toMillis());
+        } catch (java.util.concurrent.ExecutionException e) {
+            LOG.warn("a daemon failed while settling: {}", e.getCause().toString());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
      * What the watchdog reports, by each daemon's own {@link Pacing}: a daemon whose batch has run longer than its
      * {@code stall} ({@code "daemon <name>"}), or that has found work waiting at every frame for longer than its
      * {@code busy} ({@code "daemon <name> (busy every frame)"}). Each stall's {@code delivery} names the batch, or the
@@ -576,6 +610,13 @@ public final class Daemons implements AutoCloseable {
                 flush();
             }
             return delivered;
+        }
+
+        /** {@link Daemons#settle}, on its own thread: batches back to back until nothing is queued, at most 64. */
+        private void settleNow() {
+            for (int i = 0; i < 64 && !superseding && batch(0) > 0; i++) {
+                // each batch delivers in arrival order and flushes the bindings, as a paced one does
+            }
         }
 
         /** The paced step: a timed park until the frame, a batch at the frame, or a park on the mailbox. */

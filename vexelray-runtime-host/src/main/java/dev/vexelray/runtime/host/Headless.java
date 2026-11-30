@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 /**
@@ -92,12 +93,35 @@ public final class Headless {
     }
 
     private final Map<Point, List<Lifecycle.Stage>> extra = new EnumMap<>(Point.class);
+    private final Map<Point, List<Consumer<HeadlessHost>>> calls = new EnumMap<>(Point.class);
     private IntConsumer halter;
+    private boolean spawned;
 
     private Headless() {
         for (Point p : Point.values()) {
             extra.put(p, new ArrayList<>());
+            calls.put(p, new ArrayList<>());
         }
+    }
+
+    /**
+     * A runtime spawned in another's JVM (clean-slate plan §5.1, Q4): it installs no fault policy and no signal hook,
+     * since the process is its parent's, and {@link #launch} never exits the process. Its watchdog still halts on a
+     * stall, which takes the parent with it: an in-JVM child fails with its parent (Q14).
+     */
+    public Headless spawned() {
+        this.spawned = true;
+        return this;
+    }
+
+    /**
+     * Call {@code call} with the host at {@code point}, after that point's extra stages: what a link uses to bridge a
+     * spawned runtime's bus once it is built ({@link Point#BUILT}) and to learn it is running ({@link Point#RUNNING}).
+     * A call that throws at {@code BUILT} or before ends the start as a wiring that threw does.
+     */
+    public Headless at(Point point, Consumer<HeadlessHost> call) {
+        calls.get(point).add(java.util.Objects.requireNonNull(call, "call"));
+        return this;
     }
 
     /** A headless host with nothing extra, to add stages to. */
@@ -147,10 +171,15 @@ public final class Headless {
             System.err.println(Launch.usage(info.name(), info.settingKeys()));
             return USAGE;
         }
-        Faults.install(info);
+        if (!spawned) {
+            Faults.install(info);
+        }
         List<Lifecycle.Stage> all = new ArrayList<>();
         extra.values().forEach(all::addAll);
         HeadlessHost host = new HeadlessHost(launch, info, all, halter);
+        if (spawned) {
+            return run(host, wiring, info, null);
+        }
         Thread hook = new Thread(() -> {
             shuttingDown = true;
             host.stop();
@@ -164,6 +193,11 @@ public final class Headless {
             }
         }, "vexel-signal");
         Runtime.getRuntime().addShutdownHook(hook);
+        return run(host, wiring, info, hook);
+    }
+
+    /** Build, start and run {@code host} until it is closed; {@code hook} the signal hook to remove, or null. */
+    private int run(HeadlessHost host, Wiring wiring, RuntimeInfo info, Thread hook) {
         try {
             host.daemons().pacing(sharedPacing(host));
             fire(host, Point.LAUNCHED);
@@ -197,6 +231,9 @@ public final class Headless {
             Thread.currentThread().interrupt();
         }
         removeHook(hook);
+        if (host.stopStatus() != 0) {
+            return host.stopStatus();
+        }
         if (!host.closeFailures().isEmpty()) {
             LOG.error("{} closed, but {} hook(s) failed: {}", info.name(), host.closeFailures().size(),
                     host.closeFailures());
@@ -223,10 +260,13 @@ public final class Headless {
         for (Lifecycle.Stage s : extra.get(at)) {
             host.fireExtra(s.name());   // a HALT stage that fails throws HaltedStage, which ends the start
         }
+        for (Consumer<HeadlessHost> c : calls.get(at)) {
+            c.accept(host);
+        }
     }
 
     private void removeHook(Thread hook) {
-        if (shuttingDown) {
+        if (hook == null || shuttingDown) {
             return;
         }
         try {

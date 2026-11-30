@@ -3,6 +3,7 @@ package dev.vexelray.runtime.architecture;
 import dev.vexelray.runtime.api.Daemon;
 import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.host.Headless;
+import dev.vexelray.runtime.link.Link;
 import dev.vexelray.runtime.model.Model;
 import dev.vexelray.runtime.processor.HeadlessProfile;
 import dev.vexelray.runtime.spi.Profile;
@@ -17,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The architecture guards of clean-slate plan §3.1, by constant pool: no GUI, engine, framework or tactroller name in
- * any runtime class; no elektro-Q name outside {@code -link} (which does not exist yet, so nowhere); and nothing on the
+ * any runtime class, {@code -link}'s included; no elektro-Q name outside {@code -link}, which does name it; and nothing on the
  * processor path naming the runtime path. Each guard is shown red on a planted violation first.
  */
 final class GuardsTest {
@@ -95,6 +96,14 @@ final class GuardsTest {
     @Test
     void noRuntimeClassNamesTheWire() {
         List<String> v = violations(RUNTIME_MODULES, NOT_OUTSIDE_LINK);
+        assertTrue(v.isEmpty(), String.join("\n", v));
+    }
+
+    /** {@code -link} is where the wire is, so the scan that keeps it out of everything else must see it there. */
+    @Test
+    void theLinkNamesTheWireAndNothingTheRuntimeMayNot() {
+        assertTrue(!violations(List.of(Link.class), NOT_OUTSIDE_LINK).isEmpty(), "-link names elektro-Q");
+        List<String> v = violations(List.of(Link.class), NOT_IN_THE_RUNTIME);
         assertTrue(v.isEmpty(), String.join("\n", v));
     }
 

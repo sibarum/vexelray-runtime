@@ -76,6 +76,12 @@ public class Host implements AutoCloseable {
     private boolean started;
     private boolean closed;
     private final List<Lifecycle.Failed> closeFailures = new ArrayList<>();
+    /** Run first as the close begins, last registered first: a spawned runtime's link closing its children. */
+    private final List<Runnable> closing = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** The thread running a close {@link #stop()} began; null until then. */
+    private Thread stopper;
+    /** The status a {@link #stop(int, String)} asked to end with; 0 when none did. */
+    private volatile int stopStatus;
 
     public Host(Launch launch, RuntimeInfo info) {
         this(launch, info, new Lanes(), false, null);
@@ -500,6 +506,15 @@ public class Host implements AutoCloseable {
         if (!replaying) {
             watchdog.haltAfter(closeBound().toNanos());
         }
+        List<Runnable> first = new ArrayList<>(closing);
+        java.util.Collections.reverse(first);
+        for (Runnable r : first) {
+            try {
+                r.run();
+            } catch (RuntimeException e) {
+                LOG.error("a closing hook of {} failed: {}", info.name(), e.toString());
+            }
+        }
         daemons.stopping();
         if (!lifecycle.fired(Lifecycle.STOPPING.name())) {
             closeFailures.addAll(lifecycle.fire(Lifecycle.STOPPING.name()));
@@ -514,6 +529,49 @@ public class Host implements AutoCloseable {
     /** Whether {@link #close} has begun. */
     public synchronized boolean closed() {
         return closed;
+    }
+
+    /**
+     * Run {@code hook} as the close begins, before the daemons are superseded and before {@code stopping}, while every
+     * part still delivers: what a spawned runtime's link uses to close its children first, so the parent's daemons hear
+     * their last state (clean-slate plan §5.1, Q14). Hooks run last registered first; one that throws is logged and the
+     * close goes on.
+     */
+    public void closing(Runnable hook) {
+        closing.add(java.util.Objects.requireNonNull(hook, "hook"));
+    }
+
+    /**
+     * Begin the orderly close on a thread of its own ({@code vexel-stop}) and return: from a daemon, a component, a
+     * signal, a link or a test. Idempotent. A host whose kind waits for its close (a headless main thread) overrides
+     * this to be told.
+     */
+    public synchronized void stop() {
+        if (stopper != null) {
+            return;
+        }
+        stopper = Thread.ofPlatform().name("vexel-stop").start(this::close);
+    }
+
+    /**
+     * {@link #stop()}, asking the runtime to end with {@code status} rather than its own: what a link calls when a
+     * required child is lost for good (clean-slate plan §5.1, Q14). The first non-zero status asked for is kept.
+     */
+    public void stop(int status, String why) {
+        if (status != 0) {
+            synchronized (this) {
+                if (stopStatus == 0) {
+                    stopStatus = status;
+                }
+            }
+            LOG.error("{} is closing with status {}: {}", info.name(), status, why);
+        }
+        stop();
+    }
+
+    /** The status a {@link #stop(int, String)} asked this runtime to end with, or 0 when none did. */
+    public int stopStatus() {
+        return stopStatus;
     }
 
     /** The hooks that failed while closing: the reason a host exits non-zero after an otherwise orderly close. */
