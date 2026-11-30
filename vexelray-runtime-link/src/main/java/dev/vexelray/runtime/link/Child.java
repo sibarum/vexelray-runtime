@@ -11,6 +11,8 @@ import sibarum.elektro.queue.DefaultConduit;
 import sibarum.elektro.queue.message.PeerId;
 import sibarum.elektro.queue.transport.PeerListener;
 import sibarum.elektro.queue.transport.local.ElektroLocal;
+import sibarum.elektro.queue.transport.local.LocalTransport;
+import sibarum.elektro.queue.Action;
 import sibarum.elektro.queue.transport.tcp.ElektroTcp;
 import sibarum.elektro.queue.transport.tcp.TcpTransport;
 import sibarum.elektro.queue.transport.uds.ElektroUds;
@@ -77,10 +79,17 @@ public final class Child {
     private int incarnation;
     private final List<Long> pids = new java.util.concurrent.CopyOnWriteArrayList<>();
 
+    // What the parent sends a child process while it is not ready (Outbox), and whether it is: one lock for both.
+    private final Outbox outbox;
+    private boolean open;
+    private final List<Runnable> heldSubscriptions = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final java.util.Map<Link.Carried<?>, Action<?>> actions = new java.util.concurrent.ConcurrentHashMap<>();
+
     Child(Host parent, Link.Spawn spec) {
         this.parent = parent;
         this.spec = spec;
         this.restartsLeft = spec.restarts;
+        this.outbox = new Outbox(spec.outbox);
     }
 
     /** The child's name, as it was spawned. */
@@ -130,7 +139,11 @@ public final class Child {
         server.start().toCompletableFuture().join();
         parentBridge = new ElektroBridge(parent.bus(), server);
         for (Link.Carried<?> c : spec.down) {
-            outbound(parentBridge, c);
+            if (spec.in == Link.In.CHILD_PROCESS) {
+                held(c);           // through the outbox: a child process may be down, and restarted
+            } else {
+                outbound(parentBridge, c);
+            }
         }
         for (Link.Carried<?> c : spec.up) {
             inbound(parentBridge, c);
@@ -144,6 +157,9 @@ public final class Child {
 
             @Override
             public void onDisconnected(PeerId peer) {
+                synchronized (outbox) {
+                    open = false;
+                }
                 state(LinkState.DISCONNECTED);      // ignored once lost
             }
         });
@@ -152,6 +168,7 @@ public final class Child {
             parentBridge.outbound(CloseChild.TOPIC, Link.CLOSE);
             parent.bus().subscribe(ChildReady.TOPIC, r -> {
                 if (r.runtime().equals(spec.name)) {
+                    opened();
                     ready.complete(null);
                     running.complete(null);
                 }
@@ -378,10 +395,72 @@ public final class Child {
         };
     }
 
+    // ---- the outbox ----------------------------------------------------------------------------------------------
+
+    /** Carry {@code c} down through the outbox: sent while the child is ready, held while it is not. */
+    private <T> void held(Link.Carried<T> c) {
+        Action<T> action = server.action(c.type());
+        actions.put(c, action);
+        var sub = parent.bus().subscribe(c.topic(), event -> {
+            synchronized (outbox) {
+                if (open) {
+                    action.emit(event);
+                } else if (!outbox.hold(c, event) && outbox.refused() == 1) {
+                    LOG.warn("{}'s outbox for {} is full ({} edges): what it is sent until the child is ready again"
+                            + " is refused, and counted", parent.info().name(), spec.name, spec.outbox);
+                }
+            }
+        });
+        heldSubscriptions.add(sub::close);
+    }
+
+    /** The child is ready: send what was held, in order, then send as it comes. */
+    private void opened() {
+        int sent;
+        synchronized (outbox) {
+            sent = outbox.size();
+            outbox.drain(this::emit);
+            open = true;
+        }
+        if (sent > 0 || outbox.refused() > 0) {
+            LOG.info("{} sent {} its {} held message(s); {} refused past the outbox's capacity so far",
+                    parent.info().name(), spec.name, sent, outbox.refused());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> void emit(Link.Carried<T> c, Object event) {
+        ((Action<T>) actions.get(c)).emit((T) event);
+    }
+
+    /** Whether the child is ready and what is sent goes straight to it: for tests. */
+    boolean open() {
+        synchronized (outbox) {
+            return open;
+        }
+    }
+
+    /** How many messages are held for the child now, and how many were refused: for tests. */
+    int[] outboxCounts() {
+        synchronized (outbox) {
+            return new int[]{outbox.size(), outbox.refused()};
+        }
+    }
+
     // ---- the end --------------------------------------------------------------------------------------------------
 
     private void ended(int status) {
         boolean byParent = parentClosing;
+        int dropped;
+        synchronized (outbox) {
+            open = false;
+            dropped = outbox.discard();
+        }
+        if (dropped > 0) {
+            LOG.warn("{}'s link to {} is lost with {} message(s) held for it", parent.info().name(), spec.name,
+                    dropped);
+        }
+        heldSubscriptions.forEach(Runnable::run);
         state(LinkState.LOST);
         parent.bus().publish(ChildExited.TOPIC, new ChildExited(id(), spec.name, status, byParent));
         if (parentBridge != null) {
@@ -509,7 +588,9 @@ public final class Child {
     private Conduit serverConduit() {
         String name = parent.info().name();
         return switch (spec.transport) {
-            case LOCAL -> ElektroLocal.server(name, endpoint(), spec.registry());
+            case LOCAL -> spec.wrap == null ? ElektroLocal.server(name, endpoint(), spec.registry())
+                    : new DefaultConduit(name, spec.wrap.apply(LocalTransport.listening(endpoint()), true),
+                    spec.registry());
             case UDS -> {
                 socket = Path.of(System.getProperty("java.io.tmpdir"),
                         "vexel-" + ProcessHandle.current().pid() + "-" + run + ".sock");
@@ -529,7 +610,9 @@ public final class Child {
 
     private Conduit clientConduit() {
         return switch (spec.transport) {
-            case LOCAL -> ElektroLocal.client(spec.name, endpoint(), spec.registry());
+            case LOCAL -> spec.wrap == null ? ElektroLocal.client(spec.name, endpoint(), spec.registry())
+                    : new DefaultConduit(spec.name, spec.wrap.apply(LocalTransport.connecting(endpoint()), false),
+                    spec.registry());
             case UDS -> ElektroUds.client(spec.name, socket, spec.registry());
             case TCP -> ElektroTcp.client(spec.name, InetAddress.getLoopbackAddress().getHostAddress(),
                     tcp.boundPort(), spec.registry());

@@ -56,6 +56,13 @@
             <artifactId>elektroq-transport-tcp</artifactId>
             <version>${elektroq.version}</version>
         </dependency>
+        <!-- LossTest: a link under elektro-Q's reliable layer over its network simulator. -->
+        <dependency>
+            <groupId>sibarum.elektro.queue</groupId>
+            <artifactId>elektroq-netcode</artifactId>
+            <version>${elektroq.version}</version>
+            <scope>test</scope>
+        </dependency>
         <!-- SpawnTest: a child runtime and its parent compiled in-process, each with the processors, then run. -->
         <dependency>
             <groupId>dev.vexelray.runtime</groupId>

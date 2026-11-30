@@ -42,6 +42,8 @@ final class ProcessTest {
         final String[] args;
         Link.In in = Link.In.CHILD_PROCESS;
         String[] own = new String[0];
+        int outbox = 256;
+        Link.Wrap wrap;
         Child child;
 
         Parent(Link.Transport transport, boolean required, int restarts, String... args) {
@@ -69,8 +71,9 @@ final class ProcessTest {
             daemons.mailbox(asker, "Asker#pong", LinkTest.Pong.TOPIC, (pong, s) -> pongs.add(pong), Daemons.CAPACITY);
             daemons.mailbox(asker, "Asker#exited", ChildExited.TOPIC, (exit, s) -> exits.add(exit), Daemons.CAPACITY);
             host.bus().subscribe(ChildReady.TOPIC, r -> ready.add(r.runtime()));
-            child = ProcessMain.worker().in(in).over(transport).required(required)
-                    .restartOnFailure(restarts).entry(ProcessMain.class.getName()).args(args).spawn(host);
+            Link.Spawn spawn = ProcessMain.worker().in(in).over(transport).required(required)
+                    .restartOnFailure(restarts).entry(ProcessMain.class.getName()).args(args).outbox(outbox);
+            child = (wrap == null ? spawn : spawn.wrapped(wrap)).spawn(host);
         }
 
         CompletableFuture<Integer> launch() {

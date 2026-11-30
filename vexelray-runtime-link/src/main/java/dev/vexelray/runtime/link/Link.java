@@ -174,6 +174,11 @@ public final class Link {
         return java.util.Set.copyOf(all);
     }
 
+    /** Wraps an end's raw transport: {@code server} for the parent's end. */
+    interface Wrap {
+        sibarum.elektro.queue.transport.Transport apply(sibarum.elektro.queue.transport.Transport raw, boolean server);
+    }
+
     /** A carried topic and its wire type. */
     record Carried<T>(Topic<T> topic, MessageType<T> type) {
     }
@@ -190,6 +195,8 @@ public final class Link {
         int restarts;
         String entry;
         List<String> command;
+        int outbox = Outbox.CAPACITY;
+        Wrap wrap;
         final List<Carried<?>> down = new ArrayList<>();
         final List<Carried<?>> up = new ArrayList<>();
 
@@ -249,6 +256,24 @@ public final class Link {
          */
         public Spawn entry(String className) {
             this.entry = Objects.requireNonNull(className, "className");
+            return this;
+        }
+
+        /**
+         * How many edges the parent holds for a child process while it is down, as between a failure and its restart
+         * ({@link Outbox}): {@value Outbox#CAPACITY} unless set. States are held latest per key, and do not count.
+         */
+        public Spawn outbox(int capacity) {
+            if (capacity < 0) {
+                throw new IllegalArgumentException("an outbox holds 0 or more edges: " + capacity);
+            }
+            this.outbox = capacity;
+            return this;
+        }
+
+        /** For tests: each end's raw in-VM transport wrapped, as in an impaired link under a reliable layer. */
+        Spawn wrapped(Wrap wrap) {
+            this.wrap = Objects.requireNonNull(wrap, "wrap");
             return this;
         }
 
