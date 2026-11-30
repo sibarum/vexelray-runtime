@@ -40,6 +40,8 @@ final class ProcessTest {
         final boolean required;
         final int restarts;
         final String[] args;
+        Link.In in = Link.In.CHILD_PROCESS;
+        String[] own = new String[0];
         Child child;
 
         Parent(Link.Transport transport, boolean required, int restarts, String... args) {
@@ -54,6 +56,12 @@ final class ProcessTest {
             return new RuntimeInfo("parent");
         }
 
+        /** Its own keys and the worker's, so its command line may set the worker's. */
+        @Override
+        public java.util.Set<String> settingKeys() {
+            return Link.settingKeys(super.settingKeys(), ProcessMain.worker());
+        }
+
         @Override
         public void run(Host host) {
             Daemons daemons = host.daemons();
@@ -61,7 +69,7 @@ final class ProcessTest {
             daemons.mailbox(asker, "Asker#pong", LinkTest.Pong.TOPIC, (pong, s) -> pongs.add(pong), Daemons.CAPACITY);
             daemons.mailbox(asker, "Asker#exited", ChildExited.TOPIC, (exit, s) -> exits.add(exit), Daemons.CAPACITY);
             host.bus().subscribe(ChildReady.TOPIC, r -> ready.add(r.runtime()));
-            child = ProcessMain.worker().in(Link.In.CHILD_PROCESS).over(transport).required(required)
+            child = ProcessMain.worker().in(in).over(transport).required(required)
                     .restartOnFailure(restarts).entry(ProcessMain.class.getName()).args(args).spawn(host);
         }
 
@@ -70,7 +78,7 @@ final class ProcessTest {
             Thread.ofPlatform().name("parent-main").start(() -> {
                 try {
                     status.complete(Headless.host().spawned().at(Headless.Point.RUNNING, host::complete)
-                            .launch(this, new String[0]));
+                            .launch(this, own));
                 } catch (Throwable t) {
                     status.completeExceptionally(t);
                 }
@@ -186,5 +194,38 @@ final class ProcessTest {
                 () -> ProcessMain.worker().restartOnFailure(1).spawn(host));
         assertTrue(restarted.getMessage().contains("an in-JVM runtime is not restarted"), restarted.getMessage());
         host.close();
+    }
+
+    /**
+     * A child's settings come from its parent's command line (clean-slate plan R5): the parent accepts each key a child
+     * declares, and passes each child the ones it does, in the JVM or as a process. What the spawn gives itself wins.
+     */
+    @ParameterizedTest
+    @EnumSource(Link.In.class)
+    void aChildIsPassedTheSettingsItDeclaresFromItsParentsCommandLine(Link.In in) throws Exception {
+        Parent parent = new Parent(in == Link.In.CHILD_PROCESS ? Link.Transport.UDS : Link.Transport.LOCAL, true, 0);
+        parent.in = in;
+        parent.own = new String[]{"--worker.factor=7"};
+        CompletableFuture<Integer> status = parent.launch();
+        HeadlessHost host = parent.running();
+        parent.ping(3);
+        await("a pong " + in, () -> parent.pongs.size() == 1);
+        assertEquals(21, parent.pongs.get(0).n(), "the parent's --worker.factor reached the worker");
+        host.stop();
+        assertEquals(0, status.get(60, TimeUnit.SECONDS));
+
+        Parent given = new Parent(Link.Transport.UDS, true, 0, "--worker.factor=2");
+        given.in = in;
+        given.own = new String[]{"--worker.factor=7"};
+        CompletableFuture<Integer> second = given.launch();
+        given.ping(3);
+        await("a pong with the spawn's own setting", () -> given.pongs.size() == 1);
+        assertEquals(6, given.pongs.get(0).n(), "what the spawn gives wins over what the parent passes on");
+        given.running().stop();
+        assertEquals(0, second.get(60, TimeUnit.SECONDS));
+
+        Parent typo = new Parent(Link.Transport.UDS, true, 0);
+        typo.own = new String[]{"--worker.factr=7"};
+        assertEquals(Headless.USAGE, typo.launch().get(60, TimeUnit.SECONDS), "a key no runtime declares is refused");
     }
 }

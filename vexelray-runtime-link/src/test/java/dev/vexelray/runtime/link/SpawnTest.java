@@ -182,6 +182,8 @@ final class SpawnTest {
                 """), wiring);
         assertTrue(wiring.contains("return own != null ? own : dev.vexelray.runtime.link.Link.runtime(name, link0());"),
                 wiring);
+        assertTrue(wiring.contains("return dev.vexelray.runtime.link.Link.settingKeys(super.settingKeys(), link0());"),
+                wiring);
         assertTrue(wiring.contains("spawns = {\n                app.worker.Worker.class}"), wiring);
     }
 

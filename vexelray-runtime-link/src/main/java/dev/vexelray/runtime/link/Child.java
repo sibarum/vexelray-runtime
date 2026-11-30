@@ -210,7 +210,7 @@ public final class Child {
                             h.stop();
                         }
                     })
-                    .launch(spec.wiring, spec.args);
+                    .launch(spec.wiring, childArgs());
         } catch (RuntimeException | Error e) {
             LOG.error("{}'s child {} could not be built: {}", parent.info().name(), spec.name, e.toString());
             status = Headless.START_FAILED;
@@ -253,7 +253,7 @@ public final class Child {
         incarnation++;
         List<String> command = command();
         command.add(Headless.RUNTIME + spec.name);
-        command.addAll(List.of(spec.args));
+        command.addAll(List.of(childArgs()));
         ProcessBuilder builder = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.INHERIT);
         builder.environment().put(Link.ADDRESS, address());
         String main = mainClass();
@@ -326,6 +326,23 @@ public final class Child {
 
     private String id() {
         return spec.name + "#" + run + "." + incarnation;
+    }
+
+    /**
+     * The child's command line: each of the parent's overrides whose key the child declares (its own, or one of its
+     * spawns'), by key, then what its spawn gives ({@link Link.Spawn#args}), which wins. Settings are named for their
+     * runtime ({@code greeter.journal}), so {@code parent --greeter.journal=x} sets the greeter's.
+     */
+    private String[] childArgs() {
+        java.util.Set<String> keys = spec.wiring.settingKeys();
+        List<String> out = new ArrayList<>();
+        new java.util.TreeMap<>(parent.launch().overrides()).forEach((key, value) -> {
+            if (keys.contains(key)) {
+                out.add("--" + key + "=" + value);
+            }
+        });
+        out.addAll(List.of(spec.args));
+        return out.toArray(String[]::new);
     }
 
     /** The binary itself, before {@code --runtime}: a native image runs itself; a JVM, its java with its class path. */

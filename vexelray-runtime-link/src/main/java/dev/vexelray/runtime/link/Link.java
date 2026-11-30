@@ -150,6 +150,19 @@ public final class Link {
         return List.copyOf(all);
     }
 
+    /**
+     * {@code own}, and every setting key of each child, as its wiring gives them (its own spawns' included): what a
+     * spawning wiring's {@link Wiring#settingKeys} gives, so the parent's command line may set its children's settings,
+     * and each child is passed those it declares.
+     */
+    public static java.util.Set<String> settingKeys(java.util.Set<String> own, Spawn... spawns) {
+        java.util.Set<String> all = new java.util.TreeSet<>(own);
+        for (Spawn s : spawns) {
+            all.addAll(s.wiring.settingKeys());
+        }
+        return java.util.Set.copyOf(all);
+    }
+
     /** A carried topic and its wire type. */
     record Carried<T>(Topic<T> topic, MessageType<T> type) {
     }

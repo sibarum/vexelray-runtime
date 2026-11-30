@@ -107,7 +107,7 @@ public final class Generator {
     // Taken by the class itself: a field named like a phase method's parameter or local would shadow it, and an accessor
     // named like one of Wiring's methods taking nothing would override it. A phase method only overloads an accessor.
     private final Set<String> names = new HashSet<>(List.of("INFO", "host", "mode", "info", "again", "topics",
-            "busGraph", "runtime", "runtimes"));
+            "busGraph", "runtime", "runtimes", "settingKeys"));
 
     private Generator(Model model, Plan plan, Target target) {
         this.model = model;
@@ -373,6 +373,9 @@ public final class Generator {
                 .append(");\n    }\n")
                 .append("\n    @Override\n    public java.util.List<String> runtimes() {\n")
                 .append("        return ").append(LINK).append(".runtimes(super.runtimes(), ").append(all)
+                .append(");\n    }\n")
+                .append("\n    @Override\n    public java.util.Set<String> settingKeys() {\n")
+                .append("        return ").append(LINK).append(".settingKeys(super.settingKeys(), ").append(all)
                 .append(");\n    }\n");
     }
 

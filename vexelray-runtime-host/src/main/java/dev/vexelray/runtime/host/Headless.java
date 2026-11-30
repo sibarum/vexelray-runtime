@@ -193,10 +193,10 @@ public final class Headless {
         RuntimeInfo info = wiring.info();
         Launch launch;
         try {
-            launch = Launch.parse(args, info.name(), info.settingKeys());
+            launch = Launch.parse(args, info.name(), wiring.settingKeys());
         } catch (IllegalArgumentException e) {
             System.err.println(e.getMessage());
-            System.err.println(Launch.usage(info.name(), info.settingKeys()));
+            System.err.println(Launch.usage(info.name(), wiring.settingKeys()));
             return USAGE;
         }
         if (!spawned) {

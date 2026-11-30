@@ -49,16 +49,22 @@ public final class ProcessMain {
         public List<String> runtimes() {
             return Link.runtimes(super.runtimes(), worker());
         }
+
+        @Override
+        public Set<String> settingKeys() {
+            return Link.settingKeys(super.settingKeys(), worker());
+        }
     }
 
     /**
-     * One daemon that answers each ping with ten times its number, naming its thread and process. A ping of -1 closes
-     * it in order, -2 fails it with status 3; {@code --worker.fail=true} fails its {@code started}.
+     * One daemon that answers each ping with its number times {@code worker.factor} (10 unless set), naming its thread
+     * and process. A ping of -1 closes it in order, -2 fails it with status 3; {@code --worker.fail=true} fails its
+     * {@code started}.
      */
     static final class Worker extends Wiring {
         @Override
         public RuntimeInfo info() {
-            return new RuntimeInfo("worker", Set.of("worker.fail"));
+            return new RuntimeInfo("worker", Set.of("worker.fail", "worker.factor"));
         }
 
         @Override
@@ -66,17 +72,18 @@ public final class ProcessMain {
             Daemons daemons = host.daemons();
             Daemons.Daemon worker = daemons.daemon("worker");
             Sender<LinkTest.Pong> pong = daemons.sender(worker, LinkTest.Pong.TOPIC);
+            int factor = host.setting("worker.factor", 10);
+            boolean fail = host.setting("worker.fail", false);
             daemons.mailbox(worker, "Worker#ping", LinkTest.Ping.TOPIC, (ping, superseded) -> {
                 if (ping.n() == -1) {
                     host.stop();
                 } else if (ping.n() == -2) {
                     host.stop(3, "asked to fail");
                 } else {
-                    pong.send(new LinkTest.Pong(ping.id(), ping.n() * 10,
+                    pong.send(new LinkTest.Pong(ping.id(), ping.n() * factor,
                             Thread.currentThread().getName() + "@" + ProcessHandle.current().pid()));
                 }
             }, Daemons.CAPACITY);
-            boolean fail = host.setting("worker.fail", false);
             daemons.hook(host.lifecycle(), worker, Lifecycle.STARTED.name(), () -> {
                 if (fail) {
                     throw new IllegalStateException("no disk");

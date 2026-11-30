@@ -60,6 +60,11 @@ final class Attached extends Wiring {
     }
 
     @Override
+    public java.util.Set<String> settingKeys() {
+        return spec.wiring.settingKeys();
+    }
+
+    @Override
     public Wiring again() {
         return spec.wiring.again();
     }

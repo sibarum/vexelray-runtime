@@ -18,7 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * The spawner as a JVM program (clean-slate plan R5b): it starts the greeter as a process of its own, from its own java,
  * class path and entry, with {@code --runtime=greeter}; feeds its journal across the link; hears its progress come back;
- * and on Ctrl+C or SIGTERM closes it first, in order, with the journal flushed.
+ * and on Ctrl+C or SIGTERM closes it first, in order, with the journal flushed: the journal the spawner's command line
+ * named, a setting the greeter declares, passed on to it.
  */
 final class SpawnerTest {
 
@@ -40,6 +41,10 @@ final class SpawnerTest {
 
     /** What every run does, on a JVM or native: the child started from the same binary, fed, heard, and closed first. */
     static void runsTheSpawner(List<String> command, Path dir) throws Exception {
+        // The greeter's setting, on the spawner's command line: passed on to the child that declares it.
+        Path journal = dir.resolve("fed.journal");
+        command = new ArrayList<>(command);
+        command.add("--greeter.journal=" + journal);
         try (Running spawner = new Running(command, dir)) {
             String heard = spawner.awaitPrefix("spawner heard [2 lines]", 60);
             assertNotNull(heard, "the greeter's progress came back; it printed:\n" + spawner.lines());
@@ -60,8 +65,8 @@ final class SpawnerTest {
                 p.onExit().get(10, TimeUnit.SECONDS);
             }
             List<String> lines = spawner.lines();
-            assertTrue(lines.contains("[greeter] stopping journal: flushed greeter.journal"), lines.toString());
-            assertEquals(List.of("from the spawner", "and again"), Files.readAllLines(dir.resolve("greeter.journal")),
+            assertTrue(lines.contains("[greeter] stopping journal: flushed fed.journal"), lines.toString());
+            assertEquals(List.of("from the spawner", "and again"), Files.readAllLines(journal),
                     "what crossed the link was written, and flushed by the child's orderly close");
         }
     }

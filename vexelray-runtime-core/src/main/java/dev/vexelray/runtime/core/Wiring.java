@@ -55,6 +55,15 @@ public abstract class Wiring {
         return info().name().equals(name) ? this : null;
     }
 
+    /**
+     * Every {@code @Setting} key a command line for this runtime may give: its own, and those of the runtimes it
+     * spawns, which it passes on to each child that declares them (clean-slate plan R5). A generated wiring that spawns
+     * overrides it; by default, its own.
+     */
+    public java.util.Set<String> settingKeys() {
+        return info().settingKeys();
+    }
+
     /** The names {@link #runtime} answers to, this runtime's first: what a usage error lists. */
     public java.util.List<String> runtimes() {
         return java.util.List.of(info().name());
