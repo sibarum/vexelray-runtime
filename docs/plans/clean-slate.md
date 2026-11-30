@@ -1416,7 +1416,9 @@ the migration is designed against a finished API and not alongside one. What tha
   a number its placement sets, not its source. Options: a count on `@Spawn` read from a setting
   (`spawn.<name>.count`), each instance named `<name>-<i>` with its own settings; or the hand-written `Link` API, called
   from a daemon of the parent. The first keeps the link's surface checked at compile time; the second already works.
-  Found by the engine's slice R (2026-11-30), which runs one shard per server; needed by its M9.
+  Found by the engine's slice R (2026-11-30), which runs one shard per server; needed by its M9. **Drafted for
+  ruling in §5.4 (2026-11-30):** a count on `@Spawn`, overridable by `spawn.<name>.count`, instances named
+  `<name>-<i>` and given their own settings by placeholder, and a state carried up from them keyed.
 
 ### 5.1 Q12, Q13 and Q14, drafted for ruling (2026-11-29)
 
@@ -1667,6 +1669,86 @@ generated report rather than a hand-kept one. The parts are:
 - the installer check, refused and met;
 - `StackCheck` on a planted mismatch;
 - the native acceptance binary's `--version`, answering the source its build was stamped with.
+
+### 5.4 Q22, drafted for ruling (2026-11-30)
+
+**The question:** how does a parent spawn a runtime several times, a number its deployment chooses rather than its
+source? The knowledge engine runs one shard-replica runtime per shard, so a machine holding eight runs eight
+(its architecture.md §11.0, *"multiplicity comes from runtimes, not instances"*). Its slice R runs one shard per server
+for want of this, and its M9 needs it.
+
+#### What exists, which narrows the choices
+
+- **A `@Spawn` is one child.**
+  - Each `@Spawn` gets a generated factory, `linkN()`, spawned at the start of the parent's first phase. Its name
+    names its link, its `ChildReady`, its log prefix and its placement setting, `spawn.<name>.in`.
+  - Repeating `@Spawn` gives a fixed number of children, each written out by hand.
+- **The hand-written `Link` API can already spawn any number.** A daemon of the parent can call
+  `Link.child(host, name, wiring)` in a loop. Nothing checks what those links carry, though: Q7's rules (one owner
+  across a link, one direction per topic, intrabuf payloads) run on `@Spawn`s only.
+- **Placement is already a setting.** `spawn.<name>.in` moves a child into its parent's JVM or out of it, and the
+  clusters plan's manifest is to set such settings per node. A count is the same kind of fact: a deployment's, not
+  the program's.
+- **A child is passed the parent's settings it declares.** So every instance would get the same `knowledge.dir`.
+  Each needs its own directory, port or generator id, and the parent's command line names no instance.
+- **R4's race rule meets this head on.** A state each instance sends up (the engine's `ShardStatus`) has N writers in
+  the parent. Unkeyed, it holds whichever instance spoke last, which is exactly the race R4 now refuses within one
+  runtime.
+
+#### The options
+
+- **A. A count on `@Spawn`, overridable by a setting.** `@Spawn(runtime = ShardReplica.class, count = 8)`, and
+  `spawn.shard.count` at launch. The generator writes one factory that makes N links. The model knows the spawn is
+  counted, so Q7's checks and R4's race rule cover it.
+- **B. The hand-written `Link` API, called from a daemon.** It works today and needs nothing built, but what those
+  links carry is unchecked, and the program's shape is hidden in a loop the processor cannot read. It stays available
+  either way, as it is for ends outside parts.
+- **C. One runtime holding N shards inside it.** This is ruled out by the engine's own architecture (multiplicity
+  comes from runtimes), and it would put N shards' work on one runtime's daemons.
+
+#### Recommendation: A
+
+- **Declared counted, launched at a count.**
+  - `@Spawn(count = 1)` is the default and means one child, named as today.
+  - A spawn declared with any other count is **counted**. Its `spawn.<name>.count` setting may change the count at
+    launch, to any whole number from 1 up.
+  - The setting is refused for a spawn declared single ("declare a count to make it counted"). The compile-time checks
+    must know whether a spawn may be many, and a setting that turned a single spawn into many would come too late for
+    them.
+- **Each instance is named and numbered.**
+  - A counted spawn's instances are `<name>-0` to `<name>-<n-1>`, which name each link, `ChildReady`, log prefix and
+    restart count.
+  - Each child is passed two reserved settings, `spawn.instance` (`shard-3`) and `spawn.index` (`3`), which a part may
+    take as any `@Setting`.
+- **Per-instance values by a placeholder, not by key.**
+  - A setting passed to a counted spawn may hold `{index}` or `{instance}`, filled in per instance:
+    `--knowledge.dir=data/{instance}` gives `data/shard-0` to `data/shard-7`. `{{` writes a brace.
+  - Settings keyed per instance (`spawn.shard-3.knowledge.dir`) were the alternative. But their keys depend on the
+    count, so the parent could not list them among its `settingKeys()`, and an unknown key is a usage error.
+- **What crosses, and the checks.**
+  - **Up:** a state carried up from a counted spawn must be **keyed**. Unkeyed, it is refused at the `@Spawn`, with
+    R4's reason and the fix: key it by the instance (`Topic.state(ShardStatus.class, ShardStatus::instance)`).
+  - **Down:** an edge or state carried down reaches **every** instance, and the link's note says so. Sending to one
+    instance by key is routing, which is placement's (the engine's M9 directory); it is not built here.
+  - Q7's other rules hold for the spawn as a whole, since every instance has the same surface.
+- **Failure is per instance.** Each instance has its own link states, outbox and restarts. `required` holds for each:
+  an instance lost past its restarts stops the parent, as one child does now (Q14).
+- **The count is fixed for the run.** Changing it while running (scaling) is the clusters plan's, with roles and the
+  manifest.
+
+**What it costs:**
+- `Spawn.count`; `Model.Spawn.count`;
+- `Network`'s keyed-up rule and the fan-out note;
+- the generator writing a counted factory;
+- `Link.Spawn.instances`, with the instance's settings and placeholders;
+- the reserved `spawn.instance` and `spawn.index`;
+- the count setting refused for a single spawn.
+
+**Shown by:**
+- `LinkModelTest`: an unkeyed state up from a counted spawn refused, and accepted once keyed;
+- `SpawnTest` compiled and run with three instances, each writing its own directory from `{instance}`;
+- `ProcessTest`: one instance killed and restarted while the others run on;
+- the native spawner launched with `--spawn.greeter.count=2`.
 
 ---
 
