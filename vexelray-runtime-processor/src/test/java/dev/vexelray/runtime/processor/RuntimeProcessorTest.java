@@ -50,6 +50,63 @@ final class RuntimeProcessorTest {
         assertTrue(src.contains("greeter = new app.Greeter(name);"), src);
     }
 
+    // --- what it was built from (Q6) ------------------------------------------------------------------------------
+
+    /** A bill in the class output, where {@code vexelray-build-maven-plugin}'s {@code identify} writes it first. */
+    void bill(String... lines) throws IOException {
+        Path bill = out.resolve("classes").resolve(BuildBill.RESOURCE);
+        Files.createDirectories(bill.getParent());
+        Files.writeString(bill, String.join("\n", lines) + "\n");
+    }
+
+    @Test
+    void aBillInTheClassOutputIsBakedIntoTheWiring() throws IOException {
+        bill("group=dev.app", "artifact=app", "version=1", "source=abc123", "name=App", "built=2026-11-30T00:00:00Z",
+                "issues=https://x/app", "stack.count=1", "stack.1=sibarum.atchung:atchung-core:1.5@def",
+                "stack.1.issues=https://x/atchung");
+        Compiled c = compile(ENTRY);
+        assertTrue(c.ok(), c.toString());
+        String src = c.generated("app/AppWiring.java");
+        assertTrue(src.contains("\"dev.app\", \"app\", \"1\",\n                \"abc123\","), src);
+        assertTrue(src.contains("\"sibarum.atchung:atchung-core:1.5@def\""), src);
+        assertTrue(src.contains("java.util.Map.entry(\"dev.app:app\", \"https://x/app\"),\n"
+                + "                        java.util.Map.entry(\"sibarum.atchung:atchung-core\", \"https://x/atchung\")"), src);
+        assertTrue(c.notes().stream().noneMatch(n -> n.getMessage(null).contains("build identity")), c.toString());
+    }
+
+    @Test
+    void withNoBillTheWiringIsWrittenAndTheBuildIsUnknownWithANote() throws IOException {
+        Compiled c = compile(ENTRY);
+        assertTrue(c.ok(), c.toString());
+        assertFalse(c.generated("app/AppWiring.java").contains("build()"));
+        assertTrue(c.notes().stream().anyMatch(n -> n.getMessage(null).startsWith("the build identity of app.App is"
+                + " unknown: its pom does not run vexelray-build-maven-plugin's identify goal")), c.toString());
+    }
+
+    @Test
+    void anInstallerWhoseIdIsNotTheRuntimesNameIsRefusedAtTheEntry() throws IOException {
+        bill("group=dev.app", "artifact=app", "version=1", "source=abc", "installer.id=other");
+        Compiled c = compile(ENTRY);
+        assertFalse(c.ok());
+        c.errorAt("@VexelRuntime App is named \"app\", but its installer.json has the id \"other\"",
+                "public final class App");
+    }
+
+    @Test
+    void aNameTheInstallerReplacesMustBeAFormerName() throws IOException {
+        bill("group=dev.app", "artifact=app", "version=1", "source=abc", "installer.id=app",
+                "installer.replaces=old,older");
+        Compiled refused = compile(IMPORTS + "@VexelRuntime(name = \"app\", formerNames = \"old\")\n"
+                + "public final class App {}\n");
+        assertFalse(refused.ok());
+        refused.errorAt("@VexelRuntime App does not list [older] among its formerNames, but its installer.json"
+                + " replaces it", "public final class App");
+
+        Compiled met = compile(IMPORTS + "@VexelRuntime(name = \"app\", formerNames = {\"old\", \"older\"})\n"
+                + "public final class App {}\n");
+        assertTrue(met.ok(), met.toString());
+    }
+
     @Test
     void aLibraryMayNeedWhatAnotherModuleProvidesAndGetsNoWiring() throws IOException {
         Compiled c = compile(IMPORTS + "public record Name(String text) {}\n",

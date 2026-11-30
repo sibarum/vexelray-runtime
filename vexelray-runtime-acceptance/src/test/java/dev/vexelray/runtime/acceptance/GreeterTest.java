@@ -116,6 +116,37 @@ final class GreeterTest {
         runsTheProgram(java("--greeter.greeting=hey", "--greeter.journal=" + journal), journal);
     }
 
+    /**
+     * Q6: {@code --version} answers the source this module was stamped with, read back from its stamp in the class
+     * output, so the bill baked into the wiring is shown to be this build's and not a stale one; then the stack, each
+     * part at its own source. Nothing starts: it exits 0 at once.
+     */
+    static void answersItsVersion(List<String> command) throws Exception {
+        java.util.Properties stamp = new java.util.Properties();
+        try (var in = GreeterTest.class.getClassLoader().getResourceAsStream(
+                "META-INF/vexelray/build/dev.vexelray.runtime/vexelray-runtime-acceptance.properties")) {
+            assertTrue(in != null, "this module is not stamped: vexelray-build-maven-plugin's identify did not run");
+            stamp.load(in);
+        }
+        Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+        List<String> lines;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+            lines = r.lines().toList();
+        }
+        assertEquals(0, p.waitFor(), lines.toString());
+        String own = "dev.vexelray.runtime:vexelray-runtime-acceptance:" + stamp.getProperty("version") + "@"
+                + stamp.getProperty("source");
+        assertEquals(own, lines.get(0), lines.toString());
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("  dev.vexelray.runtime:vexelray-runtime-core:")),
+                "the runtime's own parts are on its stack: " + lines);
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("  sibarum.atchung:atchung-core:")), lines.toString());
+    }
+
+    @Test
+    void theGreeterAnswersItsVersionOnTheJvm() throws Exception {
+        answersItsVersion(java("--version"));
+    }
+
     @Test
     void aRecipeOnlyForTheSessionModeIsNotBuiltInTheFixedOne() throws Exception {
         try (Running greeter = new Running(java("--greeter.greeting=hey", "--mode=fixed",

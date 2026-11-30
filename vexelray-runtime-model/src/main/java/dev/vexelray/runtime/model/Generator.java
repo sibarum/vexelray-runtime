@@ -44,6 +44,7 @@ public final class Generator {
     static final String DESTINATIONS = CORE + "Destinations";
     static final String ABSENCES = CORE + "Absences";
     static final String RUNTIME_INFO = CORE + "RuntimeInfo";
+    static final String BUILD_INFO = CORE + "BuildInfo";
     /** A {@code @Subscribe}'s capacity when it names none, as the annotation's default. */
     static final int CAPACITY = 64;
 
@@ -107,7 +108,7 @@ public final class Generator {
     // Taken by the class itself: a field named like a phase method's parameter or local would shadow it, and an accessor
     // named like one of Wiring's methods taking nothing would override it. A phase method only overloads an accessor.
     private final Set<String> names = new HashSet<>(List.of("INFO", "host", "mode", "info", "again", "topics",
-            "busGraph", "runtime", "runtimes", "settingKeys"));
+            "busGraph", "runtime", "runtimes", "settingKeys", "build"));
 
     private Generator(Model model, Plan plan, Target target) {
         this.model = model;
@@ -251,6 +252,7 @@ public final class Generator {
         }
 
         src.append("\n    @Override\n    public ").append(RUNTIME_INFO).append(" info() {\n        return INFO;\n    }\n");
+        build(model.build(), src);
 
         src.append("\n    @Override\n    public java.util.List<sibarum.atchung.Topic<?>> topics() {\n")
                 .append("        return java.util.List.of(");
@@ -743,6 +745,36 @@ public final class Generator {
             out.append(".busy(").append(literal(pace.busy())).append(')');
         }
         return out.toString();
+    }
+
+    /**
+     * {@code build()}, what the runtime was built from, as a constant (clean-slate plan Q6), when the front end read it:
+     * nothing is read at run time, so a native image needs no resource for it. Without it the base's
+     * {@code BuildInfo.UNKNOWN} stands, as the framework's generator leaves its shell's.
+     */
+    private static void build(Build build, StringBuilder src) {
+        if (build == null) {
+            return;
+        }
+        src.append("\n    @Override\n    public ").append(BUILD_INFO).append(" build() {\n")
+                .append("        return new ").append(BUILD_INFO).append("(\n                ")
+                .append(literal(build.group())).append(", ").append(literal(build.artifact())).append(", ")
+                .append(literal(build.version())).append(",\n                ").append(literal(build.source()))
+                .append(",\n                java.util.List.of(");
+        for (int i = 0; i < build.stack().size(); i++) {
+            src.append(i == 0 ? "\n                        " : ",\n                        ")
+                    .append(literal(build.stack().get(i)));
+        }
+        src.append("),\n                ").append(literal(build.name())).append(", ").append(literal(build.built()))
+                .append(",\n                ").append(literal(build.notices()))
+                .append(",\n                java.util.Map.ofEntries(");
+        int n = 0;
+        for (Map.Entry<String, String> e : build.issues().entrySet()) {
+            src.append(n++ == 0 ? "\n                        " : ",\n                        ")
+                    .append("java.util.Map.entry(").append(literal(e.getKey())).append(", ")
+                    .append(literal(e.getValue())).append(')');
+        }
+        src.append("));\n    }\n");
     }
 
     static String literal(String s) {

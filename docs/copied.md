@@ -53,6 +53,7 @@ These are mechanical and are not repeated per file:
 | `Host` | `-shell` `Shell` | The generic half: launch, info, bus, timer, senders, disposer, lanes, job lane, owed, `--logic`, inboxes, settings (`--key`, `-D`, then the overridable `stored(key)`, then the default). New: `lifecycle()`, `daemons()`, `start()`, `close()`'s ordered stages, `stages()` for a subclass's own. `startComponents()` keeps its name. New for bindings: `bindingGraph()`, a component's `bindings(...)`, and `start()` checking the graph first. New for links (R5a): `stop()`, `stop(status, why)`, `stopStatus()`, `closing(hook)`. |
 | `Wiring` | `-shell` | Two phases, `config(Host)` and `run(Host)`, for the headless profile; the window's members stay in the GUI's. New for R5b: `runtime(name)` and `runtimes()`, what `--runtime` picks from; `settingKeys()`, its own and its children's. |
 | `RuntimeInfo` | `-shell` `AppInfo` | `name`, `formerNames`, `settingKeys`; the window's title and size stay in `AppInfo`. |
+| `BuildInfo` (2026-11-30, from `aa8f0e1`) | `-shell` | Whole, `name`, `built` and `notices` kept so a windowed host's About window reads the same record (Q6, ruled 2026-11-30). `frameworkIssues()` became `issuesOf(part)`, since the runtime names nothing of the framework's (`GuardsTest` refused the constant); a windowed host asks it for the framework's tracker. Added: `runtimeIssues()`, the runtime's own. `Wiring.build()` returns it, `UNKNOWN` by default, as the framework's shell does. |
 | `Diagnostics` | `vexelray` `vexelray-diagnostics` | `dropped`, `recorded`, `reset` only. |
 | *Not copied:* `Heard` | `-shell` | It is what `Frames` (the GUI's headless test runner) hands back; it belongs with `-testing`. |
 | *New:* `Lifecycle`, `Daemons` | | Plan §2.4, §2.9. `Daemons` flushes a daemon's bindings after each batch, at its opening and as the close begins, and paces each daemon by its `Pacing` (Q20): a timed park after every batch, a batch limit, and what the watchdog asks of it (`stalled()`). `settle(bound)`: each open daemon delivers what is queued, for a link closing its children (R5a). |
@@ -84,11 +85,10 @@ them). `Check` stays as the javac half of the split, for what only a Java body s
 
 ## Not copied yet
 
-From the processor, as of 2026-11-29: only these, each on purpose.
+From the processor, as of 2026-11-30: only these, each on purpose. (`BuildBill` came in on 2026-11-30, with Q6.)
 
 - **`Report`**, by design: the runtime reports through the model's `Problem`s and javac's `Messager`/`Trees`, and
   counts nothing.
-- **`BuildBill`**, with `vexelray-build` stamping (R0), which waits on Q6.
 - **`Declarations.returnsAnInterface`**, left out (the author, 2026-11-29): it refuses a `@Provides` returning a public
   record or a concrete class of the application's own, and the runtime's T2.6 tells an author to provide a record of
   immutable values, which both samples do. T2.6 stands; a provider may return a record or a concrete class.
@@ -100,7 +100,8 @@ Everything else generic is copied (below), and what is GUI stays the GUI profile
 | File | Source | Departs |
 |---|---|---|
 | `Reader` | `-processor` `Graph`, `Declarations`, `Channels`, `Topics`, `Mirrors` (their reading halves) | A rewrite: declarations become the model, and the reader refuses only what is about how a declaration was written (one constructor, a `@Subscribe` of one parameter, a hook taking nothing). Parts and configurations are read in name order, since a round's order is javac's. A channel's kind is read from its initializer's `Topic.state`/`Topic.edge` through `Trees`, as `Channels.kindWritten` did; one with no source to read is an edge. Deep immutability is `Shareable`'s (below). Destinations and bound state, refused by name at first, are read since (below, and the bindings plan §7.3). |
-| `RuntimeProcessor` | `-processor` `VexelProcessor` | The round logic only: entries chosen through `Profiles`, the whole program checked in the round its entry is seen, a library at the last round. No GUI vocabulary, no build bill. Its `init` installs `BodyCheck`, as `VexelProcessor` installed `StepCheck`. |
+| `RuntimeProcessor` | `-processor` `VexelProcessor` | The round logic only: entries chosen through `Profiles`, the whole program checked in the round its entry is seen, a library at the last round. No GUI vocabulary; the build bill is the `Reader`'s (below). Its `init` installs `BodyCheck`, as `VexelProcessor` installed `StepCheck`. A note from the reader no longer stops the wiring; only an error does. |
+| `BuildBill` (2026-11-30, from `aa8f0e1`) | `-processor` | Repackaged only. The `Reader` reads it into the model's `Build` (Q6, ruled 2026-11-30), which `Generator` writes as `build()`, as the framework's `Generator` wrote it; with none, the framework's note. The `Reader` also holds the entry's name to the bill's `installer.id` and its `formerNames` to `installer.replaces`, as the framework's `Declarations` holds `@VexelApp`'s, for any entry annotation. |
 | `BodyCheck` (2026-11-29) | `-processor` `StepCheck` (unchanged since `3aded73`) | Its generic half: the body reader (`EFFECTS`, `PACKAGES`, `PURE_FILE`, the `ANALYZE` listener, `follow`, `overridable`, `Body`, `effectOf`), a ledger's steps with T4.5's `@Publishes` check and its converse (`Sent`, `Sends`, `Finder`, `named`, `unsent`), and a `@Component`'s deliveries (T5.8). Cut as the GUI's: `@Draw`, display functions, handlers handed to `Gui`, and a view's deliveries. A daemon's deliveries are not held to T5.8: its own thread is where blocking work belongs. Added: a `@Derive` method (bindings plan §2.4), held like a display function (every effect, sends, shared state, `exact` following) and confined like a step; `SENDS` gains `Owned.set`/`update`; a note for a `@Changed` hook writing a state its class derives from (BQ5). `Mirrors` and `Topics.name` are inlined. Errors go to `Trees.printMessage`, since there is no `Report`. Kept as found: an effect is matched by method name through supertypes, so a static helper named like a listed method (`wait`) is refused as that method. |
 | `Shareable` (2026-11-29) | `-processor` `Shareable` | The generic half: the GUI's handles and values accepted by contract (`Node`, `Feed`, `ImageSdg`, `TechniqueView`, `Paint`/`Role`/`Ink`) and the drawn-state rules are cut, to be a profile's trusted value types. Read by `Reader` into the model's `Value`: `unshareable` is `why` (state that stays: a provided value, a job's field), and the new `uncrossable` is `crossing` (a payload, T2.4). Replaces the reader's own-fields check. |
 | `RecordWithers` (2026-11-29) | `-processor` `RecordWithers` | `@Generated` names `RuntimeProcessor`. Run from `RuntimeProcessor.process` in the round the record is seen, as `VexelProcessor` ran it. |
@@ -109,6 +110,12 @@ Everything else generic is copied (below), and what is GUI stays the GUI profile
 | `Reader`, 2026-11-29 | | A daemon's `@Subscribe` may take a `Superseded` after the message, read into `Mailbox.superseded` and handed the delivery's by the generator; anywhere else it is refused by name. `Superseded` and `@Daemon` described this since R2, and the reader refused it until `DeclarationsTest` found it. |
 | Tests | `-processor` `StepCheckTest`, `WithersTest`, and `VexelProcessorTest`'s T4.5 and T5.8 sections | `StepCheckTest` and `WithersTest` as they were, run with `RuntimeProcessor`. The T4.5 and T5.8 cases ported onto `-testing`'s `Compilation` as `LedgerAndDeliveryTest`, the bus-graph assertion and the view's case left out. `DeclarationsTest` is new, one case per ported check, since the framework's were spread through `VexelProcessorTest`'s app harness. |
 | `Reader`, later | | Destinations as components.md section 12 shapes them (`open`, `write(C, M)`, `close(C)`, `run(Q, C)` when also a `@Source`), and a source's `run(request, closer)` and `stop`, as `Channels.destination` and `Generator.destination` read and wrote them. |
+
+## `vexelray-runtime-host`
+
+| File | Source | Departs |
+|---|---|---|
+| `StackCheck` (2026-11-30, from `aa8f0e1`) | `-shell` | The logger is `runtime.stack`. `Headless` runs it before anything starts, unless spawned in another's JVM (whose class path its parent checked): a part that differs is a warning, a module of the runtime's own ends the start with `Headless.STALE` (3, the framework's `EXIT_STALE`). Copied with `StackCheckTest`, unchanged. |
 
 ## `vexelray-runtime-testing`
 

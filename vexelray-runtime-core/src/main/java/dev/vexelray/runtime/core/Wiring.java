@@ -33,6 +33,15 @@ public abstract class Wiring {
     public abstract RuntimeInfo info();
 
     /**
+     * What this runtime was built from: the bill {@code vexelray-build-maven-plugin} wrote while it compiled, baked in
+     * as a constant (clean-slate plan Q6). {@link BuildInfo#UNKNOWN}, the default, is a hand-written wiring, or a build
+     * that did not run the plugin.
+     */
+    public BuildInfo build() {
+        return BuildInfo.UNKNOWN;
+    }
+
+    /**
      * The message graph the runtime declares, as the bus-graph text (vexelray-inspector {@code docs/bus-graph.md});
      * {@code null}, the default, is a hand-written wiring, which declares none.
      */

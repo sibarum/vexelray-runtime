@@ -8,6 +8,7 @@ import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.Trees;
 import dev.vexelray.runtime.model.Bound;
+import dev.vexelray.runtime.model.Build;
 import dev.vexelray.runtime.model.Channel;
 import dev.vexelray.runtime.model.Environment;
 import dev.vexelray.runtime.model.Hook;
@@ -97,6 +98,7 @@ final class Reader {
     private final Elements elements;
     private final Types types;
     private final Trees trees;
+    private final javax.annotation.processing.Filer filer;
     private final List<Problem> problems = new ArrayList<>();
     /** Every type the parts name, for its {@link Value} row and, if it is a payload, its channel. */
     private final Map<Type, TypeMirror> seen = new LinkedHashMap<>();
@@ -105,6 +107,7 @@ final class Reader {
     Reader(ProcessingEnvironment env) {
         this.elements = env.getElementUtils();
         this.types = env.getTypeUtils();
+        this.filer = env.getFiler();
         Trees t;
         try {
             t = Trees.instance(env);
@@ -152,6 +155,9 @@ final class Reader {
             model.library();
         } else if (Boolean.TRUE.equals(value(find(entry, VEXEL_RUNTIME), "spawned"))) {
             model.spawned();       // what it reads and nothing in it owns is its parent's (Q7, the child's half)
+        }
+        if (entry != null) {
+            build(entry, entryAnnotation, model);
         }
         for (TypeElement part : parts) {
             if (!live(part)) {
@@ -930,6 +936,53 @@ final class Reader {
             }
         }
         return out;
+    }
+
+    // --- the build -------------------------------------------------------------------------------------------------
+
+    /**
+     * What the runtime was built from (clean-slate plan Q6, ruled 2026-11-30): the bill {@code vexelray-build-maven-plugin}
+     * wrote into the class output before anything compiled, onto the model for the generator to bake in. Optional: with
+     * none, a note, and the runtime says {@code source=unknown}. With an installer named in it, the entry's name must be
+     * the installer's id, as the framework's {@code Declarations} holds {@code @VexelApp} to it: the runtime finds its
+     * install record by its name, and a headless server is installed as a window is.
+     */
+    private void build(TypeElement entry, String entryAnnotation, Model.Builder model) {
+        java.util.Properties bill = filer == null ? null : BuildBill.read(filer);
+        if (bill == null) {
+            problems.add(new Problem(false, where(entry, simple(entry)), "the build identity of "
+                    + entry.getQualifiedName() + " is unknown: its pom does not run vexelray-build-maven-plugin's"
+                    + " identify goal, so its --version and its start line will say source=unknown (see"
+                    + " vexelray-build/README.md)"));
+            return;
+        }
+        model.build(new Build(bill.getProperty("group", "-"), bill.getProperty("artifact", "-"),
+                bill.getProperty("version", "-"), bill.getProperty("source", "unknown"), BuildBill.stack(bill),
+                bill.getProperty("name", "").trim(), bill.getProperty("built", "").trim(),
+                bill.getProperty("notices", "").trim(), BuildBill.issues(bill)));
+        String installerId = bill.getProperty("installer.id");
+        if (installerId == null) {
+            return;
+        }
+        AnnotationMirror a = find(entry, entryAnnotation);
+        String annotation = "@" + entryAnnotation.substring(entryAnnotation.lastIndexOf('.') + 1);
+        String name = string(a, "name");
+        Set<String> former = strings(a, "formerNames");
+        if (!installerId.equals(name)) {
+            error(entry, annotation + " " + simple(entry) + " is named \"" + name + "\", but its installer.json has the"
+                    + " id \"" + installerId + "\". They are one value: the runtime finds its install record, for"
+                    + " updates, by its name. Make them the same, and when it is a rename, list the old one in"
+                    + " formerNames and in installer.json's replaces");
+            return;
+        }
+        String replaces = bill.getProperty("installer.replaces", "");
+        Set<String> installer = new java.util.TreeSet<>(replaces.isBlank() ? List.of() : List.of(replaces.split(",")));
+        installer.removeAll(former);
+        if (!installer.isEmpty()) {
+            error(entry, annotation + " " + simple(entry) + " does not list " + installer + " among its formerNames,"
+                    + " but its installer.json replaces " + (installer.size() == 1 ? "it" : "them") + ". A rename"
+                    + " needs both: the installer moves the install, and the runtime moves its home directory");
+        }
     }
 
     // --- places ----------------------------------------------------------------------------------------------------

@@ -204,6 +204,45 @@ final class HeadlessTest {
         assertEquals(Headless.USAGE, Headless.host().launch(wiring, new String[]{"--verbse"}));
     }
 
+    /** Q6: {@code --version} says what the binary was built from, part by part, and builds nothing. */
+    @Test
+    void versionPrintsTheBuildAndItsStackAndRunsNothing() {
+        List<String> ran = new java.util.ArrayList<>();
+        Wiring wiring = new Wiring() {
+            @Override
+            public RuntimeInfo info() {
+                return new RuntimeInfo("tool");
+            }
+
+            @Override
+            public dev.vexelray.runtime.core.BuildInfo build() {
+                return new dev.vexelray.runtime.core.BuildInfo("dev.app", "tool", "1", "abc+dirty.d1",
+                        List.of("sibarum.atchung:atchung-core:1.5@def", "sibarum.intrabuf:intrabuf-runtime:0.1@123"));
+            }
+
+            @Override
+            public void run(Host host) {
+                ran.add("run");
+            }
+        };
+        java.io.PrintStream out = System.out;
+        java.io.ByteArrayOutputStream said = new java.io.ByteArrayOutputStream();
+        System.setOut(new java.io.PrintStream(said, true, java.nio.charset.StandardCharsets.UTF_8));
+        int status;
+        try {
+            status = Headless.host().launch(wiring, new String[]{"--version"});
+        } finally {
+            System.setOut(out);
+        }
+        assertEquals(0, status);
+        assertEquals(List.of(), ran);
+        String n = System.lineSeparator();
+        assertEquals("dev.app:tool:1@abc+dirty.d1" + n + "  sibarum.atchung:atchung-core:1.5@def" + n
+                + "  sibarum.intrabuf:intrabuf-runtime:0.1@123" + n, said.toString(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("-:-:-@unknown", Headless.version(dev.vexelray.runtime.core.BuildInfo.UNKNOWN),
+                "a hand-written wiring, or a build without the plugin, says so");
+    }
+
     /** A runtime that says it ran, and knows the one it may become: what a spawning wiring's dispatch is. */
     static final class Named extends Wiring {
         final String name;

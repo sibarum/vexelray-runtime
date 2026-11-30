@@ -1,6 +1,7 @@
 package dev.vexelray.runtime.host;
 
 import dev.vexelray.runtime.api.Stability;
+import dev.vexelray.runtime.core.BuildInfo;
 import dev.vexelray.runtime.core.Faults;
 import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.core.Launch;
@@ -31,6 +32,9 @@ import java.util.function.IntConsumer;
  * <h2>The run</h2>
  *
  * <ol>
+ *   <li>{@code --version} prints what the binary was built from and exits 0. Otherwise, unless spawned, the stack on
+ *       the class path is checked against the build ({@code StackCheck}): a part that differs is a warning, a module
+ *       of the runtime's own that differs ends the start with {@link #STALE}.</li>
  *   <li>{@code --runtime=<name>}, if given, picks which runtime of the binary runs ({@link Wiring#runtime}); an
  *       unknown name prints the binary's runtimes and exits with {@link #USAGE}.</li>
  *   <li>The command line is parsed against the runtime's {@code @Setting} keys; a mistake prints the usage and exits
@@ -189,8 +193,35 @@ public final class Headless {
      */
     public static final String RUNTIME = "--runtime=";
 
+    /**
+     * The flag that prints what the binary was built from and exits 0 (clean-slate plan Q6): the runtime's
+     * {@code group:artifact:version@source}, then each part of the stack it was built with, one to a line.
+     */
+    public static final String VERSION = "--version";
+
+    /**
+     * The exit status of a runtime one of whose own modules is not the one it was built with (the framework's
+     * {@code EXIT_STALE}, Rasterware FN-31): 3. {@link StackCheck} says which, and what fixes it.
+     */
+    public static final int STALE = 3;
+
     private int launchChosen(Wiring wiring, String[] args) {
         RuntimeInfo info = wiring.info();
+        BuildInfo build = wiring.build();
+        if (List.of(args).contains(VERSION)) {
+            System.out.println(version(build));
+            return 0;
+        }
+        if (!spawned) {
+            // Before anything from the stack runs: a part installed over the one this was built against fails only when
+            // the code that differs first runs, so its cause is said here (StackCheck). An in-JVM child shares its
+            // parent's class path, which its parent has checked.
+            String stale = StackCheck.report(build, Headless.class.getClassLoader());
+            if (!stale.isEmpty()) {
+                LOG.error(stale);
+                return STALE;
+            }
+        }
         Launch launch;
         try {
             launch = Launch.parse(args, info.name(), wiring.settingKeys());
@@ -224,8 +255,18 @@ public final class Headless {
         return run(host, wiring, info, hook);
     }
 
+    /** What {@link #VERSION} prints: the build in one line, then each part of its stack, indented. */
+    static String version(BuildInfo build) {
+        StringBuilder out = new StringBuilder(build.line());
+        for (String part : build.stack()) {
+            out.append(System.lineSeparator()).append("  ").append(part);
+        }
+        return out.toString();
+    }
+
     /** Build, start and run {@code host} until it is closed; {@code hook} the signal hook to remove, or null. */
     private int run(HeadlessHost host, Wiring wiring, RuntimeInfo info, Thread hook) {
+        LOG.info("{} starting, built from {}", info.name(), wiring.build().line());
         try {
             host.daemons().pacing(sharedPacing(host));
             fire(host, Point.LAUNCHED);

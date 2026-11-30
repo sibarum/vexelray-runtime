@@ -26,9 +26,11 @@ import java.util.Objects;
  * @param spawns      the runtimes it spawns ({@code @Spawn}, clean-slate plan R5), each with its surface
  * @param spawned     it runs only as one another spawns ({@code @VexelRuntime(spawned = true)}): what it reads and
  *                    nothing in it owns, and the replies nothing in it hears, are its parent's, checked there
+ * @param build       what it was built from, as the front end read it (clean-slate plan Q6), or {@code null} when the
+ *                    build did not say: the generated wiring then leaves {@code Wiring.build()} unknown
  */
 public record Model(Environment environment, List<Part> parts, List<Channel> channels, List<Value> values,
-                    boolean complete, List<Spawn> spawns, boolean spawned) {
+                    boolean complete, List<Spawn> spawns, boolean spawned, Build build) {
 
     public Model {
         Objects.requireNonNull(environment, "environment");
@@ -36,6 +38,12 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         channels = List.copyOf(channels);
         values = List.copyOf(values);
         spawns = List.copyOf(spawns);
+    }
+
+    /** Built from what it did not say. */
+    public Model(Environment environment, List<Part> parts, List<Channel> channels, List<Value> values,
+                 boolean complete, List<Spawn> spawns, boolean spawned) {
+        this(environment, parts, channels, values, complete, spawns, spawned, null);
     }
 
     /** A runtime that is not only spawned. */
@@ -216,6 +224,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         private final List<Spawn> spawns = new ArrayList<>();
         private boolean complete = true;
         private boolean spawned;
+        private Build build;
 
         private Builder(Environment environment) {
             this.environment = Objects.requireNonNull(environment, "environment");
@@ -248,6 +257,12 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
             return this;
         }
 
+        /** What it was built from. */
+        public Builder build(Build build) {
+            this.build = build;
+            return this;
+        }
+
         /** A library compiled with no entry: allowed to need what another module supplies. */
         public Builder library() {
             complete = false;
@@ -255,7 +270,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         }
 
         public Model build() {
-            return new Model(environment, parts, channels, values, complete, spawns, spawned);
+            return new Model(environment, parts, channels, values, complete, spawns, spawned, build);
         }
     }
 }

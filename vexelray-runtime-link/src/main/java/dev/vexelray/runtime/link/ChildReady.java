@@ -10,10 +10,13 @@ import sibarum.intrabuf.annotation.IntrabufMessage;
  * holds one for each child.
  *
  * @param runtime the link's name
+ * @param source  what the child was built from ({@code BuildInfo.source}, clean-slate plan Q6), {@code unknown} when its
+ *                build did not run {@code vexelray-build-maven-plugin}. A child process is its parent's own binary
+ *                (Q13), so the parent does not check it yet; it is here for when they can differ.
  */
 @IntrabufMessage(name = "vexelray.link.ChildReady")
 @Stability(Stability.Level.EXPERIMENTAL)
-public record ChildReady(String runtime) {
+public record ChildReady(String runtime, String source) {
 
     public static final Topic<ChildReady> TOPIC = Topic.edge(ChildReady.class);
 }

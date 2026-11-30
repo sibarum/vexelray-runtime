@@ -34,4 +34,12 @@ final class GreeterNativeTest {
         command.addAll(List.of("--greeter.greeting=hey", "--greeter.journal=" + journal));
         GreeterTest.runsTheProgram(command, journal);
     }
+
+    /** Q6: the native binary knows what it was built from, with no resource kept: the bill is in its wiring. */
+    @Test
+    void theNativeBinaryAnswersItsVersion() throws Exception {
+        String binary = System.getProperty("native.binary");
+        Path path = Files.exists(Path.of(binary)) ? Path.of(binary) : Path.of(binary + ".exe");
+        GreeterTest.answersItsVersion(List.of(path.toString(), "--version"));
+    }
 }

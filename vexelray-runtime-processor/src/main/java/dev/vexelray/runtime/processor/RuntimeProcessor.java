@@ -200,7 +200,7 @@ public final class RuntimeProcessor extends AbstractProcessor {
         reader.problems().forEach(this::report);
         Model.Outcome outcome = model.check(profile.rules());
         outcome.problems().forEach(this::report);
-        if (!reader.problems().isEmpty() || outcome.plan() == null) {
+        if (reader.problems().stream().anyMatch(Problem::error) || outcome.plan() == null) {
             return;
         }
         String name = Reader.string(Reader.find(entry, profile.entry()), "name");

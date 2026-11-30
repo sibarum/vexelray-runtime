@@ -50,6 +50,11 @@ final class Attached extends Wiring {
     }
 
     @Override
+    public dev.vexelray.runtime.core.BuildInfo build() {
+        return spec.wiring.build();
+    }
+
+    @Override
     public String busGraph() {
         return spec.wiring.busGraph();
     }
@@ -84,7 +89,8 @@ final class Attached extends Wiring {
         if (client != null) {
             // Registered last, so it runs last in started: the child has started when its parent hears this.
             host.lifecycle().on(Lifecycle.STARTED.name(), "link:" + spec.name,
-                    () -> host.bus().publish(ChildReady.TOPIC, new ChildReady(spec.name)));
+                    () -> host.bus().publish(ChildReady.TOPIC,
+                            new ChildReady(spec.name, spec.wiring.build().source())));
         }
     }
 

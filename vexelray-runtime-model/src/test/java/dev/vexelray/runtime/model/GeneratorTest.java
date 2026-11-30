@@ -59,6 +59,27 @@ final class GeneratorTest {
         assertTrue(src.contains("    app.Store store() {\n        return store;\n    }"), src);
     }
 
+    /** Q6: what the runtime was built from is a constant in its wiring, and only when the front end read it. */
+    @Test
+    void theBuildIsBakedInWhenTheModelHasOneAndLeftUnknownWhenNot() {
+        Build build = new Build("dev.app", "app", "1", "abc123+dirty.d1", java.util.List.of("sibarum.x:x-core:2@def"),
+                "App", "2026-11-30T00:00:00Z", "", Map.of("dev.app:app", "https://x/issues"));
+        String src = source(model().part(component(EDITOR)).build(build).build());
+        assertTrue(src.contains("    public dev.vexelray.runtime.core.BuildInfo build() {\n"
+                + "        return new dev.vexelray.runtime.core.BuildInfo(\n"
+                + "                \"dev.app\", \"app\", \"1\",\n"
+                + "                \"abc123+dirty.d1\",\n"
+                + "                java.util.List.of(\n"
+                + "                        \"sibarum.x:x-core:2@def\"),\n"
+                + "                \"App\", \"2026-11-30T00:00:00Z\",\n"
+                + "                \"\",\n"
+                + "                java.util.Map.ofEntries(\n"
+                + "                        java.util.Map.entry(\"dev.app:app\", \"https://x/issues\")));\n"
+                + "    }\n"), src);
+        assertFalse(source(model().part(component(EDITOR)).build()).contains("build()"),
+                "without a build, the base's BuildInfo.UNKNOWN stands");
+    }
+
     @Test
     void aPartNarrowedToSomeModesIsBuiltUnderAnIfOnTheMode() {
         String src = source(model().part(guarded("store", STORE, Set.of("fixed"))).build());
