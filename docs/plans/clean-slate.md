@@ -682,7 +682,7 @@ exists, against the milestones below:
 | **R2** | `@Daemon`, `Superseded`, `@Hook` with `@Started`/`@Stopping`/`@Stopped`, `@VexelRuntime` (Q10), `@OnMode(String[])`, `@View` without `window()`, `@Job(lane)`, `@Local`/`@Deadline`/`@IdempotencyKey` (Q16). **2026-11-28:** ruled by the author, each as drafted (*R2's rulings*, below); `@MainThread`'s text rewritten as the profile's flag; Q3, Q10, Q11, Q15, Q16 closed | Of Q11's additions (built 2026-11-28, §2.9.1): an *each* stage hooked by a source, destination or view. The framework annotations R2 keeps as they were are not re-read one by one |
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime. **Later on 2026-11-21:** the generator (`Generator`, `GeneratorTest`), and a sample built through a hand-written model whose wiring is held to a golden file, compiled with `-Xlint:all -Werror`, and run on a real `Host` (`-host`'s `GeneratedWiringTest`: a daemon with hooks, a component, a job, `All<T>`, a setting, a session-only recipe, a closeable) . **2026-11-23:** the annotation processor (`RuntimeProcessor`, `Reader`): the sample, annotated, is compiled by `-host`'s build with the processor and generates the same golden wiring as the hand-built model, which then runs; each refusal is shown at its Java element (`RuntimeProcessorTest`, 14); static `@Provides`, named job lanes, `@Daemon(name)`; Q16's spellings drafted as `@Local`, `@Deadline`, `@IdempotencyKey` . **Later on 2026-11-23:** destinations (at start, or a connection per key, reading too when also a `@Source`), a source's `run(request, closer)` and `stop`, `Absences` for a recipe answering null; `-testing` (`Compilation`, `Golden`, `ProfileTableTest`, `Models`), which the processor's, the sample's and the headless table tests now use; `-acceptance`'s greeter, compiled by the processor, run as a JVM program and, with `-Pnative`, as a 15 MB native binary built in 21 s with no reachability config, both by test. **2026-11-29:** bindings B2 built and closed (bindings plan §7.3, §7.4): generation, `@Derive` purity, BQ6's identity opt-in, BQ3's diamond note, and the greeter binding across three parts, JVM and native | Nothing: stamping is R0's, done 2026-11-30 |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9). **2026-11-23:** Q20's pacing (`Pacing`: the frame gap with its two parks, a batch limit on atchung's new `Pump.drain(max)`, back to back as the opt-out), shown by `DaemonPacingTest` (a lone message at once, a storm a batch a frame, a batch limit in order, a ping-pong paced to the frame and spinning without it); the watchdog's per-daemon timeouts (`stall`, `busy`) and its heartbeat; `@Daemon(frame, batch, stall, busy)`, read by the processor and written into the daemon's declaration; the model refuses a misspelt pace and an unbounded mailbox on a daemon, and reports each loop of topics between daemons, refusing one that nothing paces; `-acceptance`'s greeter grows a journal daemon (a file opened while starting, flushed while stopping) and a listener on a loopback socket built from the journal's own file, and its tests check, on the JVM and as a native binary with empty reachability config, that it starts its daemons, answers on its socket, logs the watchdog's heartbeat, and on Ctrl+C (SIGTERM elsewhere) runs the stopping hooks in reverse order and exits 130 **2026-11-30:** the static analysis past loops (Q20's item 5): a loop's note names what each turn writes, the states its daemons own, derive or send, and by whom; a state written from two threads is found, refused when unkeyed (it holds whichever thread got there last, the binding rules' "never a race" for every state) and a note when keyed (each writer may keep to its own keys). Components on one lane, and parts in modes that never meet, do not race; two bound owners stay the binding rules' to refuse. `ModelTest` (4 more), `RuntimeProcessorTest` (at the second writer) | The SIGTERM run on Linux, which the tests do but this machine cannot. *Deferred* (the author, 2026-11-30): the shared frame clock and staggered frames (Q20's item 1), until a runtime needs one; each daemon has its own clock |
-| **R5** | **2026-11-29:** Q12–Q14 ruled (§5.1). R5a by hand: `-link` (`Link`, `Child`, `LinkState`, `ChildExited`), an in-JVM child over the in-VM, `uds` or `tcp` transport, its start in the parent's `started`, its close first in the parent's, `required`; `Host.stop(status)`, `Host.closing`, `Daemons.settle`, `Headless.spawned()`; `LinkTest` (8), the guard seeing the wire in `-link` only (R5a, under R5 below) Q7 ruled D (§5.2). The processor's half: `@Spawn`, `@Local` on a topic, `@Surface` on every generated wiring, `Model.spawns`, `Network.links`, the generated `Link.child` call; `LinkModelTest` (9), `SpawnTest` (4, compiled and run) R5b: `--runtime` dispatch (`Wiring.runtime`, `Headless`), the child process (`in = CHILD_PROCESS`, `ChildReady`, `CloseChild`, closing by itself on a lost link), `restarts`; `ProcessTest` (6), `SpawnTest` run as processes; a native parent and child (`-acceptance-spawn`, `SpawnerNativeTest`) and a child's settings from its parent's command line (`Wiring.settingKeys`) and the placement as a setting (`spawn.<name>.in`) and the outbox (`Outbox`) and the link under loss (`LossTest`, after a fix in elektro-Q's `ReliableTransport`) and the two-runtime harness (`Runtimes`, in `-link`); the child's half of Q7 (`@VexelRuntime(spawned = true)`, `fromParent`, `toParent`) | Ends outside parts stay the hand-written `Link` API's |
+| **R5** | **2026-11-29:** Q12–Q14 ruled (§5.1). R5a by hand: `-link` (`Link`, `Child`, `LinkState`, `ChildExited`), an in-JVM child over the in-VM, `uds` or `tcp` transport, its start in the parent's `started`, its close first in the parent's, `required`; `Host.stop(status)`, `Host.closing`, `Daemons.settle`, `Headless.spawned()`; `LinkTest` (8), the guard seeing the wire in `-link` only (R5a, under R5 below) Q7 ruled D (§5.2). The processor's half: `@Spawn`, `@Local` on a topic, `@Surface` on every generated wiring, `Model.spawns`, `Network.links`, the generated `Link.child` call; `LinkModelTest` (9), `SpawnTest` (4, compiled and run) R5b: `--runtime` dispatch (`Wiring.runtime`, `Headless`), the child process (`in = CHILD_PROCESS`, `ChildReady`, `CloseChild`, closing by itself on a lost link), `restarts`; `ProcessTest` (6), `SpawnTest` run as processes; a native parent and child (`-acceptance-spawn`, `SpawnerNativeTest`) and a child's settings from its parent's command line (`Wiring.settingKeys`) and the placement as a setting (`spawn.<name>.in`) and the outbox (`Outbox`) and the link under loss (`LossTest`, after a fix in elektro-Q's `ReliableTransport`) and the two-runtime harness (`Runtimes`, in `-link`); the child's half of Q7 (`@VexelRuntime(spawned = true)`, `fromParent`, `toParent`). **2026-12-05:** Q22, a counted spawn (`@Spawn(count)`, `spawn.<name>.count`, instances `<name>-<i>` with their own settings by placeholder, a state carried up keyed; §5.4, *Built*) | Ends outside parts stay the hand-written `Link` API's |
 | **R6** | **2026-11-30:** split in two and R6a planned as the engine's slice R, its decisions ruled (R6, below) | R6a's build, after the engine's slice 3; R6b with the engine's M8 |
 
 
@@ -1411,8 +1411,8 @@ the migration is designed against a finished API and not alongside one. What tha
   to javac. Since the generator takes a model (§2.10), the dependency facts are carried on the model, and Pontif's
   compiler, which has the whole program, can supply them more easily. The first user is the knowledge engine's
   MVCC transactions, which meets Q19.
-- **Q22: A spawn count chosen at launch. Closed** (the author, 2026-11-30): **A, as recommended in §5.4**; not built
-  yet. The question was: `@Spawn` is fixed at compile time: one spawn, one child. The knowledge
+- **Q22: A spawn count chosen at launch. Closed** (the author, 2026-11-30): **A, as recommended in §5.4**; built
+  2026-12-05 (§5.4, *Built*). The question was: `@Spawn` is fixed at compile time: one spawn, one child. The knowledge
   engine runs a shard replica per shard, and a machine holding eight runs eight runtimes (its architecture.md §11.0),
   a number its placement sets, not its source. Options: a count on `@Spawn` read from a setting
   (`spawn.<name>.count`), each instance named `<name>-<i>` with its own settings; or the hand-written `Link` API, called
@@ -1750,6 +1750,50 @@ for want of this, and its M9 needs it.
 - `SpawnTest` compiled and run with three instances, each writing its own directory from `{instance}`;
 - `ProcessTest`: one instance killed and restarted while the others run on;
 - the native spawner launched with `--spawn.greeter.count=2`.
+
+#### Built (2026-12-05)
+
+As ruled:
+- `@Spawn(count)` and `Model.Spawn.count`.
+- **`Network`:** a count below 1 is refused. A counted spawn's unkeyed state carried up is refused at the `@Spawn`. The
+  link's note says what is carried down goes "to every instance".
+- **The generator:** writes `.count(n)` on the factory and `spawnAll(host)` for a counted spawn. A single spawn's
+  wiring is unchanged.
+- **`Link.Spawn`:**
+  - `count(n)`, `spawnAll(host)` and `Link.countKey`;
+  - instances named `<name>-<i>`, each moved by its family's `spawn.<name>.in`;
+  - `--runtime=<name>-<i>` answered in a child process;
+  - `{index}`, `{instance}` and `{{` filled in both the spawn's arguments and the parent's overrides;
+  - `spawn.instance` and `spawn.index` passed last, to an instance that declares them;
+  - the count setting refused for a single spawn, and `spawn(host)` refused for a counted one.
+
+**Tests:**
+- `LinkModelTest` (2 more): the keyed-up rule both ways, and a count of 0.
+- `SpawnTest` (2 more):
+  - `@Spawn(count = 3)` compiled and run, the parent's `--hand.factor=1{index}` reaching each instance;
+  - a counted spawn carrying up a `@Bindable` state, refused, the same spawn single accepted.
+- `CountTest` (6, new), on the test binary's counted crew:
+  - instances in the JVM, each named, numbered and given its factor;
+  - the count set at launch;
+  - the setting refused for a single child;
+  - a counted spawn refused by `spawn`;
+  - one child-process instance killed and restarted as itself while the other two keep their processes;
+  - the placeholders.
+
+**Found while building it:**
+- **A generated wiring cannot be shared by instances.** The first compiled run had all three instances answer as
+  `hands-2`. A generated wiring holds its parts in fields, and three in-JVM launches of one wiring object built into
+  the same fields. Each instance is now built from its own wiring, `Wiring.again()`. A hand-written wiring that
+  answers none is taken to keep nothing.
+- **The keyed-up rule needs the parent to know the topic is a state.** A topic whose class comes from another module
+  is read from its class file, which keeps no initializer, so it is taken as an edge unless it is `@Bindable`. An
+  unkeyed state from another module, not bindable, is then not caught. `@TopicKind`, being added in the main checkout
+  for the engine's slice R, closes that gap once it lands.
+
+**Not shown:**
+- **The native run.** The only native spawn sample spawns the greeter, whose `Progress` is an unkeyed state carried
+  up, which is exactly what the rule refuses for a counted spawn. A native counted run needs a sample whose states up
+  are keyed. The child-process path it would exercise is the same code `CountTest` runs on the JVM.
 
 ---
 

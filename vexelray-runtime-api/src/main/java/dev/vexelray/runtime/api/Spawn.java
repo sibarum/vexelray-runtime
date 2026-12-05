@@ -64,6 +64,25 @@ public @interface Spawn {
      */
     int restarts() default 0;
 
+    /**
+     * How many of the child to run (clean-slate plan Q22, ruled 2026-11-30). 1, the default, is one child, named as
+     * {@link #name()} says. Any other count makes the spawn <b>counted</b>: its instances are named {@code <name>-0} to
+     * {@code <name>-<n-1>}, and the setting {@code spawn.<name>.count} sets how many at launch, a deployment's fact as
+     * {@code spawn.<name>.in} is. The setting is refused for a spawn declared single, since the checks below are made
+     * at compile time and must know whether a spawn may be many.
+     *
+     * <ul>
+     *   <li>Each instance is passed {@code spawn.instance} ({@code shard-3}) and {@code spawn.index} ({@code 3}) when
+     *       it declares them as {@code @Setting}s.</li>
+     *   <li>A setting passed to an instance may hold {@code {index}} or {@code {instance}}, filled in for each:
+     *       {@code --knowledge.dir=data/{instance}}. <code>&#123;&#123;</code> writes a brace.</li>
+     *   <li>What the parent carries down reaches every instance. A state carried up must be keyed, by the instance or
+     *       by what each writes, or the parent would hold whichever instance spoke last: refused otherwise.</li>
+     *   <li>Each instance has its own link, outbox and restarts, and {@link #required()} holds for each.</li>
+     * </ul>
+     */
+    int count() default 1;
+
     /** Where a child runs (Q12). */
     enum In { SAME_PROCESS, CHILD_PROCESS }
 

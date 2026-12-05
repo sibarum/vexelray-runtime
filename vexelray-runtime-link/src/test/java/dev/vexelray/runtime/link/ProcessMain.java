@@ -32,6 +32,16 @@ public final class ProcessMain {
                 .up(LinkTest.Pong.TOPIC, LinkTest_PongIntrabuf.CODEC);
     }
 
+    /**
+     * The crew's link (clean-slate plan Q22): a counted child, three unless {@code spawn.crew.count} says otherwise,
+     * each instance answering for itself. Described once, as the worker's is.
+     */
+    static Link.Spawn crew() {
+        return Link.child("crew", new Crewman()).count(3)
+                .down(LinkTest.Ping.TOPIC, LinkTest_PingIntrabuf.CODEC)
+                .up(LinkTest.Pong.TOPIC, LinkTest_PongIntrabuf.CODEC);
+    }
+
     /** The binary's own runtime: it does nothing but answer for the worker. */
     static final class Root extends Wiring {
         @Override
@@ -42,17 +52,17 @@ public final class ProcessMain {
         @Override
         public Wiring runtime(String name) {
             Wiring own = super.runtime(name);
-            return own != null ? own : Link.runtime(name, worker());
+            return own != null ? own : Link.runtime(name, worker(), crew());
         }
 
         @Override
         public List<String> runtimes() {
-            return Link.runtimes(super.runtimes(), worker());
+            return Link.runtimes(super.runtimes(), worker(), crew());
         }
 
         @Override
         public Set<String> settingKeys() {
-            return Link.settingKeys(super.settingKeys(), worker());
+            return Link.settingKeys(super.settingKeys(), worker(), crew());
         }
     }
 
@@ -89,6 +99,35 @@ public final class ProcessMain {
                     throw new IllegalStateException("no disk");
                 }
             });
+        }
+    }
+
+    /**
+     * One instance of the crew: answers each ping with its number times {@code crew.factor} (1 unless set), naming
+     * itself by {@code spawn.instance} and its process, which its parent passes each instance, as it passes the
+     * factor with {@code {index}} filled in. A ping of -1 closes it in order.
+     */
+    static final class Crewman extends Wiring {
+        @Override
+        public RuntimeInfo info() {
+            return new RuntimeInfo("crew", Set.of("crew.factor", Link.INSTANCE, Link.INDEX));
+        }
+
+        @Override
+        public void run(Host host) {
+            Daemons daemons = host.daemons();
+            Daemons.Daemon crewman = daemons.daemon("crewman");
+            Sender<LinkTest.Pong> pong = daemons.sender(crewman, LinkTest.Pong.TOPIC);
+            int factor = host.setting("crew.factor", 1);
+            String instance = host.setting(Link.INSTANCE, "none") + "#" + host.setting(Link.INDEX, -1);
+            daemons.mailbox(crewman, "Crewman#ping", LinkTest.Ping.TOPIC, (ping, superseded) -> {
+                if (ping.n() == -1) {
+                    host.stop();
+                } else {
+                    pong.send(new LinkTest.Pong(ping.id(), ping.n() * factor,
+                            instance + "@" + ProcessHandle.current().pid()));
+                }
+            }, Daemons.CAPACITY);
         }
     }
 }

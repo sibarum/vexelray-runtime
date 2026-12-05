@@ -332,10 +332,14 @@ public final class Generator {
         return out.append(")\n").toString();
     }
 
-    /** Each {@code @Spawn}, declared in the parent: its factory's link spawned in this host. */
+    /**
+     * Each {@code @Spawn}, declared in the parent: its factory's link spawned in this host, every instance of a counted
+     * one (clean-slate plan Q22), as many as its count setting says.
+     */
     private void spawns(StringBuilder src) {
         for (int i = 0; i < model.spawns().size(); i++) {
-            src.append("        link").append(i).append("().spawn(host);\n");
+            src.append("        link").append(i).append(model.spawns().get(i).isCounted() ? "().spawnAll(host);\n"
+                    : "().spawn(host);\n");
         }
     }
 
@@ -365,6 +369,9 @@ public final class Generator {
             src.append("                .required(").append(s.required()).append(")\n");
             if (s.restarts() > 0) {
                 src.append("                .restartOnFailure(").append(s.restarts()).append(")\n");
+            }
+            if (s.isCounted()) {
+                src.append("                .count(").append(s.count()).append(")\n");
             }
             carried(src, "down", own.carried(s.surface()), s);
             carried(src, "up", s.surface().carried(own), s);

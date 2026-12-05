@@ -109,6 +109,29 @@ public final class Link {
         return "spawn." + name + ".in";
     }
 
+    /**
+     * The setting that sets how many of a counted child run: {@code spawn.<name>.count}, a whole number from 1 up, over
+     * what its spawn declares (clean-slate plan Q22). Refused for a spawn declared single.
+     */
+    public static String countKey(String name) {
+        return "spawn." + name + ".count";
+    }
+
+    /** The setting an instance of a counted child is passed its name in, when it declares it: {@code shard-3}. */
+    public static final String INSTANCE = "spawn.instance";
+
+    /** The setting an instance of a counted child is passed its number in, when it declares it: {@code 3}. */
+    public static final String INDEX = "spawn.index";
+
+    /**
+     * {@code value} with {@code {index}} and {@code {instance}} filled in for one instance of a counted child, and
+     * <code>&#123;&#123;</code> written as a brace: how each instance gets a value of its own from one setting (Q22).
+     */
+    static String fill(String value, int index, String instance) {
+        return value.replace("{{", "\u0000").replace("{index}", Integer.toString(index))
+                .replace("{instance}", instance).replace('\u0000', '{');
+    }
+
     private Link() {
     }
 
@@ -133,6 +156,10 @@ public final class Link {
         for (Spawn s : spawns) {
             if (s.name.equals(name)) {
                 return s.attached();
+            }
+            int index = s.indexOf(name);
+            if (index >= 0) {
+                return s.instance(index).attached();      // a counted child's instance, launched as <name>-<i>
             }
         }
         for (Spawn s : spawns) {
@@ -162,14 +189,17 @@ public final class Link {
 
     /**
      * {@code own}, every setting key of each child, as its wiring gives them (its own spawns' included), and each
-     * child's {@link #placementKey}: what a spawning wiring's {@link Wiring#settingKeys} gives, so the parent's command
-     * line may set its children's settings and move them, and each child is passed those it declares.
+     * child's {@link #placementKey} and {@link #countKey}: what a spawning wiring's {@link Wiring#settingKeys} gives, so
+     * the parent's command line may set its children's settings, move them and count them, and each child is passed
+     * those it declares. A single child's count key is listed too, so that setting it is refused with the reason
+     * rather than as an unknown key.
      */
     public static java.util.Set<String> settingKeys(java.util.Set<String> own, Spawn... spawns) {
         java.util.Set<String> all = new java.util.TreeSet<>(own);
         for (Spawn s : spawns) {
             all.addAll(s.wiring.settingKeys());
             all.add(placementKey(s.name));
+            all.add(countKey(s.name));
         }
         return java.util.Set.copyOf(all);
     }
@@ -197,6 +227,12 @@ public final class Link {
         List<String> command;
         int outbox = Outbox.CAPACITY;
         Wrap wrap;
+        /** How many, as declared: 1 is one child; any other count is a counted spawn (Q22). */
+        int count = 1;
+        /** For an instance of a counted spawn, its number; -1 for anything else. */
+        int index = -1;
+        /** For an instance of a counted spawn, its family's name, whose settings move and count it; null otherwise. */
+        String family;
         final List<Carried<?>> down = new ArrayList<>();
         final List<Carried<?>> up = new ArrayList<>();
 
@@ -207,6 +243,97 @@ public final class Link {
             if (name.isBlank()) {
                 throw new IllegalArgumentException("a child needs a name");
             }
+        }
+
+        /**
+         * Run {@code count} of the child (clean-slate plan Q22): 1, the default, is one child; any other count makes the
+         * spawn counted, spawned with {@link #spawnAll}, its instances named {@code <name>-0} on, and their number set
+         * at launch by {@link #countKey}.
+         */
+        public Spawn count(int count) {
+            if (count < 1) {
+                throw new IllegalArgumentException("a spawn runs at least once: " + count);
+            }
+            this.count = count;
+            return this;
+        }
+
+        /** Whether it may run more than once: declared with a count other than 1. */
+        boolean counted() {
+            return count != 1;
+        }
+
+        /** The number of {@code <this name>-<i>}, when this is a counted spawn and that is one of its names; else -1. */
+        int indexOf(String instanceName) {
+            String prefix = name + "-";
+            if (!counted() || !instanceName.startsWith(prefix)) {
+                return -1;
+            }
+            String digits = instanceName.substring(prefix.length());
+            if (digits.isEmpty() || !digits.chars().allMatch(Character::isDigit) || digits.length() > 9
+                    || (digits.length() > 1 && digits.charAt(0) == '0')) {
+                return -1;
+            }
+            return Integer.parseInt(digits);
+        }
+
+        /**
+         * Instance {@code i} of this counted spawn: a single child named {@code <name>-<i>}, launched and linked as this
+         * one is, its arguments filled in for it ({@link #fill}), and built from a wiring of its own: a generated wiring
+         * holds its parts in fields, so instances in one JVM sharing one would build into each other's
+         * ({@link Wiring#again}; a wiring that answers none is taken to keep nothing, as a hand-written one may).
+         */
+        Spawn instance(int i) {
+            Wiring own = wiring.again();
+            Spawn one = new Spawn(parent, name + "-" + i, own != null ? own : wiring);
+            one.args = new String[args.length];
+            for (int a = 0; a < args.length; a++) {
+                one.args[a] = fill(args[a], i, one.name);
+            }
+            one.transport = transport;
+            one.in = in;
+            one.required = required;
+            one.restarts = restarts;
+            one.entry = entry;
+            one.command = command;
+            one.outbox = outbox;
+            one.wrap = wrap;
+            one.index = i;
+            one.family = name;
+            one.down.addAll(down);
+            one.up.addAll(up);
+            return one;
+        }
+
+        /**
+         * Declare every instance of this spawn, in {@code parent}: as many as {@link #countKey} says, or as declared, for
+         * a counted spawn; the one child, for a single one. What the generated wiring calls for a counted spawn.
+         */
+        public List<Child> spawnAll(Host parent) {
+            Objects.requireNonNull(parent, "parent");
+            if (!counted()) {
+                return List.of(spawn(parent));
+            }
+            String said = parent.setting(countKey(name), "").strip();
+            int n = count;
+            if (!said.isEmpty()) {
+                try {
+                    n = Integer.parseInt(said);
+                } catch (NumberFormatException e) {
+                    n = 0;
+                }
+                if (n < 1) {
+                    throw new IllegalArgumentException(countKey(name) + " is '" + said + "': how many of " + name
+                            + " to run, a whole number from 1 up");
+                }
+                LOG.info("{} runs {} of {} by its setting {} (declared {})", parent.info().name(), n, name,
+                        countKey(name), count);
+            }
+            List<Child> children = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                children.add(instance(i).spawn(parent));
+            }
+            return List.copyOf(children);
         }
 
         /** The child's command line, read against its own {@code @Setting} keys. */
@@ -325,7 +452,18 @@ public final class Link {
         /** Declare it, in {@code parent}. */
         public Child spawn(Host parent) {
             Objects.requireNonNull(parent, "parent");
-            placed(parent.setting(placementKey(name), "").strip().toLowerCase(java.util.Locale.ROOT));
+            if (counted()) {
+                throw new IllegalStateException(name + " is counted (" + count + "): spawn its instances with"
+                        + " spawnAll(host)");
+            }
+            if (family == null && !parent.setting(countKey(name), "").isBlank()) {
+                throw new IllegalArgumentException(countKey(name) + " is set, and " + name + " is declared single: a"
+                        + " count setting is for a counted spawn. Declare a count to make it counted (@Spawn(count ="
+                        + " ...), or count(n)), since what crosses its link is checked knowing whether it may be"
+                        + " many (clean-slate plan Q22)");
+            }
+            String key = family != null ? family : name;    // an instance moves with its family's setting
+            placed(key, parent.setting(placementKey(key), "").strip().toLowerCase(java.util.Locale.ROOT));
             if (in == In.CHILD_PROCESS && transport == Transport.LOCAL) {
                 throw new IllegalArgumentException(name + " runs as a child process, and the in-VM transport does not"
                         + " leave the JVM: over(UDS) or over(TCP)");
@@ -344,14 +482,14 @@ public final class Link {
          * placement is a default a setting overrides): {@code same} or {@code child}. A child moved out of the JVM over
          * the in-VM transport runs over {@code UDS}; one moved in runs over the in-VM transport, and is not restarted.
          */
-        private void placed(String setting) {
+        private void placed(String key, String setting) {
             if (setting.isEmpty()) {
                 return;
             }
             In chosen = switch (setting) {
                 case "same", "same_process" -> In.SAME_PROCESS;
                 case "child", "child_process" -> In.CHILD_PROCESS;
-                default -> throw new IllegalArgumentException(placementKey(name) + " is '" + setting + "': same, to"
+                default -> throw new IllegalArgumentException(placementKey(key) + " is '" + setting + "': same, to"
                         + " run " + name + " in this JVM, or child, to run it as a process of its own");
             };
             if (chosen == in) {
@@ -371,7 +509,7 @@ public final class Link {
                 }
             }
             LOG.info("{} runs {} by its setting {}, over {}", name, in == In.CHILD_PROCESS ? "as a child process"
-                    : "in its parent's JVM", placementKey(name), transport);
+                    : "in its parent's JVM", placementKey(key), transport);
         }
 
         /**

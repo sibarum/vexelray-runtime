@@ -518,6 +518,10 @@ final class Network {
             if (s.restarts() < 0) {
                 error(s.where(), who + " asks for " + s.restarts() + " restarts; a count of restarts is 0 or more");
             }
+            if (s.count() < 1) {
+                error(s.where(), who + " declares a count of " + s.count() + ". A spawn runs at least once: 1 for one"
+                        + " child, more to make it counted (clean-slate plan Q22)");
+            }
             Surface child = s.surface();
             List<Type> down = own.carried(child);
             List<Type> up = child.carried(own);
@@ -573,15 +577,36 @@ final class Network {
                             + " @Local");
                 }
             }
+            if (s.isCounted()) {
+                counted(s, who, up, refused);
+            }
             if (down.isEmpty() && up.isEmpty()) {
                 note(s.where(), who + " carries nothing: no part here sends what a part of " + child.runtime()
                         + " hears, or hears what it sends" + (s.required() ? ". A required runtime with no link to"
                         + " speak of is likely a mistake" : ""));
             } else {
-                note(s.where(), who + " carries " + (down.isEmpty() ? "nothing down" : "down " + simple(down))
-                        + ", and " + (up.isEmpty() ? "nothing up" : "up " + simple(up)));
+                note(s.where(), who + " carries " + (down.isEmpty() ? "nothing down" : "down " + simple(down)
+                        + (s.isCounted() ? " to every instance" : "")) + ", and "
+                        + (up.isEmpty() ? "nothing up" : "up " + simple(up)));
             }
             relays(s, own, child.spawns(), new HashSet<>());
+        }
+    }
+
+    /**
+     * A counted spawn (clean-slate plan Q22): its instances each write what the spawn carries up, so a state carried
+     * up has as many writers here as there are instances. Unkeyed, it holds whichever instance spoke last, the race R4
+     * refuses within one runtime (Q20, item 5), and is refused here, at the spawn; keyed, each instance writes its own.
+     */
+    private void counted(Model.Spawn s, String who, List<Type> up, Set<Type> refused) {
+        for (Type t : up) {
+            Channel c = model.channel(t);
+            if (c != null && c.state() && !c.keyed() && refused.add(t)) {
+                error(s.where(), t.simple() + " is a state " + who + " carries up, and the spawn is counted, so each"
+                        + " instance writes it and it holds whichever spoke last. Key it, by the instance or by what"
+                        + " each writes (Topic.state(" + t.simple() + ".class, " + t.simple() + "::instance)), so"
+                        + " each instance writes its own (clean-slate plan Q22)");
+            }
         }
     }
 

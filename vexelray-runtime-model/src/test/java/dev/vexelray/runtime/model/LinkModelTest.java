@@ -205,4 +205,38 @@ final class LinkModelTest {
                 .spawn(worker(List.of(DOC, ASK), List.of(PONG))).build().check();
         assertFalse(linked.failed(), linked.problems().toString());
     }
+
+    /**
+     * Q22: a counted spawn's instances each write what it carries up, so a state carried up must be keyed, or the
+     * parent holds whichever instance spoke last; what it carries down reaches every instance, and the note says so.
+     */
+    @Test
+    void aStateCarriedUpFromACountedSpawnMustBeKeyed() {
+        Model.Spawn crew = worker(List.of(DOC), List.of(PING)).counted(3);
+        Model.Outcome unkeyed = parent().part(asker()).part(bindingDaemon(Type.of("app.Reader"), Bound.reads(DOC)))
+                .spawn(crew).build().check();
+        error(unkeyed, "Doc is a state @Spawn worker carries up, and the spawn is counted, so each instance writes it"
+                + " and it holds whichever spoke last");
+
+        Model.Builder keyed = model();
+        for (Type t : List.of(PING, PONG, TICK, ASK)) {
+            keyed.channel(Channel.edge(t, t.name() + ".TOPIC")).value(Value.wire(t, true, true));
+        }
+        Model.Outcome fine = keyed.channel(new Channel(DOC, "app.Doc.TOPIC", true, Where.named("Doc.TOPIC"), true))
+                .value(Value.wire(DOC, false, false)).part(asker())
+                .part(daemon(Type.of("app.Reader"), List.of(Mailbox.of("doc", DOC)))).spawn(crew).build().check();
+        assertFalse(fine.failed(), fine.problems().toString());
+        assertTrue(notes(fine).contains("@Spawn worker carries down Ping to every instance, and up Doc"),
+                notes(fine).toString());
+
+        Model.Outcome single = parent().part(asker()).part(bindingDaemon(Type.of("app.Reader"), Bound.reads(DOC)))
+                .spawn(worker(List.of(DOC), List.of(PING))).build().check();
+        assertFalse(single.failed(), "one child writes it once: " + single.problems());
+    }
+
+    @Test
+    void aSpawnRunsAtLeastOnce() {
+        error(parent().part(asker()).spawn(worker(List.of(PONG), List.of(PING)).counted(0)).build().check(),
+                "declares a count of 0. A spawn runs at least once");
+    }
 }
