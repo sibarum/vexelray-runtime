@@ -1,6 +1,7 @@
 package dev.vexelray.runtime.link;
 
 import dev.vexelray.runtime.api.Stability;
+import dev.vexelray.runtime.api.TopicKind;
 import sibarum.atchung.Topic;
 import sibarum.intrabuf.annotation.IntrabufMessage;
 
@@ -16,6 +17,8 @@ import sibarum.intrabuf.annotation.IntrabufMessage;
 @Stability(Stability.Level.EXPERIMENTAL)
 public record LinkState(String runtime, String state) {
 
+    /** Marked, so a daemon in another module may hear it: a class file keeps no initializer to read its kind from. */
+    @TopicKind(TopicKind.Kind.KEYED_STATE)
     public static final Topic<LinkState> TOPIC = Topic.state(LinkState.class, LinkState::runtime);
 
     /** Traffic can flow. */
