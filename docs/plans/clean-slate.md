@@ -1234,7 +1234,10 @@ the migration is designed against a finished API and not alongside one. What tha
   host's?
 - **Q5: A generic shutdown question.** `CloseRequested`/`CloseAnswer` asks each hearer before a window closes. A
   runtime wants the same for "shutdown requested; finish or refuse", and a spawned runtime for "your parent is
-  stopping". Generalise it in the runtime, or leave it to each profile?
+  stopping". Generalise it in the runtime, or leave it to each profile? **For the framework's migration, left to the
+  GUI profile** (the author, 2026-12-05, runtime-migration.md MQ3): the parent-stopping half is the links' (§5.1), no
+  headless runtime asks to veto its shutdown yet, and a later runtime stage the GUI's round fires is additive. Q5
+  itself stays open.
 - **Q6: `vexelray-build` and `BuildBill`. Closed** (the author, 2026-11-30): **B, as recommended in §5.3.** The bill
   is optional, as the framework has it, and carried on the model; the runtime's own build is stamped. The question
   was: The generator reads the build bill. Does the knowledge engine build with `vexelray-build-maven-plugin`, or does
