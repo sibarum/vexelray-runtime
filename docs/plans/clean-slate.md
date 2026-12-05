@@ -664,7 +664,10 @@ There are three ways out:
 - (c) The runtime fixes a small universal set (`NORMAL`, `HEADLESS`, `FIXED`) that profiles map.
 
 (a) is ruled (the author, 2026-11-28). It keeps one annotation and one rule, and the house rule (*a compile error beats a startup
-error*) still holds. The GUI profile's `modes()` is `WINDOWED, FRAMES`.
+error*) still holds. ~~The GUI profile's `modes()` is `WINDOWED, FRAMES`.~~ **Corrected** (the author, 2026-12-05,
+the framework's runtime-migration.md MQ2): the GUI profile's `modes()` is the runtime's `session, fixed`, as the
+headless one's is. A `-core` shared by a windowed and a headless runtime (Q9) needs its `@OnMode` to mean the same
+under both, and two names for one mode is the alias the framework's v1 forbids.
 
 ---
 
