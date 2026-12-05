@@ -1187,6 +1187,9 @@ its own milestones want it, since nothing in the runtime depends on it.
 
 ### 4.2 Later, and separately: `vexelray-framework` onto the runtime
 
+**Planned, 2026-12-05:** [`vexelray-framework/docs/plans/runtime-migration.md`](../../../vexelray-framework/docs/plans/runtime-migration.md),
+drafted for ruling. What follows is what it inherited.
+
 Not planned here, on purpose. It gets its own plan once R2's API is ruled and R4 has shown daemons work, so that
 the migration is designed against a finished API and not alongside one. What that plan inherits from this one:
 
