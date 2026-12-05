@@ -74,9 +74,11 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
      * @param in       where it runs, as {@code -link}'s {@code Link.In} names it: {@code SAME_PROCESS} or
      *                 {@code CHILD_PROCESS}
      * @param restarts how many times a child process that fails is started again
+     * @param count    how many to run, as declared (clean-slate plan Q22): 1 is one child; any other count makes it
+     *                 counted, its instances named {@code <name>-<i>} and their number set at launch by a setting
      */
     public record Spawn(String name, Type entry, String wiring, boolean required, String over, Surface surface,
-                        Map<Type, String> codecs, Where where, String in, int restarts) {
+                        Map<Type, String> codecs, Where where, String in, int restarts, int count) {
 
         public static final String SAME_PROCESS = "SAME_PROCESS";
         public static final String CHILD_PROCESS = "CHILD_PROCESS";
@@ -84,7 +86,13 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         /** In the parent's JVM, not restarted. */
         public Spawn(String name, Type entry, String wiring, boolean required, String over, Surface surface,
                      Map<Type, String> codecs, Where where) {
-            this(name, entry, wiring, required, over, surface, codecs, where, SAME_PROCESS, 0);
+            this(name, entry, wiring, required, over, surface, codecs, where, SAME_PROCESS, 0, 1);
+        }
+
+        /** Declared single. */
+        public Spawn(String name, Type entry, String wiring, boolean required, String over, Surface surface,
+                     Map<Type, String> codecs, Where where, String in, int restarts) {
+            this(name, entry, wiring, required, over, surface, codecs, where, in, restarts, 1);
         }
 
         public Spawn {
@@ -106,11 +114,21 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
 
         /** This spawn, run as a child process over {@code over}, restarted up to {@code restarts} times. */
         public Spawn asProcess(String over, int restarts) {
-            return new Spawn(name, entry, wiring, required, over, surface, codecs, where, CHILD_PROCESS, restarts);
+            return new Spawn(name, entry, wiring, required, over, surface, codecs, where, CHILD_PROCESS, restarts, count);
         }
 
         public boolean childProcess() {
             return in.equals(CHILD_PROCESS);
+        }
+
+        /** This spawn, declared {@code count} times. */
+        public Spawn counted(int count) {
+            return new Spawn(name, entry, wiring, required, over, surface, codecs, where, in, restarts, count);
+        }
+
+        /** Whether it may run more than once: declared with a count other than 1 (Q22). */
+        public boolean isCounted() {
+            return count != 1;
         }
     }
 

@@ -433,4 +433,121 @@ final class SpawnTest {
         parent.errorAt("its generated wiring, app.worker.WorkerWiring, is not on the class path",
                 "public final class Parent");
     }
+
+    // --- a counted spawn (Q22) -------------------------------------------------------------------------------------
+
+    /** One instance of a counted child: it answers each ping with its number times its factor, and says who it is. */
+    static final String HAND = """
+            package app.hand;
+            import app.wire.*;
+            import dev.vexelray.runtime.api.*;
+            import sibarum.atchung.*;
+            @Daemon
+            public final class Hand {
+                private final Sender<Pong> pongs;
+                private final String instance;
+                private final int factor;
+                public Hand(Sender<Pong> pongs, @Setting(value = "spawn.instance", def = "none") String instance,
+                            @Setting(value = "hand.factor", def = "1") int factor) {
+                    this.pongs = pongs;
+                    this.instance = instance;
+                    this.factor = factor;
+                }
+                @Subscribe
+                public void ping(Ping ping) {
+                    pongs.send(new Pong(ping.id(), ping.n() * factor, instance));
+                }
+            }
+            """;
+
+    static final String HANDS = """
+            package app.hand;
+            import dev.vexelray.runtime.api.*;
+            @VexelRuntime(name = "hands")
+            public final class Hands {
+            }
+            """;
+
+    static final String CREW = """
+            package app;
+            import dev.vexelray.runtime.api.*;
+            @VexelRuntime(name = "parent")
+            @Spawn(runtime = app.hand.Hands.class, count = 3)
+            public final class Parent {
+            }
+            """;
+
+    /**
+     * Q22: a parent declared {@code @Spawn(count = 3)} runs three instances, each named and given its own factor by a
+     * placeholder on the parent's command line; every ping reaches every instance, and every answer comes back.
+     */
+    @Test
+    void aCountedSpawnRunsEachInstanceWithItsOwnSettings() throws Exception {
+        Compiled child = Compilation.of(PING, PONG, HAND, HANDS).in(dir.resolve("hands")).run();
+        assertTrue(child.ok(), child.toString());
+        Compiled parent = Compilation.of(ASKER, BEAT, CREW).in(dir.resolve("crew")).classpath(child.classes()).run();
+        assertTrue(parent.ok(), parent.toString());
+        String wiring = parent.generated("app/ParentWiring.java");
+        assertTrue(wiring.contains("        link0().spawnAll(host);\n"), wiring);
+        assertTrue(wiring.contains("                .count(3)\n"), wiring);
+        assertTrue(parent.notes().stream().anyMatch(n -> n.getMessage(null)
+                .equals("@Spawn hands carries down Ping to every instance, and up Pong")), parent.toString());
+
+        try (URLClassLoader loader = new URLClassLoader(new URL[]{parent.classes().toUri().toURL(),
+                child.classes().toUri().toURL()}, SpawnTest.class.getClassLoader());
+             Runtimes.Running app = Runtimes.of((Wiring) loader.loadClass("app.ParentWiring").getConstructor()
+                     .newInstance()).launch("--hand.factor=1{index}")) {
+            java.util.Set<String> pongs = new java.util.TreeSet<>();
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (pongs.size() < 9 && System.nanoTime() < until) {
+                String line = Heard.LINES.poll(100, TimeUnit.MILLISECONDS);
+                if (line != null && line.startsWith("pong")) {
+                    pongs.add(line);
+                }
+            }
+            java.util.Set<String> expected = new java.util.TreeSet<>();
+            for (int i = 0; i < 3; i++) {
+                for (int n = 1; n <= 3; n++) {
+                    expected.add("pong " + n * (10 + i) + " on hands-" + i);
+                }
+            }
+            assertEquals(expected, pongs, "three pings to each of three instances, each with its factor");
+            assertEquals(0, app.stop());
+        }
+    }
+
+    static final String LOAD = """
+            package app.wire;
+            import dev.vexelray.runtime.api.*;
+            import sibarum.atchung.*;
+            import sibarum.intrabuf.annotation.IntrabufMessage;
+            @Bindable
+            @IntrabufMessage(name = "spawn.Load")
+            public record Load(int n) {
+                public static final Topic<Load> TOPIC = Topic.state(Load.class);
+                public static final Load INITIAL = new Load(0);
+            }
+            """;
+
+    /** Q22: a state carried up from a counted spawn is refused unkeyed: the parent would hold whichever spoke last. */
+    @Test
+    void aCountedSpawnCarryingAnUnkeyedStateUpIsRefused() {
+        Compiled child = Compilation.of(LOAD,
+                "package app.load;\nimport app.wire.*;\nimport dev.vexelray.runtime.api.*;\n@Daemon\n"
+                        + "public final class Meter {\n    public Meter(Owned<Load> load) {}\n}\n",
+                "package app.load;\nimport dev.vexelray.runtime.api.*;\n@VexelRuntime(name = \"meters\")\n"
+                        + "public final class Meters {}\n").in(dir.resolve("meters")).run();
+        assertTrue(child.ok(), child.toString());
+        String reader = "package app;\nimport app.wire.*;\nimport dev.vexelray.runtime.api.*;\n@Daemon\n"
+                + "public final class Gauge {\n    public Gauge(Live<Load> load) {}\n}\n";
+        String spawns = "package app;\nimport dev.vexelray.runtime.api.*;\n@VexelRuntime(name = \"board\")\n"
+                + "@Spawn(runtime = app.load.Meters.class%s)\npublic final class Board {}\n";
+        Compiled counted = Compilation.of(reader, spawns.formatted(", count = 2")).in(dir.resolve("board"))
+                .classpath(child.classes()).run();
+        counted.errorAt("Load is a state @Spawn meters carries up, and the spawn is counted, so each instance writes"
+                + " it and it holds whichever spoke last", "public final class Board");
+        Compiled single = Compilation.of(reader, spawns.formatted("")).in(dir.resolve("board-one"))
+                .classpath(child.classes()).run();
+        assertTrue(single.ok(), "one child writes it once: " + single);
+    }
 }

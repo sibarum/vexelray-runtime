@@ -349,16 +349,29 @@ public final class Child {
      * The child's command line: each of the parent's overrides whose key the child declares (its own, or one of its
      * spawns'), by key, then what its spawn gives ({@link Link.Spawn#args}), which wins. Settings are named for their
      * runtime ({@code greeter.journal}), so {@code parent --greeter.journal=x} sets the greeter's.
+     *
+     * <p>An instance of a counted child (clean-slate plan Q22) has each override's {@code {index}} and
+     * {@code {instance}} filled in for it ({@code --knowledge.dir=data/{instance}}), its spawn's arguments were filled
+     * when it was made, and it is passed {@link Link#INSTANCE} and {@link Link#INDEX} last, when it declares them, so
+     * nothing on the parent's command line names it as another.
      */
     private String[] childArgs() {
         java.util.Set<String> keys = spec.wiring.settingKeys();
         List<String> out = new ArrayList<>();
         new java.util.TreeMap<>(parent.launch().overrides()).forEach((key, value) -> {
             if (keys.contains(key)) {
-                out.add("--" + key + "=" + value);
+                out.add("--" + key + "=" + (spec.index >= 0 ? Link.fill(value, spec.index, spec.name) : value));
             }
         });
         out.addAll(List.of(spec.args));
+        if (spec.index >= 0) {
+            if (keys.contains(Link.INSTANCE)) {
+                out.add("--" + Link.INSTANCE + "=" + spec.name);
+            }
+            if (keys.contains(Link.INDEX)) {
+                out.add("--" + Link.INDEX + "=" + spec.index);
+            }
+        }
         return out.toArray(String[]::new);
     }
 
