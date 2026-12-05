@@ -1792,8 +1792,9 @@ As ruled:
   answers none is taken to keep nothing.
 - **The keyed-up rule needs the parent to know the topic is a state.** A topic whose class comes from another module
   is read from its class file, which keeps no initializer, so it is taken as an edge unless it is `@Bindable`. An
-  unkeyed state from another module, not bindable, is then not caught. `@TopicKind`, being added in the main checkout
-  for the engine's slice R, closes that gap once it lands.
+  unkeyed state from another module, not bindable, was then not caught. `@TopicKind` (landed the same day, for the
+  engine's slice R) sets the same state and keyed flags the rule reads, so a topic marked `STATE` is refused and one
+  marked `KEYED_STATE` passes. A class-file topic marked neither, and not bindable, is still taken as an edge.
 
 **Not shown:**
 - **The native run.** The only native spawn sample spawns the greeter, whose `Progress` is an unkeyed state carried
