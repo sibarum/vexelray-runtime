@@ -460,9 +460,20 @@ public final class Generator {
             int capacity = m.capacity() > 0 ? m.capacity() : CAPACITY;
             String mailbox = literal(name + "#" + m.method());
             if (p instanceof Part.Daemon) {
+                // A key filter is the pump's, so a message with another key never wakes the daemon.
+                StringBuilder keys = new StringBuilder();
+                if (!m.keys().isEmpty()) {
+                    keys.append(", null, java.util.Set.of(");
+                    String between = "";
+                    for (String k : m.keys()) {
+                        keys.append(between).append(literal(k));
+                        between = ", ";
+                    }
+                    keys.append(')');
+                }
                 after.add("host.daemons().mailbox(" + daemon + ", " + mailbox + ", " + topic + ", (message, superseded)"
                         + " -> " + field + "." + m.method() + (m.superseded() ? "(message, superseded), " : "(message), ")
-                        + capacity + ");");
+                        + capacity + keys + ");");
             } else {
                 StringBuilder keys = new StringBuilder();
                 for (String k : m.keys()) {

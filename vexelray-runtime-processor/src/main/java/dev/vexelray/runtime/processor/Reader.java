@@ -84,6 +84,7 @@ final class Reader {
     static final String DERIVE = API + "Derive";
     static final String CHANGED = API + "Changed";
     static final String BINDABLE = API + "Bindable";
+    static final String TOPIC_KIND = API + "TopicKind";
     static final String TOPIC = "sibarum.atchung.Topic";
     static final String INTRABUF = "sibarum.intrabuf.annotation.IntrabufMessage";
     static final String VEXEL_RUNTIME = API + "VexelRuntime";
@@ -750,11 +751,26 @@ final class Reader {
             }
             String expression = payload.getQualifiedName() + "." + f.getSimpleName();
             String kind = factory(f);
-            if (kind == null && has(payload, BINDABLE)) {
+            if ("of".equals(kind)) {
+                kind = "edge";      // Topic.of is an edge by another name
+            }
+            boolean keyed = "state".equals(kind) && keyed(f);
+            AnnotationMirror said = find(f, TOPIC_KIND);
+            if (said != null && value(said, "value") instanceof VariableElement constant) {
+                String saidKind = constant.getSimpleName().contentEquals("EDGE") ? "edge" : "state";
+                boolean saidKeyed = constant.getSimpleName().contentEquals("KEYED_STATE");
+                if (("state".equals(kind) || "edge".equals(kind)) && (!saidKind.equals(kind) || saidKeyed != keyed)) {
+                    error(f, expression + " is marked @TopicKind(" + constant.getSimpleName() + "), but its initializer"
+                            + " makes it " + (keyed ? "a keyed state" : "state".equals(kind) ? "a state" : "an edge")
+                            + ". The annotation says what a class file cannot keep, so it says what the initializer"
+                            + " does");
+                }
+                kind = saidKind;
+                keyed = saidKeyed;
+            } else if (kind == null && has(payload, BINDABLE)) {
                 kind = "state";     // from a class file, with no initializer to read: a bound value is a state
             }
-            Channel channel = new Channel(t, expression, "state".equals(kind), where(f, expression),
-                    "state".equals(kind) && keyed(f));
+            Channel channel = new Channel(t, expression, "state".equals(kind), where(f, expression), keyed);
             model.channel(has(f, LOCAL) ? channel.asLocal() : channel);
         }
     }

@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -210,6 +211,19 @@ public final class Daemons implements AutoCloseable {
      */
     public <T, S> void mailbox(Daemon daemon, String mailbox, Topic<T> topic, Delivery<T> delivery, int capacity,
                                Topic<S> stop) {
+        mailbox(daemon, mailbox, topic, delivery, capacity, stop, null);
+    }
+
+    /**
+     * As {@link #mailbox(Daemon, String, Topic, Delivery, int, Topic)}, taking only messages whose key is in
+     * {@code keys}, or every message when it is null: what {@code @Subscribe(key = ...)} on a daemon generates. A
+     * message with another key is never queued, so it never wakes the daemon, and a daemon that has had a quiet frame
+     * is not held to its next one by a message it would have ignored.
+     *
+     * @throws IllegalArgumentException when {@code keys} is given and {@code topic} has no key to filter by
+     */
+    public <T, S> void mailbox(Daemon daemon, String mailbox, Topic<T> topic, Delivery<T> delivery, int capacity,
+                               Topic<S> stop, Set<?> keys) {
         Objects.requireNonNull(delivery, "delivery");
         if (stop != null && stop.keyed() && !topic.keyed()) {
             throw new IllegalArgumentException("daemon " + daemon.name + "'s " + mailbox + " is stopped by "
@@ -240,8 +254,8 @@ public final class Daemons implements AutoCloseable {
             }
         };
         own[0] = state
-                ? daemon.pump.subscribe(mailbox, topic, deliver, capacity, Backpressure.FAIL, topic::keyFor)
-                : daemon.pump.subscribe(mailbox, topic, deliver, capacity);
+                ? daemon.pump.subscribe(mailbox, topic, deliver, capacity, Backpressure.FAIL, topic::keyFor, keys)
+                : daemon.pump.subscribe(mailbox, topic, deliver, capacity, Backpressure.FAIL, null, keys);
         LOG.debug("{} subscribed", received);
     }
 

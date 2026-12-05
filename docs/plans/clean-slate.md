@@ -724,7 +724,12 @@ depends on it.
 - **A channel's kind is read from its constant's initializer** (`Topic.state(...)` or `Topic.edge(...)`), as the
   framework's processor read it. A topic from a jar has no initializer to read, so it is taken as an edge: a key
   filter on a state from a library would then be refused wrongly. Reading the kind from the class file needs the
-  constant's value, which a processor cannot run.
+  constant's value, which a processor cannot run. *Since 2026-12-05* (the knowledge engine's slice R, W2, whose step
+  daemons hear a keyed state declared in their library): a topic says its kind with `@TopicKind` (`EDGE`, `STATE`,
+  `KEYED_STATE`), which a class file keeps; where the initializer is seen too, the two must agree (`TopicKindTest`).
+  The same work found a daemon's `@Subscribe(key = ...)` generated to a mailbox of every key, since atchung's `Pump`
+  had no key filter. It has one now (`Pump.subscribe(..., keys)`, which never queues another key), and
+  `Daemons.mailbox(..., stop, keys)` and the generator pass a daemon's keys (`DaemonsTest`).
 - **An entry whose profile is not on the processor path goes unnoticed.** §2.1 wants it named with the missing
   artifact, but naming the GUI's `@VexelApp` in the runtime is what the architecture guards forbid, and they caught
   it. The selection rule (`Profiles.select`) still refuses it when the entry is known; nothing knows it yet.

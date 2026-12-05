@@ -62,6 +62,37 @@ final class DaemonsTest {
         assertEquals(List.of("started on vexel-daemon-store", "put early on vexel-daemon-store"), said);
     }
 
+    record Wake(String step) {
+        static final Topic<Wake> TOPIC = Topic.state(Wake.class, Wake::step);
+    }
+
+    /**
+     * {@code @Subscribe(key = ...)} on a daemon: each mailbox hears only its own key, and another key is never queued
+     * for it (found by the knowledge engine's step daemons, which heard every step's wakes).
+     */
+    @Test
+    void aKeyedMailboxHearsOnlyItsKeys() throws Exception {
+        List<String> heard = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch done = new CountDownLatch(2);
+        try (Host host = host()) {
+            Daemons d = host.daemons();
+            for (String step : List.of("sequencer", "compactor")) {
+                d.mailbox(d.daemon(step), step + "#wake", Wake.TOPIC, (wake, s) -> {
+                    heard.add(step + " heard " + wake.step());
+                    done.countDown();
+                }, 64, null, java.util.Set.of(step));
+            }
+            host.start();
+            host.bus().publish(Wake.TOPIC, new Wake("sequencer"));
+            host.bus().publish(Wake.TOPIC, new Wake("compactor"));
+            await(done);
+            Thread.sleep(50);
+        }
+        assertEquals(java.util.Set.of("sequencer heard sequencer", "compactor heard compactor"),
+                java.util.Set.copyOf(heard));
+        assertEquals(2, heard.size(), heard.toString());
+    }
+
     @Test
     void twoDaemonsTalkByMessagesOnly() throws Exception {
         List<String> heard = Collections.synchronizedList(new ArrayList<>());
