@@ -200,9 +200,9 @@ public final class Generator {
             refuseWhatIsNotWrittenYet(s.part());
         }
         for (String phase : env.phases()) {
-            if (!model.spawns().isEmpty() && !target.phaseMethods().containsKey(env.phases().get(0))) {
+            if (linksHere() && !target.phaseMethods().containsKey(env.phases().get(0))) {
                 error(Where.named(target.wiringClass()), "the profile names no method for the phase '"
-                        + env.phases().get(0) + "', where a spawn is written");
+                        + env.phases().get(0) + "', where a spawn or an end is written");
             }
             if (!plan.phase(phase).isEmpty() && !target.phaseMethods().containsKey(phase)) {
                 error(Where.named(target.wiringClass()), "the profile names no method for the phase '" + phase + "'");
@@ -358,6 +358,9 @@ public final class Generator {
         if (!model.spawns().isEmpty()) {
             links(src);
         }
+        if (!model.ends().isEmpty()) {
+            endKeys(src);
+        }
 
         // What was built, readable by whoever holds the wiring: typed and checked by javac, so nothing looks anything up.
         declared.clear();
@@ -372,7 +375,7 @@ public final class Generator {
 
         for (String phase : env.phases()) {
             List<Plan.Step> here = plan.phase(phase);
-            boolean spawnsHere = phase.equals(env.phases().get(0)) && !model.spawns().isEmpty();
+            boolean spawnsHere = phase.equals(env.phases().get(0)) && linksHere();
             if (here.isEmpty() && !spawnsHere) {
                 continue;
             }
@@ -384,6 +387,7 @@ public final class Generator {
             // First: a child's start is a started hook, so the parent's own started hooks run with the link up.
             if (spawnsHere) {
                 spawns(src);
+                ends(src);
             }
             for (Plan.Step s : here) {
                 statement(s, src);
@@ -506,18 +510,70 @@ public final class Generator {
                 .append(");\n    }\n")
                 .append("\n    @Override\n    public java.util.List<String> runtimes() {\n")
                 .append("        return ").append(LINK).append(".runtimes(super.runtimes(), ").append(all)
-                .append(");\n    }\n")
-                .append("\n    @Override\n    public java.util.Set<String> settingKeys() {\n")
-                .append("        return ").append(LINK).append(".settingKeys(super.settingKeys(), ").append(all)
                 .append(");\n    }\n");
+        if (model.ends().isEmpty()) {       // else endKeys() writes them, these among them
+            src.append("\n    @Override\n    public java.util.Set<String> settingKeys() {\n")
+                    .append("        return ").append(LINK).append(".settingKeys(super.settingKeys(), ").append(all)
+                    .append(");\n    }\n");
+        }
     }
 
     private void carried(StringBuilder src, String way, List<Type> topics, Model.Spawn s) {
+        carried(src, way, topics, s.codecs());
+    }
+
+    private void carried(StringBuilder src, String way, List<Type> topics, Map<Type, String> codecs) {
         for (Type t : topics) {
             Channel c = model.channel(t);
             src.append("                .").append(way).append('(').append(c.expression()).append(", ")
-                    .append(s.codecs().get(t)).append(")\n");
+                    .append(codecs.get(t)).append(")\n");
         }
+    }
+
+    // --- accept and connect ends (clean-slate plan Q23) ----------------------------------------------------------
+
+    static final String PEERS = "dev.vexelray.runtime.link.Peers";
+
+    /** Whether the first phase writes links: a spawn or an end. */
+    private boolean linksHere() {
+        return !model.spawns().isEmpty() || !model.ends().isEmpty();
+    }
+
+    /** Each {@code @Accept} and {@code @Connect}, declared in this host: it listens or connects in its started. */
+    private void ends(StringBuilder src) {
+        for (Model.End e : model.ends()) {
+            src.append("        ").append(LINK).append(e.accept() ? ".accept(host, " : ".connect(host, ")
+                    .append(literal(e.name())).append(")\n");
+            if (!e.accept()) {
+                if (!e.to().isEmpty()) {
+                    src.append("                .to(").append(literal(e.to())).append(")\n");
+                }
+                src.append("                .required(").append(e.required()).append(")\n");
+            }
+            src.append("                .over(").append(LINK).append(".Transport.").append(e.over()).append(")\n")
+                    .append("                .outbox(").append(e.outbox()).append(")\n");
+            carried(src, "up", e.up(), e.codecs());
+            carried(src, "down", e.down(), e.codecs());
+            src.append("                .open();\n");
+        }
+    }
+
+    /** {@code settingKeys()}: the base's, each spawn's, and each end's address. */
+    private void endKeys(StringBuilder src) {
+        StringBuilder all = new StringBuilder();
+        for (int i = 0; i < model.spawns().size(); i++) {
+            all.append(i == 0 ? "" : ", ").append("link").append(i).append("()");
+        }
+        src.append("\n    @Override\n    public java.util.Set<String> settingKeys() {\n")
+                .append("        java.util.Set<String> keys = new java.util.TreeSet<>(")
+                .append(model.spawns().isEmpty() ? "super.settingKeys()"
+                        : LINK + ".settingKeys(super.settingKeys(), " + all + ")")
+                .append(");\n");
+        for (Model.End e : model.ends()) {
+            src.append("        keys.add(").append(LINK).append(e.accept() ? ".acceptKey(" : ".connectKey(")
+                    .append(literal(e.name())).append("));\n");
+        }
+        src.append("        return java.util.Set.copyOf(keys);\n    }\n");
     }
 
     // --- one part --------------------------------------------------------------------------------------------------
@@ -590,7 +646,15 @@ public final class Generator {
             String mailbox = literal(name + "#" + m.method());
             // The answers to its own questions and no other part's, by the address an Ask's answer carries.
             List<String> heard = m.payload().name().equals(ANSWER) ? List.of(name) : m.keys();
-            if (p instanceof Part.Daemon) {
+            if (p instanceof Part.Daemon && m.peer()) {
+                // Heard from each accept end's peers, each message with its peer (clean-slate plan Q23).
+                for (Model.End e : model.accepts()) {
+                    after.add("host.daemons().mailbox(" + daemon + ", " + literal(name + "#" + m.method() + "@"
+                            + e.name()) + ", " + PEERS + ".from(" + literal(e.name()) + ", " + topic + "),"
+                            + " (message, superseded) -> " + field + "." + m.method() + "(message.message(),"
+                            + " message.peer()), " + capacity + ");");
+                }
+            } else if (p instanceof Part.Daemon) {
                 // A key filter is the pump's, so a message with another key never wakes the daemon.
                 StringBuilder keys = new StringBuilder();
                 if (!heard.isEmpty()) {
@@ -833,6 +897,17 @@ public final class Generator {
                         + literal(j.type().name()) + ", " + send.channel().expression() + ")";
                 default -> "host.senders().to(" + send.channel().expression() + ")";
             };
+            case Plan.Arg.PeerSends send -> {
+                StringBuilder call = new StringBuilder("new dev.vexelray.runtime.link.PeerSender<>(java.util.List.of(");
+                String sep = "";
+                for (String end : send.ends()) {
+                    call.append(sep).append("host.daemons().sender(").append(daemon).append(", ").append(PEERS)
+                            .append(".to(").append(literal(end)).append(", ").append(send.channel().expression())
+                            .append("))");
+                    sep = ", ";
+                }
+                yield call.append("))").toString();
+            }
             case Plan.Arg.Built b -> slotFields.get(b.type());
             case Plan.Arg.Every e -> {
                 StringBuilder call = new StringBuilder(Environment.ALL).append(".<").append(e.piece()).append(">of(");

@@ -92,6 +92,10 @@ final class Reader {
     static final String SPAWNS = API + "Spawn.All";
     static final String SURFACE = API + "Surface";
     static final String LINK = "dev.vexelray.runtime.link.Link";
+    static final String ACCEPT = API + "Accept";
+    static final String ACCEPTS = API + "Accept.All";
+    static final String CONNECT = API + "Connect";
+    static final String CONNECTS = API + "Connect.All";
 
     static final java.util.Comparator<TypeElement> BY_NAME =
             java.util.Comparator.comparing(t -> t.getQualifiedName().toString());
@@ -160,6 +164,7 @@ final class Reader {
         if (entry != null) {
             build(entry, entryAnnotation, model);
         }
+        List<Part> read = new ArrayList<>();
         for (TypeElement part : parts) {
             if (!live(part)) {
                 continue;
@@ -167,6 +172,7 @@ final class Reader {
             Part p = part(part);
             if (p != null) {
                 model.part(p);
+                read.add(p);
             }
         }
         for (TypeElement c : configs) {
@@ -179,6 +185,9 @@ final class Reader {
                     model.part(provider(c, m));
                 }
             }
+        }
+        if (entry != null) {
+            ends(entry, read, model);       // before the channels: a connect end names payloads of its own
         }
         for (Type payload : payloads) {
             TypeMirror mirror = seen.get(payload);
@@ -579,17 +588,30 @@ final class Reader {
                         + " stop, or the close");
                 continue;
             }
-            if (count != 1 && !superseded) {
+            boolean peer = count == 2 && isType(m.getParameters().get(1).asType(), Environment.PEER);
+            if (peer && !has(type, DAEMON)) {
+                error(m, "@Subscribe " + simple(type) + "." + m.getSimpleName() + "() takes a Peer, which is a"
+                        + " daemon's: only a daemon hears from an accept end's peers, each message with the peer that"
+                        + " sent it (clean-slate plan Q23)");
+                continue;
+            }
+            if (peer && !strings(subscribe, "key").isEmpty()) {
+                error(m, "@Subscribe " + simple(type) + "." + m.getSimpleName() + "() takes a Peer and filters by"
+                        + " key. What a peer sends is heard as it comes, and the handler tells peers apart by the Peer");
+                continue;
+            }
+            if (count != 1 && !superseded && !peer) {
                 error(m, "@Subscribe " + simple(type) + "." + m.getSimpleName() + "() takes " + count + " parameters,"
                         + " and a mailbox delivers one message" + (has(type, DAEMON)
-                        ? ", with a daemon's Superseded after it if it asks" : ""));
+                        ? ", with a daemon's Superseded after it if it asks, or the Peer that sent it" : ""));
                 continue;
             }
             Type payload = payload(m.getParameters().get(0).asType());
             Object capacity = value(subscribe, "capacity");
-            out.add(new Mailbox(m.getSimpleName().toString(), payload, capacity == null ? 0 : (Integer) capacity,
-                    new ArrayList<>(strings(subscribe, "key")), where(m, simple(type) + "." + m.getSimpleName() + "()"),
-                    superseded));
+            Mailbox mailbox = new Mailbox(m.getSimpleName().toString(), payload,
+                    capacity == null ? 0 : (Integer) capacity, new ArrayList<>(strings(subscribe, "key")),
+                    where(m, simple(type) + "." + m.getSimpleName() + "()"), superseded);
+            out.add(peer ? mailbox.fromPeers() : mailbox);
         }
         return out;
     }
@@ -637,6 +659,104 @@ final class Reader {
             }
         }
         return out;
+    }
+
+    // --- accept and connect ends (clean-slate plan Q23, ruled A) -------------------------------------------------
+
+    /**
+     * Each {@code @Accept} and {@code @Connect} on the entry. An accept end carries what the daemons say: up, each
+     * payload heard with a {@code Peer}; down, each {@code PeerSender}'s. A connect end carries what it lists, since its
+     * accept end is another program.
+     */
+    private void ends(TypeElement entry, List<Part> parts, Model.Builder model) {
+        List<AnnotationMirror> accepts = repeated(entry, ACCEPT, ACCEPTS);
+        List<AnnotationMirror> connects = repeated(entry, CONNECT, CONNECTS);
+        if (accepts.isEmpty() && connects.isEmpty()) {
+            return;
+        }
+        if (elements.getTypeElement(LINK) == null) {
+            error(entry, simple(entry) + " declares an accept or connect end, and vexelray-runtime-link is not on its"
+                    + " class path. The link is a module of its own: add it");
+        }
+        List<Type> up = new ArrayList<>();
+        List<Type> down = new ArrayList<>();
+        for (Part p : parts) {
+            if (!(p instanceof Part.Daemon)) {
+                continue;
+            }
+            for (Mailbox m : p.mailboxes()) {
+                if (m.peer() && !up.contains(m.payload())) {
+                    up.add(m.payload());
+                }
+            }
+            for (Param param : p.params()) {
+                Type t = param.peerSends();
+                if (t != null && !t.equals(Type.UNKNOWN) && !down.contains(t)) {
+                    down.add(t);
+                }
+            }
+        }
+        Where where = where(entry, simple(entry));
+        for (AnnotationMirror a : accepts) {
+            model.end(new Model.End(true, string(a, "name"), "", over(a), true, outbox(a), up, down,
+                    codecs(concatenated(up, down)), where));
+        }
+        for (AnnotationMirror a : connects) {
+            List<Type> sends = new ArrayList<>();
+            List<Type> hears = new ArrayList<>();
+            for (TypeElement t : classes(a, "up")) {
+                sends.add(payload(t.asType()));
+            }
+            for (TypeElement t : classes(a, "down")) {
+                hears.add(payload(t.asType()));
+            }
+            model.end(new Model.End(false, string(a, "name"), string(a, "to"), over(a),
+                    !Boolean.FALSE.equals(value(a, "required")), outbox(a), sends, hears,
+                    codecs(concatenated(sends, hears)), where));
+        }
+    }
+
+    private List<AnnotationMirror> repeated(TypeElement entry, String one, String all) {
+        List<AnnotationMirror> found = new ArrayList<>();
+        if (find(entry, one) != null) {
+            found.add(find(entry, one));
+        }
+        if (value(find(entry, all), "value") instanceof List<?> list) {
+            for (Object o : list) {
+                if (((AnnotationValue) o).getValue() instanceof AnnotationMirror a) {
+                    found.add(a);
+                }
+            }
+        }
+        return found;
+    }
+
+    private static String over(AnnotationMirror end) {
+        Object over = value(end, "over");
+        return over == null ? "LOCAL" : over.toString();
+    }
+
+    private static int outbox(AnnotationMirror end) {
+        return value(end, "outbox") instanceof Integer n ? n : 256;
+    }
+
+    private static List<Type> concatenated(List<Type> a, List<Type> b) {
+        List<Type> all = new ArrayList<>(a);
+        all.addAll(b);
+        return all;
+    }
+
+    /** Each of {@code payloads} that is an intrabuf record, by the expression naming its codec. */
+    private Map<Type, String> codecs(List<Type> payloads) {
+        Map<Type, String> codecs = new LinkedHashMap<>();
+        for (Type t : payloads) {
+            TypeMirror mirror = seen.get(t);
+            TypeElement element = mirror == null ? null : element(mirror);
+            if (element != null && has(element, INTRABUF)) {
+                codecs.put(t, codec(element));
+            }
+        }
+        return codecs;
     }
 
     // --- spawns (clean-slate plan R5, Q7) --------------------------------------------------------------------------
@@ -844,7 +964,8 @@ final class Reader {
                     seen.putIfAbsent(type(arg), arg);
                 }
             }
-            if (t.name().equals(Environment.SENDER) && t.args().size() == 1) {
+            if ((t.name().equals(Environment.SENDER) || t.name().equals(Environment.PEER_SENDER))
+                    && t.args().size() == 1) {
                 payloads.add(t.args().get(0));
             }
         }

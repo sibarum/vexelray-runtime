@@ -45,6 +45,17 @@ public record Param(String name, Type type, Setting setting, boolean local, Wher
         return type.args().size() == 1 && type.args().get(0).declared() ? type.args().get(0) : Type.UNKNOWN;
     }
 
+    /**
+     * What a {@code PeerSender<T>} parameter sends down the runtime's accept ends (clean-slate plan Q23): its
+     * payload, {@link Type#UNKNOWN} when it is not a declared type, or {@code null} when this is no peer sender.
+     */
+    public Type peerSends() {
+        if (!type.name().equals(Environment.PEER_SENDER)) {
+            return null;
+        }
+        return type.args().size() == 1 && type.args().get(0).declared() ? type.args().get(0) : Type.UNKNOWN;
+    }
+
     public boolean inbox() {
         return type.name().equals(Environment.INBOX);
     }

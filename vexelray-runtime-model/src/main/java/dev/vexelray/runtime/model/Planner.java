@@ -140,6 +140,14 @@ final class Planner {
         if (sent != null) {
             return new Plan.Arg.Sends(model.channel(sent), n.part);
         }
+        Type down = parameter.peerSends();
+        if (down != null) {
+            List<String> ends = new ArrayList<>();
+            for (Model.End e : model.accepts()) {
+                ends.add(e.name());
+            }
+            return new Plan.Arg.PeerSends(model.channel(down), ends);
+        }
         Type bound = parameter.binds();
         if (bound != null) {
             return new Plan.Arg.Binds(bound, parameter.owns());

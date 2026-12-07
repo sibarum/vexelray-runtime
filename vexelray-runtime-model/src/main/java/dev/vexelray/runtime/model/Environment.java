@@ -27,6 +27,10 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
 
     /** atchung's sender: a part that takes one declares a send on its payload's channel. */
     public static final String SENDER = "sibarum.atchung.Sender";
+    /** A daemon's sender down the accept ends, to one peer or all (clean-slate plan Q23). */
+    public static final String PEER_SENDER = "dev.vexelray.runtime.link.PeerSender";
+    /** The peer a message from an accept end came from: a daemon's handler takes it after the message. */
+    public static final String PEER = "dev.vexelray.runtime.link.Peer";
     /** atchung's inbox: the logic lane's, and only a component's to take. */
     public static final String INBOX = "sibarum.atchung.Inbox";
     public static final String ALL = "dev.vexelray.runtime.api.All";

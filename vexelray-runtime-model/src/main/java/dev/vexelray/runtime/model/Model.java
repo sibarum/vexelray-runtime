@@ -28,9 +28,10 @@ import java.util.Objects;
  *                    nothing in it owns, and the replies nothing in it hears, are its parent's, checked there
  * @param build       what it was built from, as the front end read it (clean-slate plan Q6), or {@code null} when the
  *                    build did not say: the generated wiring then leaves {@code Wiring.build()} unknown
+ * @param ends        its accept and connect ends ({@code @Accept}, {@code @Connect}, clean-slate plan Q23)
  */
 public record Model(Environment environment, List<Part> parts, List<Channel> channels, List<Value> values,
-                    boolean complete, List<Spawn> spawns, boolean spawned, Build build) {
+                    boolean complete, List<Spawn> spawns, boolean spawned, Build build, List<End> ends) {
 
     public Model {
         Objects.requireNonNull(environment, "environment");
@@ -38,6 +39,65 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         channels = List.copyOf(channels);
         values = List.copyOf(values);
         spawns = List.copyOf(spawns);
+        ends = List.copyOf(ends);
+    }
+
+    /** With no accept or connect end. */
+    public Model(Environment environment, List<Part> parts, List<Channel> channels, List<Value> values,
+                 boolean complete, List<Spawn> spawns, boolean spawned, Build build) {
+        this(environment, parts, channels, values, complete, spawns, spawned, build, List.of());
+    }
+
+    /**
+     * An accept or connect end (clean-slate plan Q23, ruled A): a link to peers built apart, so what it carries is
+     * matched when they connect, not here. Each side is checked here only against its own runtime.
+     *
+     * @param accept   an accept end, which listens; else a connect end
+     * @param name     the end's name
+     * @param to       for a connect end, the accept end it expects, or empty for any
+     * @param over     the default address's transport, as {@code -link}'s {@code Link.Transport} names it
+     * @param required for a connect end, whether its runtime needs it to start
+     * @param outbox   how many edges each link queues
+     * @param up       what is carried to the accept end: for an accept end, what its daemons hear with a {@code Peer};
+     *                 for a connect end, its {@code up}
+     * @param down     what is carried from the accept end: for an accept end, what its daemons' {@code PeerSender}s
+     *                 send; for a connect end, its {@code down}
+     * @param codecs   each payload carried by the expression naming its intrabuf codec; one with none is not an
+     *                 intrabuf record
+     * @param where    the annotation
+     */
+    public record End(boolean accept, String name, String to, String over, boolean required, int outbox, List<Type> up,
+                      List<Type> down, Map<Type, String> codecs, Where where) {
+
+        public End {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(to, "to");
+            Objects.requireNonNull(over, "over");
+            up = List.copyOf(up);
+            down = List.copyOf(down);
+            codecs = Map.copyOf(codecs);
+            Objects.requireNonNull(where, "where");
+        }
+
+        /** {@code @Accept} or {@code @Connect}, as an error names it. */
+        public String kind() {
+            return accept ? "@Accept " + name : "@Connect " + name;
+        }
+
+        /** Whether this end carries {@code payload} into its runtime: up into an accept end, down into a connect end. */
+        public boolean bringsIn(Type payload) {
+            return (accept ? up : down).contains(payload);
+        }
+
+        /** Whether this end carries {@code payload} out of its runtime. */
+        public boolean takesOut(Type payload) {
+            return (accept ? down : up).contains(payload);
+        }
+    }
+
+    /** The accept ends. */
+    public List<End> accepts() {
+        return ends.stream().filter(End::accept).toList();
     }
 
     /** Built from what it did not say. */
@@ -240,6 +300,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         private final List<Channel> channels = new ArrayList<>();
         private final List<Value> values = new ArrayList<>();
         private final List<Spawn> spawns = new ArrayList<>();
+        private final List<End> ends = new ArrayList<>();
         private boolean complete = true;
         private boolean spawned;
         private Build build;
@@ -269,6 +330,12 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
             return this;
         }
 
+        /** An accept or connect end. */
+        public Builder end(End end) {
+            ends.add(Objects.requireNonNull(end, "end"));
+            return this;
+        }
+
         /** A runtime that runs only as one another spawns. */
         public Builder spawned() {
             spawned = true;
@@ -288,7 +355,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         }
 
         public Model build() {
-            return new Model(environment, parts, channels, values, complete, spawns, spawned, build);
+            return new Model(environment, parts, channels, values, complete, spawns, spawned, build, ends);
         }
     }
 }

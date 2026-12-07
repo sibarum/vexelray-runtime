@@ -185,6 +185,7 @@ public final class BodyCheck implements TaskListener {
     /** What sends a message or writes a bound state, by type: what a derivation may not call. */
     private static final Map<String, Set<String>> SENDS = Map.of(
             SENDER, Set.of("send"),
+            "dev.vexelray.runtime.link.PeerSender", Set.of("send", "sendAll"),
             OUT, Set.of("send", "result", "resume"),
             "sibarum.atchung.Atchung", Set.of("publish"),
             OWNED, Set.of("set", "update"));

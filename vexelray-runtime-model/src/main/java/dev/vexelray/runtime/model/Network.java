@@ -53,6 +53,87 @@ final class Network {
         bindings();
         daemons();
         links();
+        peerEnds();
+    }
+
+    // --- accept and connect ends (clean-slate plan Q23, ruled A) ---------------------------------------------------
+
+    /**
+     * Each end, against this runtime alone: the peers are other programs, built apart, matched when they connect. A
+     * {@code Peer} handler or a {@code PeerSender} needs an accept end; what an end carries is an intrabuf record on
+     * a channel; a connect end's lists name what this runtime sends and hears.
+     */
+    private void peerEnds() {
+        Set<String> names = new HashSet<>();
+        for (Model.End e : model.ends()) {
+            if (!names.add(e.name())) {
+                error(e.where(), "two ends are named '" + e.name() + "'. An end's name keys its setting and its"
+                        + " LinkState: give each a name of its own");
+            }
+            if (e.outbox() < 0) {
+                error(e.where(), e.kind() + " declares an outbox of " + e.outbox() + ": 0 or more edges");
+            }
+            for (Type t : concat(e.up(), e.down())) {
+                if (e.up().contains(t) && e.down().contains(t)) {
+                    error(e.where(), e.kind() + " carries " + t.simple() + " both ways. A topic crosses one way, from"
+                            + " the runtime that sends it to the one that hears it");
+                }
+                if (e.codecs().get(t) == null) {
+                    error(e.where(), e.kind() + " carries " + t.simple() + ", which is not an intrabuf record. What"
+                            + " crosses a link is: annotate it @IntrabufMessage");
+                }
+                if (model.channel(t) == null && model.channelsOf(t).isEmpty()) {
+                    error(e.where(), e.kind() + " carries " + t.simple() + ", which declares no Topic. A carried"
+                            + " payload is published on its own static final Topic<" + t.simple() + ">");
+                }
+            }
+            if (!e.accept() && model.complete()) {
+                for (Type t : e.up()) {
+                    if (!sent(t)) {
+                        note(e.where(), e.kind() + " carries " + t.simple() + " up, and nothing in this runtime"
+                                + " sends it");
+                    }
+                }
+                for (Type t : e.down()) {
+                    if (!heard(t)) {
+                        note(e.where(), e.kind() + " carries " + t.simple() + " down, and nothing in this runtime"
+                                + " hears it");
+                    }
+                }
+            }
+            if (e.accept() && e.up().isEmpty() && e.down().isEmpty()) {
+                note(e.where(), e.kind() + " carries nothing: no daemon hears a topic with a Peer, and none takes a"
+                        + " PeerSender");
+            }
+        }
+        boolean accepts = !model.accepts().isEmpty();
+        for (Part p : model.parts()) {
+            for (Mailbox m : p.mailboxes()) {
+                if (m.peer() && !accepts) {
+                    error(m.where(), p.name() + "." + m.method() + "() takes the Peer that sent its "
+                            + m.payload().simple() + ", and this runtime has no accept end for a peer to come by:"
+                            + " declare one on its entry, @Accept(name = ...)");
+                }
+            }
+            for (Param param : p.params()) {
+                if (param.peerSends() != null && !accepts) {
+                    error(param.where(), p.name() + " takes " + param.name() + ", a PeerSender, and this runtime has"
+                            + " no accept end to send down: declare one on its entry, @Accept(name = ...)");
+                }
+            }
+        }
+    }
+
+    /** Whether any part sends {@code payload} with a {@code Sender}. */
+    private boolean sent(Type payload) {
+        for (Part p : model.parts()) {
+            for (Param param : p.params()) {
+                if (payload.equals(param.sends())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     // --- daemons: pacing, bounded mailboxes, loops between them (clean-slate plan Q20, R4) ------------------------
@@ -641,6 +722,11 @@ final class Network {
         }
         for (Model.Spawn s : model.spawns()) {
             if ((written ? s.surface().sends() : s.surface().hears()).contains(payload)) {
+                return true;
+            }
+        }
+        for (Model.End e : model.ends()) {      // a peer's, across an accept or connect end (Q23)
+            if (written ? e.bringsIn(payload) : e.takesOut(payload)) {
                 return true;
             }
         }

@@ -325,6 +325,11 @@ final class Resolution {
 
     /** T2.5 and T4.5: what no application part takes. Whether {@code parameter} was one. */
     private boolean refused(String who, Param parameter) {
+        if (parameter.peerSends() != null) {
+            error(parameter.where(), who + " takes " + parameter.name() + ", a PeerSender. Only a @Daemon sends down"
+                    + " an accept end (clean-slate plan Q23): its sends are in its own round, one thread, in order");
+            return true;
+        }
         String why = env.refusal(parameter.type());
         if (why != null) {
             error(parameter.where(), who + " takes " + parameter.name() + ", a " + parameter.type().simple() + ". "
@@ -474,7 +479,7 @@ final class Resolution {
         }
         for (Param parameter : d.params()) {
             if (parameter.setting() != null || parameter.sends() != null || parameter.binds() != null
-                    || refused(who, parameter)) {
+                    || parameter.peerSends() != null || refused(who, parameter)) {
                 continue;
             }
             Part held = model.partOfClass(parameter.type());

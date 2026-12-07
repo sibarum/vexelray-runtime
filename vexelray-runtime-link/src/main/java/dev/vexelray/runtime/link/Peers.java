@@ -25,4 +25,15 @@ public final class Peers {
     public static <T> Topic<Peered<T>> to(String end, Topic<T> topic) {
         return (Topic) Topic.edge("to:" + end + ":" + topic.name(), Peered.class);
     }
+
+    /** The end a topic made by {@link #from} or {@link #to} is of. */
+    static String endOf(Topic<?> derived) {
+        String name = derived.name();
+        int first = name.indexOf(':');
+        int second = first < 0 ? -1 : name.indexOf(':', first + 1);
+        if (second < 0) {
+            throw new IllegalArgumentException(name + " is not an accept end's topic");
+        }
+        return name.substring(first + 1, second);
+    }
 }
