@@ -1,6 +1,7 @@
 // Copied from vexelray-framework a5c48f3:vexelray-framework-shell/src/test/java/dev/vexelray/framework/shell/BugReportTest.java
 package dev.vexelray.runtime.host;
 
+import dev.vexelray.runtime.core.UncleanExits;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

@@ -3,6 +3,7 @@
 package dev.vexelray.runtime.host;
 
 import dev.vexelray.runtime.api.Stability;
+import dev.vexelray.runtime.core.UncleanExits;
 
 import java.io.IOException;
 import java.io.OutputStream;

@@ -1,6 +1,8 @@
 // Copied from vexelray-framework 3aded73:vexelray-framework-shell/src/main/java/dev/vexelray/framework/shell/UncleanExits.java
+// Departs: public, with what the GUI's start and Headless call (migration plan D17); logs as runtime.crash.
 package dev.vexelray.runtime.core;
 
+import dev.vexelray.runtime.api.Stability;
 import sibarum.probe.Log;
 import sibarum.probe.LogConfig;
 
@@ -33,21 +35,22 @@ import java.util.List;
  * <p>Beside the log, in its directory: where the log goes is where its evidence is, and a run with no log file (a
  * test) has nothing to report and writes no marker.
  */
-final class UncleanExits {
+@Stability(Stability.Level.EXPERIMENTAL)
+public final class UncleanExits {
 
-    private static final Log LOG = Log.of("framework.crash");
+    private static final Log LOG = Log.of("runtime.crash");
 
     /** A run that did not close: its process id and when it started. */
-    record Ended(long pid, Instant started) {
+    public record Ended(long pid, Instant started) {
     }
 
     /** Whether a process is still the one that wrote a marker: {@code pid}, started at {@code started}. */
-    interface Running {
+    public interface Running {
         boolean is(long pid, Instant started);
     }
 
     /** No log directory, so nothing to read and nothing written. */
-    static final UncleanExits NONE = new UncleanExits(null, List.of());
+    public static final UncleanExits NONE = new UncleanExits(null, List.of());
 
     private final Path marker;
     private final List<Ended> ended;
@@ -58,7 +61,7 @@ final class UncleanExits {
     }
 
     /** For this process, in {@code config}'s log directory. */
-    static UncleanExits begin(LogConfig config) {
+    public static UncleanExits begin(LogConfig config) {
         if (!config.fileEnabled() || config.dir() == null) {
             return NONE;
         }
@@ -68,7 +71,7 @@ final class UncleanExits {
     }
 
     /** Claim the leftovers in {@code dir}, then write this run's marker. */
-    static UncleanExits begin(Path dir, String app, long pid, Instant started, Running running) {
+    public static UncleanExits begin(Path dir, String app, long pid, Instant started, Running running) {
         String prefix = prefix(app);
         List<Ended> ended = new ArrayList<>();
         if (Files.isDirectory(dir)) {
@@ -103,12 +106,12 @@ final class UncleanExits {
     }
 
     /** The runs that ended without closing, oldest first. */
-    List<Ended> ended() {
+    public List<Ended> ended() {
         return ended;
     }
 
     /** This run has closed: take its marker away. */
-    void closed() {
+    public void closed() {
         if (marker == null) {
             return;
         }

@@ -10,6 +10,7 @@ import dev.vexelray.runtime.core.Lifecycle;
 import dev.vexelray.runtime.core.Pacing;
 import dev.vexelray.runtime.core.RuntimeInfo;
 import dev.vexelray.runtime.core.Stalled;
+import dev.vexelray.runtime.core.UncleanExits;
 import dev.vexelray.runtime.core.Wiring;
 import dev.vexelray.runtime.home.AppHome;
 import dev.vexelray.runtime.home.Settings;
