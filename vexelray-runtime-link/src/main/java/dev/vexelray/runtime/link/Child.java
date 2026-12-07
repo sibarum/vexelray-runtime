@@ -588,7 +588,7 @@ public final class Child {
             return;
         }
         lost = state.equals(LinkState.LOST);
-        parent.bus().publish(LinkState.TOPIC, new LinkState(spec.name, state));
+        parent.bus().publish(LinkState.TOPIC, new LinkState(spec.name, state, ""));
     }
 
     /** Whether {@code lost} has been published. */

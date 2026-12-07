@@ -1480,7 +1480,7 @@ the migration is designed against a finished API and not alongside one. What tha
   Found by the engine's slice R (2026-11-30), which runs one shard per server; needed by its M9. **Ruled in §5.4
   (2026-11-30):** a count on `@Spawn`, overridable by `spawn.<name>.count`, instances named
   `<name>-<i>` and given their own settings by placeholder, and a state carried up from them keyed.
-- **Q23: Accepted links. Open, drafted for ruling in §5.5 (2026-12-06).** A link exists only between a parent and
+- **Q23: Accepted links. Closed** (the author, 2026-12-06): **A, as recommended in §5.5**, to be built. The question was: A link exists only between a parent and
   the child it spawned. A runtime cannot accept a link from a peer it did not start, so a server cannot take clients,
   and R6b's cluster cannot join peers. A listening runtime sees each connected peer as a link of its own: messages
   heard keyed by peer, replies sent to one peer, a `LinkState` per peer. Found by the knowledge engine's slice 5 (its
@@ -1861,7 +1861,7 @@ As ruled:
   up, which is exactly what the rule refuses for a counted spawn. A native counted run needs a sample whose states up
   are keyed. The child-process path it would exercise is the same code `CountTest` runs on the JVM.
 
-### 5.5 Q23, drafted for ruling (2026-12-06)
+### 5.5 Q23, drafted for ruling (2026-12-06); ruled A (the author, 2026-12-06)
 
 **The question:** how does a runtime accept links from peers it did not spawn, and how does a runtime connect to one
 it did not start? The knowledge engine's slice 5 needs it first:
@@ -1909,7 +1909,7 @@ with three smaller asks of the same links (G2 to G4, below).
 - **C. Leave it to the hand-written `Link` API.** An application listens itself, with `Link` calls from a daemon, and
   routes by peer in its own code. Nothing is checked, and each application writes the same routing.
 
-#### Recommendation: A
+#### Recommendation: A. Ruled as recommended (the author, 2026-12-06)
 
 - **The ends are declared, so the processor knows the surface.**
   - `@Accept` and `@Connect` sit beside `@Spawn` on an entry.

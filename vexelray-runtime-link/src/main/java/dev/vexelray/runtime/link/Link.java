@@ -537,4 +537,185 @@ public final class Link {
 
     static final MessageType<ChildReady> READY = MessageType.of(ChildReadyIntrabuf.CODEC, ChildReady.class);
     static final MessageType<CloseChild> CLOSE = MessageType.of(CloseChildIntrabuf.CODEC, CloseChild.class);
+    static final MessageType<Hello> HELLO = MessageType.of(HelloIntrabuf.CODEC, Hello.class);
+    static final MessageType<Answer> ANSWER = MessageType.of(AnswerIntrabuf.CODEC, Answer.class);
+
+    // ---- accept and connect ends (clean-slate plan Q23, ruled A) ---------------------------------------------------
+
+    /**
+     * The largest frame an accept or connect end sends, envelope and payload: elektro-Q's socket transports read at most
+     * 64 MiB in one frame. A larger message is refused as it is sent ({@link Overflow#TOO_LARGE}), not fragmented: no
+     * application of the stack sends one yet (the engine's G4).
+     */
+    public static final int MAX_FRAME = 64 * 1024 * 1024;
+
+    /** The setting an accept end listens at: {@code accept.<name>.address}, {@code tcp:0.0.0.0:7400} say. */
+    public static String acceptKey(String name) {
+        return "accept." + name + ".address";
+    }
+
+    /** The setting a connect end connects to: {@code connect.<name>.address}. */
+    public static String connectKey(String name) {
+        return "connect." + name + ".address";
+    }
+
+    /**
+     * Declare an accept end of {@code host}, named {@code name}: it listens for peers it did not spawn, each a link of
+     * its own ({@link Acceptor}). Call while the runtime is built.
+     */
+    public static Accept accept(Host host, String name) {
+        return new Accept(Objects.requireNonNull(host, "host"), name);
+    }
+
+    /**
+     * Declare a connect end of {@code host}, named {@code name}: it connects to an accept end of another runtime
+     * ({@link Connector}). Call while the runtime is built.
+     */
+    public static Connect connect(Host host, String name) {
+        return new Connect(Objects.requireNonNull(host, "host"), name);
+    }
+
+    /** What both kinds of end are declared with: a name, a transport or address, and the topics carried. */
+    abstract static class End<E extends End<E>> {
+        final Host host;
+        final String name;
+        Transport transport = Transport.LOCAL;
+        String address;
+        int outbox = Outbox.CAPACITY;
+        final List<Carried<?>> down = new ArrayList<>();
+        final List<Carried<?>> up = new ArrayList<>();
+
+        End(Host host, String name) {
+            this.host = host;
+            this.name = Objects.requireNonNull(name, "name");
+            if (name.isBlank() || name.contains(" ")) {
+                throw new IllegalArgumentException("an end needs a name, without spaces: '" + name + "'");
+            }
+        }
+
+        @SuppressWarnings("unchecked")
+        private E self() {
+            return (E) this;
+        }
+
+        /**
+         * The transport of the default address, when neither {@link #at} nor the end's setting gives one:
+         * {@link Transport#LOCAL} unless set.
+         */
+        public E over(Transport transport) {
+            this.transport = Objects.requireNonNull(transport, "transport");
+            return self();
+        }
+
+        /** The address, {@code local:<endpoint>}, {@code uds:<path>} or {@code tcp:<host>:<port>}; its setting wins. */
+        public E at(String address) {
+            Address.parse(address, name + "'s address");
+            this.address = address;
+            return self();
+        }
+
+        /** How many edges each link queues before refusing: {@value Outbox#CAPACITY} unless set. */
+        public E outbox(int capacity) {
+            if (capacity < 0) {
+                throw new IllegalArgumentException("an outbox holds 0 or more edges: " + capacity);
+            }
+            this.outbox = capacity;
+            return self();
+        }
+
+        /** Carry {@code topic} from the accept end to its peers. */
+        public <T> E down(Topic<T> topic, MessageCodec<T> codec) {
+            down.add(carried(topic, codec));
+            return self();
+        }
+
+        /** Carry {@code topic} from the peers to the accept end. */
+        public <T> E up(Topic<T> topic, MessageCodec<T> codec) {
+            up.add(carried(topic, codec));
+            return self();
+        }
+
+        private <T> Carried<T> carried(Topic<T> topic, MessageCodec<T> codec) {
+            Objects.requireNonNull(topic, "topic");
+            Objects.requireNonNull(codec, "codec");
+            for (Carried<?> c : down) {
+                refuseTwice(c, topic);
+            }
+            for (Carried<?> c : up) {
+                refuseTwice(c, topic);
+            }
+            return new Carried<>(topic, MessageType.of(codec, topic.payloadType()));
+        }
+
+        private void refuseTwice(Carried<?> c, Topic<?> topic) {
+            if (c.topic().name().equals(topic.name())) {
+                throw new IllegalArgumentException(name + " carries " + topic.name() + " already: a topic crosses"
+                        + " one way");
+            }
+        }
+
+        /** The wire types both ends register: what is carried, and the hello and its answer. */
+        MessageRegistry registry() {
+            MessageRegistry registry = new ArrayMessageRegistry();
+            for (Carried<?> c : down) {
+                registry.register(c.type());
+            }
+            for (Carried<?> c : up) {
+                registry.register(c.type());
+            }
+            registry.register(HELLO);
+            registry.register(ANSWER);
+            return registry;
+        }
+    }
+
+    /** An accept end being declared. Up is from its peers, down to them. */
+    public static final class Accept extends End<Accept> {
+
+        private Accept(Host host, String name) {
+            super(host, name);
+        }
+
+        /** Declare it: it listens in the runtime's {@code started}, and closes in its close. */
+        public Acceptor open() {
+            Acceptor acceptor = new Acceptor(host, this);
+            acceptor.register();
+            return acceptor;
+        }
+    }
+
+    /** A connect end being declared. Up is to the accept end, down from it: the accept end's directions. */
+    public static final class Connect extends End<Connect> {
+        boolean required = true;
+        String end = "";
+
+        private Connect(Host host, String name) {
+            super(host, name);
+        }
+
+        /**
+         * Whether the runtime needs the link to start: true unless set, and then a runtime not welcomed within
+         * {@link #START_BOUND}, or refused, does not start. False goes on trying in the background.
+         */
+        public Connect required(boolean required) {
+            this.required = required;
+            return this;
+        }
+
+        /**
+         * The name of the accept end it expects, which refuses it if it is another; any, unless set. Also what the
+         * default address is made from, in place of this end's own name.
+         */
+        public Connect to(String acceptEnd) {
+            this.end = Objects.requireNonNull(acceptEnd, "acceptEnd");
+            return this;
+        }
+
+        /** Declare it: it connects in the runtime's {@code started}, and closes in its close. */
+        public Connector open() {
+            Connector connector = new Connector(host, this);
+            connector.register();
+            return connector;
+        }
+    }
 }
