@@ -51,6 +51,9 @@ final class SpawnerTest {
             assertEquals("spawner heard [2 lines] on vexel-daemon-feeder", heard);
             assertTrue(spawner.await("[greeter] progress [2 lines] on vexel-daemon-printer", 10),
                     "the child's own output, marked with its name: " + spawner.lines());
+            assertTrue(spawner.await("spawner heard its echo 'hello, peer' as peers-1", 10),
+                    "up its connect end, heard with its peer by the accept end, answered to that peer alone (Q23): "
+                            + spawner.lines());
             String fed = spawner.awaitPrefix("fed on vexel-daemon-feeder in ", 10);
             long parent = Long.parseLong(fed.substring(fed.lastIndexOf(' ') + 1));
             List<ProcessHandle> under = spawner.descendants().stream()

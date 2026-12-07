@@ -1480,7 +1480,8 @@ the migration is designed against a finished API and not alongside one. What tha
   Found by the engine's slice R (2026-11-30), which runs one shard per server; needed by its M9. **Ruled in §5.4
   (2026-11-30):** a count on `@Spawn`, overridable by `spawn.<name>.count`, instances named
   `<name>-<i>` and given their own settings by placeholder, and a state carried up from them keyed.
-- **Q23: Accepted links. Closed** (the author, 2026-12-06): **A, as recommended in §5.5**, to be built. The question was: A link exists only between a parent and
+- **Q23: Accepted links. Closed** (the author, 2026-12-06): **A, as recommended in §5.5**, built the same day (§5.5,
+  "Built"). The question was: A link exists only between a parent and
   the child it spawned. A runtime cannot accept a link from a peer it did not start, so a server cannot take clients,
   and R6b's cluster cannot join peers. A listening runtime sees each connected peer as a link of its own: messages
   heard keyed by peer, replies sent to one peer, a `LinkState` per peer. Found by the knowledge engine's slice 5 (its
@@ -1949,6 +1950,77 @@ with three smaller asks of the same links (G2 to G4, below).
   is elektro-Q's transport, and not in this question.
 - **Discovery.** A connect end is given an address. Finding peers by name across a network waits for R6b's cluster
   and the clusters plan.
+
+#### Built (2026-12-06)
+
+As ruled, with the choices the ruling left to the build:
+
+- **`-link`, the ends by hand.**
+  - `Link.accept(host, name)` gives an `Acceptor`, and `Link.connect(host, name)` gives a `Connector`. Each takes
+    `up`, `down`, `over`, `at`, `outbox`, and a connect end also takes `required` and `to`. An address is
+    `local:<endpoint>`, `uds:<path>` or `tcp:<host>:<port>`. It comes from the setting `accept.<name>.address` or
+    `connect.<name>.address`, else from `at`, else from a default over `over`.
+  - **The hello.** A connect end sends `Hello` with one line per carried topic: direction, topic, schema name, id,
+    major, minor, compatibility and fingerprint. The accept end answers `Answer`, a welcome with the peer's number or
+    a refusal naming the topic (`Carries`).
+    - A peer may carry fewer topics than the end, and is sent only what it hears.
+    - A topic it does carry must match: the same direction, schema, id, major and compatibility.
+    - At the same minor, the fingerprints must match.
+    - At another minor, the reader must be able to read the writer: `STRICT` reads its own minor only, `BACKWARD`
+      reads its own and older minors, `FULL` reads any minor.
+  - **Peers.** A welcomed peer is `Peer(end, id, runtime)`, keyed `<end>-<id>` in `LinkState`.
+    - What it sends is published on `Peers.from(end, topic)` as `Peered(peer, message)`, in the order it sent it.
+    - A daemon sends with a `PeerSender` on `Peers.to(end, topic)`, to one peer down the end it came by, or to all
+      peers with `sendAll`.
+  - **`LinkState`** gains `why`, and the states `connecting`, `refused` and `closed`. A refused connect end does not
+    try again.
+  - **G3, bounded per peer.** Each peer has an `Outbox` of its own (states latest per key) and a writer thread of its
+    own, so a slow peer holds up no one.
+    - A full queue refuses the message and publishes `Overflow(peer, topic, why, refused)`, once each time the queue
+      fills.
+    - The ruling's "answered to the sender, at once" became a message the sender may hear: a daemon's send belongs to
+      its round, so nothing can answer at the call.
+  - **G4, message size.** elektro-Q's TCP and UDS transports read at most 64 MiB in one frame (`Link.MAX_FRAME`), and
+    the in-VM transport has no limit. A frame over the limit is refused as it is sent (`Bounded`) and reported as
+    `Overflow(..., "too large", ...)`. The link stays up. Nothing is fragmented: no application of the stack sends
+    anything near the limit.
+  - **G2, asks from outside parts.** Nothing built. A `Sender` is already safe from any thread.
+- **The processor.**
+  - `@Accept(name, over, outbox)` and `@Connect(name, to, over, required, outbox, up, down)`, both repeatable.
+  - **An accept end carries what its daemons say.** Up is each payload a daemon's `@Subscribe` method hears with a
+    `Peer` as its second parameter. Down is each `PeerSender<T>` a daemon takes. A runtime with several accept ends
+    carries the same on each.
+  - **A connect end lists what it carries**, since its accept end is another program built apart.
+  - **`Network`** refuses:
+    - a `Peer` handler or a `PeerSender` with no accept end;
+    - two ends with one name;
+    - a topic an end carries both ways;
+    - a carried payload that is not an intrabuf record, or has no channel.
+    It notes a connect end's topic that nothing in the runtime sends or hears, and counts what an end carries as sent
+    or heard across it (`across`), as a spawn's surface is.
+  - **The reader** refuses a `Peer` handler outside a daemon, or one with a key filter. **`Resolution`** refuses a
+    `PeerSender` outside a daemon. **`BodyCheck`** counts `PeerSender.send` and `sendAll` as sends.
+  - **The generator** declares the ends after the spawns, in the first phase. It mails each `Peer` handler from each
+    accept end's `Peers.from` topic, builds each `PeerSender` over one daemon sender per end, and adds each end's
+    address setting to `settingKeys()`.
+
+**Tests:**
+- `AcceptTest` (6, new), hand-written wirings:
+  - one server and two clients over in-VM, UDS and TCP, each client answered alone, `sendAll` reaching both, and one
+    client leaving while the other goes on;
+  - a client that carries a topic the server does not, refused naming it, its required end failing its start;
+  - a peer's queue of 0, reported as `Overflow`;
+  - a connect end not required, started before its server, its message held and sent once welcomed.
+- `CarriesTest` (4, new): the hello's lines, a peer that hears less, each mismatch naming its topic, and minors read as
+  each compatibility says.
+- `PeersTest` (5, new), compiled and run as `SpawnTest` is:
+  - the server's and the client's generated ends;
+  - one generated server answering each of two generated clients alone;
+  - a `Peer` handler with no accept end, a `Peer` on a component, and a carried record that is not intrabuf, each
+    refused.
+- **The spawner** (`-acceptance-spawn`) accepts as `peers` and connects to itself as `self`, over UDS. It sends an
+  `Echo` up and hears the `Echoed` its `Echoer` sends that peer alone, on the JVM and natively, with no reachability
+  config.
 
 ---
 
