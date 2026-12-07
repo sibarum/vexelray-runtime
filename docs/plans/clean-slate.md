@@ -1480,6 +1480,11 @@ the migration is designed against a finished API and not alongside one. What tha
   Found by the engine's slice R (2026-11-30), which runs one shard per server; needed by its M9. **Ruled in §5.4
   (2026-11-30):** a count on `@Spawn`, overridable by `spawn.<name>.count`, instances named
   `<name>-<i>` and given their own settings by placeholder, and a state carried up from them keyed.
+- **Q23: Accepted links. Open, drafted for ruling in §5.5 (2026-12-06).** A link exists only between a parent and
+  the child it spawned. A runtime cannot accept a link from a peer it did not start, so a server cannot take clients,
+  and R6b's cluster cannot join peers. A listening runtime sees each connected peer as a link of its own: messages
+  heard keyed by peer, replies sent to one peer, a `LinkState` per peer. Found by the knowledge engine's slice 5 (its
+  G1), which also asks three smaller things of the same links (G2 to G4).
 
 ### 5.1 Q12, Q13 and Q14, drafted for ruling (2026-11-29)
 
@@ -1855,6 +1860,95 @@ As ruled:
 - **The native run.** The only native spawn sample spawns the greeter, whose `Progress` is an unkeyed state carried
   up, which is exactly what the rule refuses for a counted spawn. A native counted run needs a sample whose states up
   are keyed. The child-process path it would exercise is the same code `CountTest` runs on the JVM.
+
+### 5.5 Q23, drafted for ruling (2026-12-06)
+
+**The question:** how does a runtime accept links from peers it did not spawn, and how does a runtime connect to one
+it did not start? The knowledge engine's slice 5 needs it first:
+- its server takes clients, each the client runtime of an application;
+- its embedded mode is the same over in-VM.
+
+R6b's cluster needs it next: shard replicas joining each other and a gateway. The engine's slice 5 plan has it as G1,
+with three smaller asks of the same links (G2 to G4, below).
+
+#### What exists, which narrows the choices
+
+- **A parent already listens, for one peer.** `Child` opens a server `Conduit` (`LocalTransport.listening`, UDS or
+  `TcpTransport.listening` on loopback), and the child connects to it with the address in `VEXEL_LINK`.
+  `onConnected(PeerId)` and `onDisconnected(PeerId)` drive the link's `LinkState`. Nothing in elektro-Q limits a
+  listening conduit to one peer.
+- **The bridge forgets who sent what.** `ElektroBridge` re-publishes an inbound message on the local bus without its
+  `PeerId`, and sends outbound either to `BROADCAST` or to one destination fixed per topic. With one child that loses
+  nothing. With many peers, a server could not tell whose request it heard, nor answer only the peer that asked.
+- **Q7's checks need both ends compiled together.** What a spawn carries is checked because the parent's processor
+  reads the child's wiring (G7: the child is compiled first). An accepted peer is another program, built apart, and
+  perhaps at another version.
+- **Daemons are fixed at compile time.** A peer cannot get a daemon of its own. A daemon that serves peers serves
+  them all, keyed by peer, as a `@Destination` with a connection per key already does for sockets (R3).
+- **intrabuf already refuses a schema it cannot read.** A peer whose record has an incompatible schema, or the same
+  name with a changed fingerprint, is refused before decoding.
+
+#### The options
+
+- **A. Declared accept and connect ends, with peer-keyed messages.**
+  - A runtime declares `@Accept(name = "clients", over = TCP)` on its entry, listening at the setting
+    `accept.clients.address`.
+  - A runtime that connects declares `@Connect(name = "server", runtime = ...)`, at the setting
+    `connect.server.address`.
+  - Each connected peer is a link named `<name>-<peer>`, with its own `LinkState`.
+  - A message heard from a peer carries the peer to the handler (`@Subscribe void begin(Begin b, Peer from)`). A
+    `Sender` sends to one peer with `send(peer, message)`.
+  - What may cross is declared on the ends: topics up from peers and down to them. Each end's processor checks its own
+    side against Q7's rules. The two sides are matched at connect, by name and intrabuf fingerprint, and a peer that
+    does not match is refused with a `LinkState` saying why.
+- **B. One link per peer, the peer in every payload.**
+  - Each accepted connection gets a bridge like today's child link, and every record carries a session id of the
+    application's own.
+  - Replies are broadcast, and peers filter them.
+  - Nothing to build in the processor. But every peer hears every reply, and a peer could claim another's session id.
+- **C. Leave it to the hand-written `Link` API.** An application listens itself, with `Link` calls from a daemon, and
+  routes by peer in its own code. Nothing is checked, and each application writes the same routing.
+
+#### Recommendation: A
+
+- **The ends are declared, so the processor knows the surface.**
+  - `@Accept` and `@Connect` sit beside `@Spawn` on an entry.
+  - A peer is a value of a runtime type, `Peer`: its link's key and its name, and a `@Local` that is never sent.
+  - A daemon that hears a topic from an accept end takes the `Peer` as a second parameter.
+- **Peer-keyed by construction.**
+  - What a daemon hears from peers is delivered with the peer, in arrival order per peer.
+  - What it sends down is sent to one peer, or to all of an end's peers with `sendAll`.
+  - A state sent down is keyed by peer, as Q22's counted spawn keys states carried up, and for the same reason: many
+    readers, one writer each.
+- **Lifecycle.**
+  - An accept end starts listening in its runtime's first phase, as a spawn starts its child.
+  - A peer's link is `connecting`, then `connected`, then `lost` or `closed`, and is heard as a keyed `LinkState`. A
+    lost peer is not restarted: it reconnects, or it does not.
+  - A connect end starts in its runtime's first phase. With `required = true` (the default), failing to connect within
+    its bound fails the runtime's start. A lost connection reconnects with backoff, and each attempt is a `LinkState`.
+- **Matching the two programs.**
+  - Each end lists what it carries. At connect, the two lists are compared by topic name, direction and intrabuf
+    fingerprint.
+  - A mismatch is refused before any message crosses, naming the topic.
+  - A peer one compatible build apart is accepted (intrabuf `BACKWARD` and `FULL`). Which builds must interoperate is
+    the application's rule, on top of this.
+- **Bounded per peer** (the engine's G3). Each peer has its own `Outbox` bound. A send that would overflow it is
+  answered `Overflow` to the sender, at once, rather than blocking. The application decides what to do: the engine
+  ends that client's feed.
+- **Message size** (G4). The limit elektro-Q sends in one message is written down and checked when a message is
+  sent. A larger one is fragmented by `-link` and reassembled, so no application sizes its records to a frame. If the
+  limit is generous (megabytes), a refusal naming it is enough for now. The build finds out which.
+- **Asked from outside parts** (G2). Nothing to build if a `Sender` stays safe from any thread. An application's
+  threads call into a connect end's runtime through a hand-written API that sends, and completes a future from the
+  reply its daemon hears. Shown by the engine's client. If it needs an ask from outside parts, that is a question of
+  its own.
+
+#### What it leaves open
+
+- **Authentication of peers.** Who may connect is the application's, on top of the link: the engine's M6. TLS on TCP
+  is elektro-Q's transport, and not in this question.
+- **Discovery.** A connect end is given an address. Finding peers by name across a network waits for R6b's cluster
+  and the clusters plan.
 
 ---
 
