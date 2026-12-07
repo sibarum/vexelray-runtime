@@ -2,6 +2,7 @@ package dev.vexelray.runtime.host;
 
 import dev.vexelray.runtime.api.Stability;
 import dev.vexelray.runtime.core.BuildInfo;
+import dev.vexelray.runtime.core.Diagnostics;
 import dev.vexelray.runtime.core.Faults;
 import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.core.Launch;
@@ -10,6 +11,8 @@ import dev.vexelray.runtime.core.Pacing;
 import dev.vexelray.runtime.core.RuntimeInfo;
 import dev.vexelray.runtime.core.Stalled;
 import dev.vexelray.runtime.core.Wiring;
+import dev.vexelray.runtime.home.AppHome;
+import dev.vexelray.runtime.home.Settings;
 import sibarum.probe.Log;
 
 import java.time.Duration;
@@ -40,6 +43,9 @@ import java.util.function.IntConsumer;
  *   <li>The command line is parsed against the runtime's {@code @Setting} keys; a mistake prints the usage and exits
  *       with {@link #USAGE}.</li>
  *   <li>The fault policy is installed, before anything can publish.</li>
+ *   <li>The user's settings file is opened ({@code $HOME/.{name}/settings.properties}), after a rename the first
+ *       former name's folder moved to this one's: the third source of a setting, after the command line and
+ *       {@code -D}.</li>
  *   <li>The wiring's {@code config} and {@code run} phases build every part, daemon and hook.</li>
  *   <li>{@code Host.start}: the logic lane, the daemons' threads, {@code started}, the daemons' mailboxes. The
  *       watchdog starts watching the lanes.</li>
@@ -236,6 +242,7 @@ public final class Headless {
         List<Lifecycle.Stage> all = new ArrayList<>();
         extra.values().forEach(all::addAll);
         HeadlessHost host = new HeadlessHost(launch, info, all, halter);
+        host.settings(settings(info));
         if (spawned) {
             return run(host, wiring, info, null);
         }
@@ -253,6 +260,28 @@ public final class Headless {
         }, "vexel-signal");
         Runtime.getRuntime().addShutdownHook(hook);
         return run(host, wiring, info, hook);
+    }
+
+    /**
+     * The user's settings file for {@code info} (framework migration plan D14), after a rename the first former name's
+     * folder moved to this one's, as {@code VexelApplication} does: only while this one does not exist, and not fatal,
+     * since a folder that cannot be moved costs the user their settings and nothing else.
+     */
+    static Settings settings(RuntimeInfo info) {
+        AppHome home = AppHome.of(info.name());
+        for (String former : info.formerNames()) {
+            try {
+                if (home.adopt(former)) {
+                    LOG.info("renamed: the settings of {} are now {}'s ({})", former, info.name(), home.dir());
+                    break;
+                }
+            } catch (RuntimeException e) {
+                Diagnostics.dropped("Headless.settings", "the settings kept under " + former,
+                        e + "; " + info.name() + " starts with its own");
+                break;
+            }
+        }
+        return home.settings();
     }
 
     /** What {@link #VERSION} prints: the build in one line, then each part of its stack, indented. */

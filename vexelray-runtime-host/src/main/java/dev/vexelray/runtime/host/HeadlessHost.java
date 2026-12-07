@@ -5,6 +5,7 @@ import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.core.Launch;
 import dev.vexelray.runtime.core.Lifecycle;
 import dev.vexelray.runtime.core.RuntimeInfo;
+import dev.vexelray.runtime.home.Settings;
 
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -17,6 +18,9 @@ import java.util.function.IntConsumer;
  * <p>The only things it adds to {@code Host} are the ones only the headless host has: the extra stages its
  * {@link Headless} was given, fired at their {@link Headless.Point}s, and {@link #stop()}, which any thread may call to
  * begin the orderly close (a signal's shutdown hook calls it too).
+ *
+ * <p><b>Its store</b> (framework migration plan D14) is the user's settings file, {@code $HOME/.{name}/settings.properties},
+ * the third source of a setting's precedence ({@link #stored}), as {@code Shell}'s is.
  */
 @Stability(Stability.Level.EXPERIMENTAL)
 public final class HeadlessHost extends Host {
@@ -24,6 +28,7 @@ public final class HeadlessHost extends Host {
     private final List<Lifecycle.Stage> extra;
     private final CountDownLatch closed = new CountDownLatch(1);
     private Thread stopping;
+    private volatile Settings settings;
 
     HeadlessHost(Launch launch, RuntimeInfo info, List<Lifecycle.Stage> extra, IntConsumer halter) {
         super(launch, info, halter);
@@ -31,6 +36,22 @@ public final class HeadlessHost extends Host {
         for (Lifecycle.Stage s : this.extra) {
             lifecycle().declare(s);
         }
+    }
+
+    /** The user's settings file for this runtime, opened before its first phase; null until then. */
+    public Settings settings() {
+        return settings;
+    }
+
+    void settings(Settings settings) {
+        this.settings = settings;
+    }
+
+    /** A setting from the user's settings file, once it is open. */
+    @Override
+    protected String stored(String key) {
+        Settings s = settings;
+        return s == null ? null : s.getString(key, null);
     }
 
     /**

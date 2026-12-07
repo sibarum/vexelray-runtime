@@ -294,4 +294,53 @@ final class HeadlessTest {
         assertEquals(Headless.USAGE, Headless.host().spawned().launch(parent, new String[]{"--runtime=shard"}));
         assertEquals(List.of("parent", "worker"), parent.runtimes());
     }
+
+    /** What a {@code @VexelRuntime(name = "keeper", formerNames = "old-keeper")} reading one setting would generate. */
+    static final class KeeperWiring extends Wiring {
+        final List<String> said = Collections.synchronizedList(new ArrayList<>());
+        final CompletableFuture<HeadlessHost> host = new CompletableFuture<>();
+
+        @Override
+        public RuntimeInfo info() {
+            return new RuntimeInfo("keeper", List.of("old-keeper"), Set.of("keeper.greeting"));
+        }
+
+        @Override
+        public void config(Host host) {
+            said.add(host.setting("keeper.greeting", "hello"));
+            this.host.complete((HeadlessHost) host);
+        }
+    }
+
+    /** Migration plan D14: the user's settings file is the third source, after a rename the former name's. */
+    @Test
+    void aStoredSettingIsReadFromTheFormerNamesFolderMovedToThisOnes(@TempDir Path dir) throws Exception {
+        Path former = dir.resolve(".old-keeper");
+        Files.createDirectories(former);
+        Files.writeString(former.resolve("settings.properties"), "keeper.greeting=from the file\n");
+        System.setProperty("old-keeper.home", former.toString());
+        System.setProperty("keeper.home", dir.resolve(".keeper").toString());
+        try {
+            assertEquals(List.of("from the file"), keep(new String[0]));
+            assertTrue(Files.isRegularFile(dir.resolve(".keeper").resolve("settings.properties")));
+            assertTrue(Files.notExists(former), "moved, not copied");
+            assertEquals(List.of("given"), keep(new String[]{"--keeper.greeting=given"}));
+        } finally {
+            System.clearProperty("old-keeper.home");
+            System.clearProperty("keeper.home");
+        }
+    }
+
+    private static List<String> keep(String[] args) throws Exception {
+        KeeperWiring wiring = new KeeperWiring();
+        CompletableFuture<Integer> exit = new CompletableFuture<>();
+        Thread main = Thread.ofPlatform().name("main-for-test").start(
+                () -> exit.complete(Headless.host().halter(s -> { }).launch(wiring, args)));
+        HeadlessHost host = wiring.host.get(5, TimeUnit.SECONDS);
+        assertTrue(host.settings() != null);
+        host.stop();
+        assertEquals(0, exit.get(10, TimeUnit.SECONDS));
+        main.join();
+        return wiring.said;
+    }
 }

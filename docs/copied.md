@@ -124,6 +124,15 @@ Everything else generic is copied (below), and what is GUI stays the GUI profile
 |---|---|---|
 | `StackCheck` (2026-11-30, from `aa8f0e1`) | `-shell` | The logger is `runtime.stack`. `Headless` runs it before anything starts, unless spawned in another's JVM (whose class path its parent checked): a part that differs is a warning, a module of the runtime's own ends the start with `Headless.STALE` (3, the framework's `EXIT_STALE`). Copied with `StackCheckTest`, unchanged. |
 
+## `vexelray-runtime-home`
+
+From `vexelray-gui`, not the framework (framework migration plan D14, 2026-12-06): what an application keeps between
+launches, JDK only, so `vexelray-gui-core` and an application's `-core` take it without the runtime's lanes and bus.
+
+| File | Source | Departs |
+|---|---|---|
+| `AppHome`, `Settings` (from `4e5555ae`) | `vexelray-gui-core`'s `dev.vexelray.gui.core.app` | Repackaged to `dev.vexelray.runtime.home`. `Settings` drops gui-core's `@Stability` (the class and every member `FROZEN`, `open` `EXPERIMENTAL`). Copied with `AppHomeTest` and `SettingsTest`, unchanged. `HeadlessHost` answers `Host.stored` from it, opened by `Headless` before the first phase, after adopting a former name's folder as `VexelApplication` does. |
+
 ## `vexelray-runtime-testing`
 
 | File | Source | Departs |

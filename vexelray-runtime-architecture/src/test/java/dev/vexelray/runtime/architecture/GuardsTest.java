@@ -3,6 +3,7 @@ package dev.vexelray.runtime.architecture;
 import dev.vexelray.runtime.api.Daemon;
 import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.host.Headless;
+import dev.vexelray.runtime.home.Settings;
 import dev.vexelray.runtime.link.Link;
 import dev.vexelray.runtime.model.Model;
 import dev.vexelray.runtime.processor.HeadlessProfile;
@@ -35,7 +36,11 @@ final class GuardsTest {
             "dev/vexelray/runtime/host", "sibarum/atchung");
 
     static final List<Class<?>> RUNTIME_MODULES = List.of(Daemon.class, Host.class, Headless.class, Model.class,
-            Profile.class, HeadlessProfile.class);
+            Profile.class, HeadlessProfile.class, Settings.class);
+
+    /** {@code -home} is JDK only (migration plan D14): vexelray-gui-core takes it, and must not get the runtime with it. */
+    static final List<String> NOT_IN_HOME = List.of("dev/vexelray/runtime/api", "dev/vexelray/runtime/core",
+            "sibarum/");
 
     static final List<Class<?>> PROCESSOR_PATH = List.of(Model.class, Profile.class, HeadlessProfile.class);
 
@@ -110,6 +115,12 @@ final class GuardsTest {
     @Test
     void theProcessorPathNamesNothingOnTheRuntimePath() {
         List<String> v = violations(PROCESSOR_PATH, NOT_ON_THE_PROCESSOR_PATH, true);
+        assertTrue(v.isEmpty(), String.join("\n", v));
+    }
+
+    @Test
+    void theHomeNamesNothingButTheJdk() {
+        List<String> v = violations(List.of(Settings.class), NOT_IN_HOME);
         assertTrue(v.isEmpty(), String.join("\n", v));
     }
 

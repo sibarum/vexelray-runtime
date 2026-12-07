@@ -24,6 +24,9 @@
     <modules>
         <!-- The vocabulary: JDK-only, as vexelray-framework-api is, so the processor can read it. -->
         <module>vexelray-runtime-api</module>
+        <!-- The application's folder and its settings file (framework migration D14). JDK only, so vexelray-gui-core
+             and an application's -core take it without the runtime's lanes and bus. -->
+        <module>vexelray-runtime-home</module>
         <!-- What a generated wiring calls into: the generic Host, lanes, the tick, jobs, sources, destinations,
              daemons, the lifecycle and the watchdog. JDK + atchung, as vexelray-framework-core. -->
         <module>vexelray-runtime-core</module>
@@ -78,6 +81,11 @@
             <dependency>
                 <groupId>dev.vexelray.runtime</groupId>
                 <artifactId>vexelray-runtime-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.vexelray.runtime</groupId>
+                <artifactId>vexelray-runtime-home</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
