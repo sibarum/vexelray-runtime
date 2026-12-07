@@ -1,7 +1,8 @@
 // Copied in part from vexelray-framework@65fb61e: vexelray-framework-processor/src/main/java/dev/vexelray/framework/processor/Generator.java
 // Departs: the writing half only, over a Plan rather than javac Elements (clean-slate plan §2.10); it returns the source
-// instead of writing through a Filer, so any front end writes it where it writes things. The GUI's members (the window,
-// the build bill, the bus graph text, close hearers, answer hearers, the icon, views, draws) are left for its profile.
+// instead of writing through a Filer, so any front end writes it where it writes things. Written since: the build bill,
+// answer hearers, and views, through the profile's drainer. The GUI's other members (the window, the icon, close
+// hearers, draws) are its profile's, added through Profile.members (framework migration plan D3, D8).
 // Daemons are new. A provider answering null is passed on unreported (Absences is not called yet).
 package dev.vexelray.runtime.model;
 
@@ -31,7 +32,7 @@ import java.util.Set;
  * (Q13), as a child process does.
  *
  * <p><b>What it does not write yet</b>, each refused by name rather than written half: a destination (its open, write
- * and close are not on the model), a view (no profile here drives one), and a source
+ * and close are not on the model), a view under a profile that drives none, and a source
  * with no reply.
  */
 public final class Generator {
@@ -59,15 +60,34 @@ public final class Generator {
      * @param wiringBase   the profile's wiring base class, by canonical name
      * @param hostType     the host type its phase methods take
      * @param phaseMethods each phase's method on the base
+     * @param viewDrainer  the class a view's mailboxes are given to, by canonical name, or empty when the profile drives
+     *                     no view: its {@code mailbox(host, mailbox, topic, subscriber, capacity, keys...)}, with the
+     *                     arguments a component's {@code Inboxes.mailbox} takes but its lane (D5)
+     * @param members      what the profile adds to the class besides the program ({@link Member})
      */
     public record Target(String wiringClass, String runtimeName, String wiringBase, String hostType,
-                         Map<String, String> phaseMethods) {
+                         Map<String, String> phaseMethods, String viewDrainer, List<Member> members) {
         public Target {
             Objects.requireNonNull(wiringClass, "wiringClass");
             Objects.requireNonNull(runtimeName, "runtimeName");
             Objects.requireNonNull(wiringBase, "wiringBase");
             Objects.requireNonNull(hostType, "hostType");
             phaseMethods = Map.copyOf(phaseMethods);
+            Objects.requireNonNull(viewDrainer, "viewDrainer");
+            members = List.copyOf(members);
+        }
+
+        /** A target for a profile that drives no view and adds nothing. */
+        public Target(String wiringClass, String runtimeName, String wiringBase, String hostType,
+                      Map<String, String> phaseMethods) {
+            this(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, "", List.of());
+        }
+
+        /** This target, with {@code more} members after its own. */
+        public Target with(List<Member> more) {
+            List<Member> all = new ArrayList<>(members);
+            all.addAll(more);
+            return new Target(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, viewDrainer, all);
         }
 
         public String packageName() {
@@ -77,6 +97,27 @@ public final class Generator {
 
         public String simpleName() {
             return wiringClass.substring(wiringClass.lastIndexOf('.') + 1);
+        }
+    }
+
+    /**
+     * A member a profile adds to the wiring (framework migration plan D3): a fact about the program that only the
+     * profile has a word for, such as the GUI's {@code icon()} or {@code closeHearers()}. Written into the class as it is
+     * given, after the runtime's own members.
+     *
+     * @param name   the method's name, kept from the parts' fields and accessors so neither hides the other
+     * @param source its declaration, annotations and body included, indented by four
+     */
+    public record Member(String name, String source) {
+        public Member {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(source, "source");
+        }
+
+        /** {@code @Override public <returns> <name>() { return <expression>; }}: the usual shape. */
+        public static Member returning(String returns, String name, String expression) {
+            return new Member(name, "    @Override\n    public " + returns + " " + name + "() {\n        return "
+                    + expression + ";\n    }\n");
         }
     }
 
@@ -138,6 +179,12 @@ public final class Generator {
                 error(Where.named(target.wiringClass()), "the profile names no method for the phase '" + phase + "'");
             }
         }
+        for (Member m : target.members()) {
+            if (!names.add(m.name())) {
+                error(Where.named(target.wiringClass()), "the profile adds a member " + m.name() + "(), which the"
+                        + " wiring already has");
+            }
+        }
         if (!problems.isEmpty()) {
             return new Result(target.wiringClass(), null, problems);
         }
@@ -150,7 +197,7 @@ public final class Generator {
             error(p.where(), "@Source " + p.name() + " answers with nothing, and the generator writes a source only"
                     + " with the payload it sends");
         }
-        if (p instanceof Part.Component c && c.view()) {
+        if (p instanceof Part.Component c && c.view() && target.viewDrainer().isEmpty()) {
             error(p.where(), "@View " + p.name() + ": the generator writes no view, since no profile here drives one");
         }
         for (Bound b : p.bound()) {
@@ -270,6 +317,9 @@ public final class Generator {
         src.append("\n    @Override\n    public ").append(target.wiringBase()).append(" again() {\n        return new ")
                 .append(target.simpleName()).append("();\n    }\n");
         answerHearers(src);
+        for (Member m : target.members()) {
+            src.append('\n').append(m.source());
+        }
         if (!model.spawns().isEmpty()) {
             links(src);
         }
@@ -526,8 +576,12 @@ public final class Generator {
                     keys.append(", ").append(literal(k));
                 }
                 Part.Component c = (Part.Component) p;
-                after.add(INBOXES + ".mailbox(host, " + literal(name) + ", " + literal(c.lane()) + ", " + mailbox + ", "
-                        + topic + ", " + field + "::" + m.method() + ", " + capacity + keys + ");");
+                // A view's mail is its driver's to drain, where and when the profile runs views (D5).
+                after.add(c.view()
+                        ? target.viewDrainer() + ".mailbox(host, " + mailbox + ", " + topic + ", " + field + "::"
+                          + m.method() + ", " + capacity + keys + ");"
+                        : INBOXES + ".mailbox(host, " + literal(name) + ", " + literal(c.lane()) + ", " + mailbox + ", "
+                          + topic + ", " + field + "::" + m.method() + ", " + capacity + keys + ");");
             }
         }
         if (p instanceof Part.Job j) {

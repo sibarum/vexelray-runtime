@@ -1,5 +1,6 @@
 package dev.vexelray.runtime.processor;
 
+import dev.vexelray.runtime.model.Entry;
 import dev.vexelray.runtime.model.Environment;
 import dev.vexelray.runtime.model.Generator;
 import dev.vexelray.runtime.model.Model;
@@ -9,7 +10,10 @@ import dev.vexelray.runtime.spi.Profile;
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.RoundEnvironment;
 import javax.lang.model.SourceVersion;
+import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.AnnotationValue;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.util.ElementFilter;
 import javax.tools.Diagnostic;
@@ -50,6 +54,21 @@ public final class RuntimeProcessor extends AbstractProcessor {
             Reader.DESTINATION, Reader.DAEMON);
 
     private Profiles profiles;
+    /** Profiles handed to this instance besides those on the path: a test's, which no service file names. */
+    private final List<Profile> extra;
+
+    /** The processor javac finds on the processor path, with the profiles found beside it. */
+    public RuntimeProcessor() {
+        this(new Profile[0]);
+    }
+
+    /**
+     * The processor with {@code profiles} too, as if each were on the path: for a profile's own tests, which compile
+     * with it through {@code Compilation.processors} rather than ship a service file in a test jar.
+     */
+    public RuntimeProcessor(Profile... profiles) {
+        this.extra = List.of(profiles);
+    }
     private final Set<TypeElement> configurations = new LinkedHashSet<>();
     private final Set<TypeElement> parts = new LinkedHashSet<>();
     private final Map<String, Set<TypeElement>> entries = new LinkedHashMap<>();
@@ -78,7 +97,7 @@ public final class RuntimeProcessor extends AbstractProcessor {
 
     private Profiles profiles() {
         if (profiles == null) {
-            profiles = Profiles.load(RuntimeProcessor.class.getClassLoader());
+            profiles = Profiles.load(RuntimeProcessor.class.getClassLoader(), extra);
         }
         return profiles;
     }
@@ -203,9 +222,11 @@ public final class RuntimeProcessor extends AbstractProcessor {
         if (reader.problems().stream().anyMatch(Problem::error) || outcome.plan() == null) {
             return;
         }
-        String name = Reader.string(Reader.find(entry, profile.entry()), "name");
+        AnnotationMirror annotation = Reader.find(entry, profile.entry());
+        String name = Reader.string(annotation, "name");
         Generator.Result wiring = Generator.write(model, outcome.plan(),
-                profile.target(entry.getQualifiedName() + "Wiring", name));
+                profile.target(entry.getQualifiedName() + "Wiring", name)
+                        .with(profile.members(outcome.plan(), entry(entry, annotation, profile.entry(), name))));
         wiring.problems().forEach(this::report);
         if (wiring.failed()) {
             return;
@@ -216,6 +237,20 @@ public final class RuntimeProcessor extends AbstractProcessor {
             report(new Problem(true, Reader.where(entry, Reader.simple(entry)), "could not write "
                     + wiring.className() + ": " + e.getMessage()));
         }
+    }
+
+    /**
+     * The entry as the model gives it to the profile (framework migration plan D4): every member of its annotation,
+     * defaults included, as source text, so a profile reads its own ({@code @VexelApp}'s {@code icon}) without javac.
+     */
+    private Entry entry(TypeElement entry, AnnotationMirror annotation, String type, String name) {
+        Map<String, String> members = new LinkedHashMap<>();
+        for (Map.Entry<? extends ExecutableElement, ? extends AnnotationValue> m
+                : processingEnv.getElementUtils().getElementValuesWithDefaults(annotation).entrySet()) {
+            members.put(m.getKey().getSimpleName().toString(), m.getValue().toString());
+        }
+        return new Entry(entry.getQualifiedName().toString(), type, name, members, Reader.where(entry,
+                Reader.simple(entry)));
     }
 
     /**

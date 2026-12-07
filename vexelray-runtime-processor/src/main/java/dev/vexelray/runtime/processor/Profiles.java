@@ -44,6 +44,11 @@ public final class Profiles {
 
     /** The profiles {@code loader} can see, the built-in headless one always among them. */
     public static Profiles load(ClassLoader loader) {
+        return load(loader, List.of());
+    }
+
+    /** As {@link #load(ClassLoader)}, with {@code extra} besides, as if each were on the path. */
+    public static Profiles load(ClassLoader loader, List<Profile> extra) {
         List<Profile> found = new ArrayList<>();
         found.add(new HeadlessProfile());
         for (Profile p : ServiceLoader.load(Profile.class, loader)) {
@@ -51,6 +56,7 @@ public final class Profiles {
                 found.add(p);
             }
         }
+        found.addAll(extra);
         return of(found);
     }
 

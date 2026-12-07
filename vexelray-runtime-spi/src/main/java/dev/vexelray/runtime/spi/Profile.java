@@ -1,7 +1,9 @@
 package dev.vexelray.runtime.spi;
 
+import dev.vexelray.runtime.model.Entry;
 import dev.vexelray.runtime.model.Environment;
 import dev.vexelray.runtime.model.Generator;
+import dev.vexelray.runtime.model.Plan;
 import dev.vexelray.runtime.model.Rule;
 
 import java.util.ArrayList;
@@ -89,6 +91,16 @@ public interface Profile {
     }
 
     /**
+     * What this profile adds to the wiring besides the program (framework migration plan D3): a fact about the plan
+     * that only it has a word for, such as the GUI's {@code icon()}, {@code startsHidden()} or {@code closeHearers()}.
+     * It reads the plan, the entry's own members ({@link Entry#members()}, D4), and anything its {@link #checks()} read
+     * in the same compilation, such as the GUI's draws (D8). A name the wiring already has is a compile error.
+     */
+    default List<Generator.Member> members(Plan plan, Entry entry) {
+        return List.of();
+    }
+
+    /**
      * What a wiring for this profile is written as: its base, its host and its phase methods, with the entry's class
      * name and runtime name.
      */
@@ -97,7 +109,8 @@ public interface Profile {
         for (String phase : phases()) {
             methods.put(phase, phaseMethod(phase));
         }
-        return new Generator.Target(wiringClass, runtimeName, wiringBase(), hostType(), methods);
+        return new Generator.Target(wiringClass, runtimeName, wiringBase(), hostType(), methods, views().drainer(),
+                List.of());
     }
 
     /** This profile's facts as the model reads them. */
