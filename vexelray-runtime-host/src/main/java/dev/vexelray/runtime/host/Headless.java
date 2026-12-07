@@ -35,13 +35,14 @@ import java.util.function.IntConsumer;
  * <h2>The run</h2>
  *
  * <ol>
- *   <li>{@code --version} prints what the binary was built from and exits 0. Otherwise, unless spawned, the stack on
- *       the class path is checked against the build ({@code StackCheck}): a part that differs is a warning, a module
- *       of the runtime's own that differs ends the start with {@link #STALE}.</li>
+ *   <li>{@code --version} prints what the binary was built from and exits 0.</li>
  *   <li>{@code --runtime=<name>}, if given, picks which runtime of the binary runs ({@link Wiring#runtime}); an
  *       unknown name prints the binary's runtimes and exits with {@link #USAGE}.</li>
  *   <li>The command line is parsed against the runtime's {@code @Setting} keys; a mistake prints the usage and exits
  *       with {@link #USAGE}.</li>
+ *   <li>Unless spawned: logging is configured from the launch ({@link Logs}: the mode, {@code --log}, the file), then
+ *       the stack on the class path is checked against the build ({@code StackCheck}): a part that differs is a
+ *       warning, a module of the runtime's own that differs ends the start with {@link #STALE}.</li>
  *   <li>The fault policy is installed, before anything can publish.</li>
  *   <li>The user's settings file is opened ({@code $HOME/.{name}/settings.properties}), after a rename the first
  *       former name's folder moved to this one's: the third source of a setting, after the command line and
@@ -108,6 +109,7 @@ public final class Headless {
     private final Map<Point, List<Consumer<HeadlessHost>>> calls = new EnumMap<>(Point.class);
     private IntConsumer halter;
     private boolean spawned;
+    private java.util.function.Predicate<java.nio.file.Path> standardError = Logs.HAS_STANDARD_ERROR;
 
     private Headless() {
         for (Point p : Point.values()) {
@@ -133,6 +135,16 @@ public final class Headless {
      */
     public Headless at(Point point, Consumer<HeadlessHost> call) {
         calls.get(point).add(java.util.Objects.requireNonNull(call, "call"));
+        return this;
+    }
+
+    /**
+     * How this process points its native standard error at a file when it has none, for {@link Logs}: a headless
+     * runtime started detached from a console, by a service manager that gives it none, hands a platform's way here.
+     * By default a process is taken to have one.
+     */
+    public Headless standardError(java.util.function.Predicate<java.nio.file.Path> redirect) {
+        this.standardError = java.util.Objects.requireNonNull(redirect, "redirect");
         return this;
     }
 
@@ -218,16 +230,6 @@ public final class Headless {
             System.out.println(version(build));
             return 0;
         }
-        if (!spawned) {
-            // Before anything from the stack runs: a part installed over the one this was built against fails only when
-            // the code that differs first runs, so its cause is said here (StackCheck). An in-JVM child shares its
-            // parent's class path, which its parent has checked.
-            String stale = StackCheck.report(build, Headless.class.getClassLoader());
-            if (!stale.isEmpty()) {
-                LOG.error(stale);
-                return STALE;
-            }
-        }
         Launch launch;
         try {
             launch = Launch.parse(args, info.name(), wiring.settingKeys());
@@ -237,6 +239,17 @@ public final class Headless {
             return USAGE;
         }
         if (!spawned) {
+            // First thing after the flags are known, as VexelApplication does: the mode and the level come from them,
+            // and the probe decides once, at class load (Logs). An in-JVM child logs where its parent does.
+            Logs.start(info, launch, standardError);
+            // Before anything else from the stack runs: a part installed over the one this was built against fails
+            // only when the code that differs first runs, so its cause is said here (StackCheck). An in-JVM child
+            // shares its parent's class path, which its parent has checked.
+            String stale = StackCheck.report(build, Headless.class.getClassLoader());
+            if (!stale.isEmpty()) {
+                LOG.error(stale);
+                return STALE;
+            }
             Faults.install(info);
         }
         List<Lifecycle.Stage> all = new ArrayList<>();

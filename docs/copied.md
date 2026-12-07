@@ -123,6 +123,7 @@ Everything else generic is copied (below), and what is GUI stays the GUI profile
 | File | Source | Departs |
 |---|---|---|
 | `StackCheck` (2026-11-30, from `aa8f0e1`) | `-shell` | The logger is `runtime.stack`. `Headless` runs it before anything starts, unless spawned in another's JVM (whose class path its parent checked): a part that differs is a warning, a module of the runtime's own ends the start with `Headless.STALE` (3, the framework's `EXIT_STALE`). Copied with `StackCheckTest`, unchanged. |
+| `Logs` (2026-12-06, from `a5c48f3`, migration plan D13) | `-shell` | Public, for the GUI's host to call. Takes `RuntimeInfo` for `AppInfo` (it read only the name), and is handed how to redirect native standard error (a `Predicate<Path>`), which was `NativePlatform.redirectStandardError`: the runtime names no OS binding, and a console process has one. `Headless` runs it unless spawned, right after the launch is parsed and before `StackCheck`, which now follows it as `VexelApplication`'s order has it. *New:* `LogsTest`. |
 
 ## `vexelray-runtime-home`
 
