@@ -138,6 +138,25 @@ launches, JDK only, so `vexelray-gui-core` and an application's `-core` take it 
 |---|---|---|
 | `AppHome`, `Settings` (from `4e5555ae`) | `vexelray-gui-core`'s `dev.vexelray.gui.core.app` | Repackaged to `dev.vexelray.runtime.home`. `Settings` drops gui-core's `@Stability` (the class and every member `FROZEN`, `open` `EXPERIMENTAL`). Copied with `AppHomeTest` and `SettingsTest`, unchanged. `HeadlessHost` answers `Host.stored` from it, opened by `Headless` before the first phase, after adopting a former name's folder as `VexelApplication` does. |
 
+## `vexelray-runtime-automation`
+
+From `vexelray-gui`'s `vexelray-gui-automation` (`4e5555ae`), not the framework (framework migration plan MQ5, 2026-12-06):
+the automation socket, its protocol, and the verbs with no window in them, so `ottermate` drives a headless runtime as
+it drives a window. Repackaged to `dev.vexelray.runtime.automation`; what the GUI's verbs call from another package is
+public. `vexelray-gui-automation` still has its own copies, and keeps them until it is rebuilt on this.
+
+| File | Source | Departs |
+|---|---|---|
+| `AutomationServer` | the same | The background run's tray, presence, announcements and hold are a `Desk` handed in (`AutomationServer.desk`), not vexelray-os's `BackgroundRun`, so the runtime names no OS binding; a headless run has `Desk.NONE`, and nobody checks in. The runtime's `Diagnostics`. `help <verb>` is read from the commands served. |
+| `Commands` | the same | Three more defaults, `help`, `changes` and `fields`, which `Schema` reads, so the server holds no list of the GUI's verbs. |
+| `Schema` | the same | Its verbs are the served `Commands`' help lines, plus `hand`; only `hello`'s fields are its own. |
+| `Hearing` | the same | Its wait is a constant of its own (30 s, the GUI driver's `await`). |
+| `Discovery` | the same | `AppHome` is `-home`'s. |
+| `Sockets`, `Capability`, `BusGraph`, `Replays`, `Timeline` | the same | The package. |
+| `Requests` | the framework's `Driver` (`8cbebe2`) | Only how a launch asks for sockets: the flag, the property, then `VEXELRAY_AUTOMATION`; and `automation.available`. |
+| Tests | `AutomationServerTest`, `SocketsTest`, `HearingTest`, `DiscoveryTest`, `BusGraphTest`, `ReplaysTest`, `SchemaTest` | Those that drove the GUI's `Windows` drive `RuntimeCommands` or a stand-in; the cases of the GUI's own verbs (the recorder, the loop, the unbuilt domains) stay with it. |
+| *New:* `RuntimeCommands`, `RuntimeDriver`, `Desk` | | The runtime's verbs (`settle`, `replay`, `bus graph`, `hear`, `log`, `mark`, `stop`), and what opens them for a `Host`. `Domains`, the GUI's table of unbuilt verbs, stays the GUI's. |
+
 ## `vexelray-runtime-testing`
 
 | File | Source | Departs |

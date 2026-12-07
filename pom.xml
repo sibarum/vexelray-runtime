@@ -38,6 +38,9 @@
         <module>vexelray-runtime-processor</module>
         <!-- For profile and runtime authors' tests: compile harness, golden files, table test base, model factories. -->
         <module>vexelray-runtime-testing</module>
+        <!-- The automation socket, its protocol and the verbs with no window in them (framework migration MQ5): what
+             ottermate drives. A headless runtime names it (Headless.driven), as a GUI one names its starter. -->
+        <module>vexelray-runtime-automation</module>
         <!-- The headless host: runs a wiring, owns the main thread, turns a signal into an orderly close. -->
         <module>vexelray-runtime-host</module>
         <!-- Runtimes spawning runtimes (R5): the child's host and the elektro-Q bridge. The only module that names the
@@ -91,6 +94,11 @@
             <dependency>
                 <groupId>dev.vexelray.runtime</groupId>
                 <artifactId>vexelray-runtime-core</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.vexelray.runtime</groupId>
+                <artifactId>vexelray-runtime-automation</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

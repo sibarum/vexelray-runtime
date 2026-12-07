@@ -1,6 +1,7 @@
 package dev.vexelray.runtime.architecture;
 
 import dev.vexelray.runtime.api.Daemon;
+import dev.vexelray.runtime.automation.RuntimeDriver;
 import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.host.Headless;
 import dev.vexelray.runtime.home.Settings;
@@ -36,7 +37,7 @@ final class GuardsTest {
             "dev/vexelray/runtime/host", "sibarum/atchung");
 
     static final List<Class<?>> RUNTIME_MODULES = List.of(Daemon.class, Host.class, Headless.class, Model.class,
-            Profile.class, HeadlessProfile.class, Settings.class);
+            Profile.class, HeadlessProfile.class, Settings.class, RuntimeDriver.class);
 
     /** {@code -home} is JDK only (migration plan D14): vexelray-gui-core takes it, and must not get the runtime with it. */
     static final List<String> NOT_IN_HOME = List.of("dev/vexelray/runtime/api", "dev/vexelray/runtime/core",

@@ -27,6 +27,10 @@
             <artifactId>vexelray-runtime-host</artifactId>
         </dependency>
         <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-automation</artifactId>
+        </dependency>
+        <dependency>
             <groupId>sibarum.intrabuf</groupId>
             <artifactId>intrabuf-runtime</artifactId>
         </dependency>

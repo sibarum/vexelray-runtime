@@ -29,6 +29,11 @@
         </dependency>
         <dependency>
             <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-automation</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
             <artifactId>vexelray-runtime-core</artifactId>
             <scope>test</scope>
         </dependency>

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>dev.vexelray.runtime</groupId>
+        <artifactId>vexelray-runtime</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>vexelray-runtime-automation</artifactId>
+
+    <description>
+        The automation socket, its protocol and the verbs with no window in them (framework migration plan MQ5):
+        settle, replay, the bus, the log and a clean stop. What ottermate drives; the GUI adds its verbs on top.
+    </description>
+
+    <dependencies>
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-home</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- A server writes a discovery file. A test run must not leave files in the real
+                         ~/.vexelray/automation, so the folder is moved under target. -->
+                    <systemPropertyVariables>
+                        <vexelray.home>${project.build.directory}/vexelray-home</vexelray.home>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

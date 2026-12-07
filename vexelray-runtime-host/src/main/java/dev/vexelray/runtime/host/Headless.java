@@ -57,7 +57,9 @@ import java.util.function.IntConsumer;
  *   <li>The wiring's {@code config} and {@code run} phases build every part, daemon and hook.</li>
  *   <li>{@code Host.start}: the logic lane, the daemons' threads, {@code started}, the daemons' mailboxes. The
  *       watchdog starts watching the lanes.</li>
- *   <li><b>The main thread</b> runs the main-thread daemon's loop, if the runtime has one, or waits.</li>
+
+ *   <li>What drives it from outside, if the application named it ({@link #driven}): the automation socket a launch
+ *       asked for.</li> *   <li><b>The main thread</b> runs the main-thread daemon's loop, if the runtime has one, or waits.</li>
  *   <li>A stop ({@link HeadlessHost#stop()}, or SIGTERM, or Ctrl+C) closes in order: {@code stopping}, the daemons
  *       ended, {@code stopped}, the parts in reverse. The exit status is {@code 0}, or {@link #CLOSE_FAILED} when a
  *       hook failed while closing.</li>
@@ -117,6 +119,7 @@ public final class Headless {
     private IntConsumer halter;
     private boolean spawned;
     private java.util.function.Predicate<java.nio.file.Path> standardError = Logs.HAS_STANDARD_ERROR;
+    private java.util.function.BiFunction<Host, Wiring, AutoCloseable> driver;
 
     private Headless() {
         for (Point p : Point.values()) {
@@ -152,6 +155,23 @@ public final class Headless {
      */
     public Headless standardError(java.util.function.Predicate<java.nio.file.Path> redirect) {
         this.standardError = java.util.Objects.requireNonNull(redirect, "redirect");
+        return this;
+    }
+
+    /**
+     * Open what drives this runtime from outside once it is running: {@code driven(RuntimeDriver::open)}, from
+     * {@code vexelray-runtime-automation}, opens the automation socket a launch asks for ({@code --automation=0}), so
+     * {@code ottermate} can drive it (framework migration plan MQ5). Named here, by the application, rather than always
+     * on, for the reason the framework keeps it a starter: a listening socket linked into every binary is the wrong
+     * trade, and a binary that does not name it does not link it.
+     *
+     * <p>{@code driver} is called with the host and the wiring that runs, as it starts running, before {@link Point#RUNNING}'s calls; what it returns
+     * ({@code null} for nothing) is closed with the runtime's parts, after its daemons have stopped. A driver that throws
+     * is said and the runtime runs undriven: an application that will not start because a debugging port was busy is a
+     * worse outcome than one nobody can drive.
+     */
+    public Headless driven(java.util.function.BiFunction<Host, Wiring, AutoCloseable> driver) {
+        this.driver = java.util.Objects.requireNonNull(driver, "driver");
         return this;
     }
 
@@ -392,6 +412,7 @@ public final class Headless {
                     .watch(host.daemons()::stalled, host.daemons().shortestTimeoutNanos())
                     .heartbeat(Pacing.duration(host.setting(HEARTBEAT, DEFAULT_HEARTBEAT)).toNanos())
                     .start(STALL_THRESHOLD.toNanos());
+            drive(host, wiring);
             fire(host, Point.RUNNING);
         } catch (Lifecycle.HaltedStage e) {
             LOG.error("{} could not start: {}", info.name(), e.getMessage());
@@ -434,6 +455,27 @@ public final class Headless {
                 .busy(host.setting(PACING + "busy", ""));
         int batch = host.setting(PACING + "batch", 0);
         return batch == 0 ? p : p.batch(batch);
+    }
+
+    /** Open the {@link #driven driver}, if one was named, and close what it opened with the runtime. */
+    private void drive(HeadlessHost host, Wiring wiring) {
+        if (driver == null) {
+            return;
+        }
+        try {
+            AutoCloseable opened = driver.apply(host, wiring);
+            if (opened != null) {
+                try {
+                    host.disposer().register(opened);
+                } catch (IllegalStateException closedMeanwhile) {
+                    // Stopped while it opened, by a signal or a daemon: the parts are already closed, so this is too.
+                    opened.close();
+                }
+            }
+        } catch (Exception e) {
+            Diagnostics.dropped("Headless.driven", "what drives " + host.info().name() + " from outside",
+                    e + "; it runs undriven");
+        }
     }
 
     private void fire(HeadlessHost host, Point at) {

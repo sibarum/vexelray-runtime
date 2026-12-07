@@ -93,6 +93,75 @@ final class GreeterTest {
         }
     }
 
+    /**
+     * Framework migration plan MQ5, on the JVM: launched {@code --automation=0}, the greeter prints the port
+     * {@code ottermate --launch} reads, and its socket answers the runtime's verbs: {@code hello} says what runtime this
+     * is, {@code log} what logging is in force, {@code hear} and {@code await heard} read a message its journal sends,
+     * {@code settle} waits for it to owe nothing, {@code replay} runs its logic again with no difference, and
+     * {@code stop} closes it in order and ends the process with 0, as a signal would but with no signal.
+     */
+    static void isDrivenOverItsSocket(List<String> command, Path journal) throws Exception {
+        try (Running greeter = new Running(command)) {
+            String announced = greeter.awaitPrefix("automation: localhost:", 30);
+            assertTrue(announced != null, "no automation line; it printed:\n" + greeter.lines());
+            int automation = Integer.parseInt(announced.substring("automation: localhost:".length()).split(" ")[0]);
+            assertTrue(greeter.await("tally 1", 30), "no tally; it printed:\n" + greeter.lines());
+            int listener = Integer.parseInt(greeter.awaitPrefix("listening on ", 10).substring("listening on ".length()));
+            try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), automation);
+                 BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(),
+                         StandardCharsets.UTF_8));
+                 PrintWriter out = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8)) {
+                socket.setSoTimeout(30_000);
+                List<String> hello = ask(in, out, "hello");
+                assertTrue(hello.getFirst().startsWith("ok protocol=") && hello.getFirst().contains(" app=greeter "),
+                        hello.toString());
+                assertTrue(hello.stream().anyMatch(l -> l.startsWith("runtime greeter replayable=yes")),
+                        hello.toString());
+                assertTrue(ask(in, out, "log").getFirst().startsWith("ok mode=AUTOMATION"), "a driven run");
+                assertTrue(ask(in, out, "bus graph").getFirst().startsWith("err no bus graph: "),
+                        "the runtime's generator writes the topics and not yet the graph");
+                assertTrue(ask(in, out, "hear Written").getFirst().startsWith("ok hearing "));
+                try (Socket told = new Socket(InetAddress.getLoopbackAddress(), listener);
+                     BufferedReader reply = new BufferedReader(new InputStreamReader(told.getInputStream(),
+                             StandardCharsets.UTF_8));
+                     PrintWriter say = new PrintWriter(told.getOutputStream(), true, StandardCharsets.UTF_8)) {
+                    reply.readLine();
+                    say.println("first");
+                    assertEquals("ok first", reply.readLine());
+                }
+                assertEquals(List.of("ok Written[lines=1]"), ask(in, out, "await heard Written lines=1"));
+                assertEquals(List.of("ok"), ask(in, out, "settle"));
+                List<String> replay = ask(in, out, "replay");
+                assertTrue(replay.getFirst().startsWith("ok replay ticks=") && replay.getFirst().endsWith(" differ=0"),
+                        replay.toString());
+                assertEquals(List.of("ok stopping"), ask(in, out, "stop"));
+            }
+            assertEquals(0, greeter.ended(30), "closed in order, by asking: " + greeter.lines());
+            List<String> lines = greeter.lines();
+            assertEquals(order(lines, "started ").reversed(), order(lines, "stopping"),
+                    "stopping in reverse of starting: " + lines);
+            assertEquals(List.of("first"), Files.readAllLines(journal), "the journal flushed before it stopped");
+        }
+    }
+
+    @Test
+    void theGreeterIsDrivenOverItsAutomationSocketOnTheJvm() throws Exception {
+        Path journal = dir.resolve("driven.journal");
+        List<String> command = java("--automation=0", "--replayable", "--greeter.journal=" + journal);
+        command.addAll(1, List.of("-Dgreeter.home=" + dir.resolve(".greeter"),
+                "-Dvexelray.home=" + dir.resolve(".vexelray")));
+        isDrivenOverItsSocket(command, journal);
+    }
+
+    private static List<String> ask(BufferedReader in, PrintWriter out, String line) throws Exception {
+        out.println(line);
+        List<String> reply = new ArrayList<>();
+        for (String l; (l = in.readLine()) != null && !l.equals("."); ) {
+            reply.add(l);
+        }
+        return reply;
+    }
+
     /** Which daemon each line starting with {@code prefix} names, in the order printed. */
     private static List<String> order(List<String> lines, String prefix) {
         List<String> out = new ArrayList<>();
@@ -160,7 +229,7 @@ final class GreeterTest {
      * Framework migration plan M1's operational half, on the JVM: the greeter's home redirected to {@code dir}, it reads
      * its greeting from its settings file (D14), logs to its file there (D13), writes a bug report for an earlier run
      * that left its marker (D17), and on a signal takes its own marker away, since it closed. Replay (D15) is
-     * {@code ReplayTest}'s until the automation socket can ask for one (MQ5).
+     * asked for over the automation socket ({@link #isDrivenOverItsSocket}).
      */
     @Test
     void theGreeterReadsItsSettingsFileLogsToItsFileAndReportsARunThatDidNotClose() throws Exception {

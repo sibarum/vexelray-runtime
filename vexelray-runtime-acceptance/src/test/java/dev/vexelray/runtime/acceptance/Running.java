@@ -102,6 +102,14 @@ final class Running implements AutoCloseable {
         return process.exitValue();
     }
 
+    /** Wait for it to end of its own accord, and return its exit status. */
+    int ended(long seconds) throws InterruptedException {
+        if (!process.waitFor(seconds, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("still running " + seconds + " s on; it printed:\n" + lines());
+        }
+        return process.exitValue();
+    }
+
     /** Wait until a line starting with {@code prefix} has been printed, and return it; null if none was. */
     String awaitPrefix(String prefix, long seconds) throws InterruptedException {
         return awaitLine(l -> l.startsWith(prefix), seconds);

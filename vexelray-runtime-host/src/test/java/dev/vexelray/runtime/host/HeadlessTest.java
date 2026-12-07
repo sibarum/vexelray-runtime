@@ -296,6 +296,33 @@ final class HeadlessTest {
         assertEquals(List.of("parent", "worker"), parent.runtimes());
     }
 
+    /**
+     * What the application names to drive it (migration plan MQ5) is opened with the wiring that runs, before
+     * {@code RUNNING}'s calls, and closed with the runtime's parts; one that throws leaves the runtime running undriven.
+     */
+    @Test
+    void whatDrivesTheRuntimeIsOpenedWithTheWiringThatRunsAndClosedWithIt() {
+        List<String> ran = new ArrayList<>();
+        Named parent = new Named("parent", ran, new Named("worker", ran, null));
+        List<String> driven = new ArrayList<>();
+        Headless run = Headless.host().spawned()
+                .driven((host, wiring) -> {
+                    driven.add("open " + wiring.info().name());
+                    return () -> driven.add("closed " + host.closed());
+                })
+                .at(Headless.Point.RUNNING, h -> driven.add("running"))
+                .at(Headless.Point.RUNNING, HeadlessHost::stop);
+        assertEquals(0, run.launch(parent, new String[]{"--runtime=worker"}));
+        assertEquals(List.of("open worker", "running", "closed true"), driven);
+
+        Headless broken = Headless.host().spawned()
+                .driven((host, wiring) -> {
+                    throw new IllegalStateException("port taken");
+                })
+                .at(Headless.Point.RUNNING, HeadlessHost::stop);
+        assertEquals(0, broken.launch(parent, new String[0]), "a driver that throws is said, and the runtime runs");
+    }
+
     /** What a {@code @VexelRuntime(name = "keeper", formerNames = "old-keeper")} reading one setting would generate. */
     static final class KeeperWiring extends Wiring {
         final List<String> said = Collections.synchronizedList(new ArrayList<>());
