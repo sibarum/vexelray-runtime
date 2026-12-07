@@ -252,6 +252,23 @@ final class GeneratorTest {
                 "with no hearer, the base's empty list stands");
     }
 
+    /** Framework migration plan D8: a profile's statement after a part is written with the part's own, its field named. */
+    @Test
+    void aProfilesStatementAfterAPartIsWrittenWithItsOwnAndOneAfterAPartNotBuiltIsAnError() {
+        Model model = model().part(component(EDITOR)).build();
+        Model.Outcome outcome = model.check();
+        Generator.Result r = Generator.write(model, outcome.plan(), TARGET.after(List.of(
+                new Generator.After("app.Editor", "app.Screens.show({field});"))));
+        assertFalse(r.failed(), r.problems().toString());
+        assertTrue(r.source().contains("        editor = new app.Editor();\n        app.Screens.show(editor);\n"),
+                r.source());
+        Generator.Result missing = Generator.write(model, outcome.plan(), TARGET.after(List.of(
+                new Generator.After("app.Nowhere", "x();"))));
+        assertTrue(missing.failed());
+        assertEquals("the profile adds a statement after app.Nowhere, which the wiring does not build",
+                missing.problems().get(0).message());
+    }
+
     /** Plan §2.9.1, A4: a component's hook for a stage that fires each time is a mailbox on its inbox; once, as before. */
     @Test
     void aComponentsHookForAStageThatFiresEachTimeIsWrittenOnItsInbox() {

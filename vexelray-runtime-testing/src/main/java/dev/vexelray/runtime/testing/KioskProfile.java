@@ -19,9 +19,10 @@ import java.util.Set;
 /**
  * A kind of executable that does not exist: a kiosk, a screen of views. The runtime's second profile after the
  * headless one, written to show what a profile with views can do through the SPI, as the GUI's will (framework
- * migration plan M1): it drives views, adds members to the wiring from its entry's own annotation members, and adds a
- * check over Java bodies. A profile author reads it as an example; the runtime's tests compile with it through
- * {@code new RuntimeProcessor(new KioskProfile())}, with {@link #SOURCES} beside the application's.
+ * migration plan M1): it drives views, adds members to the wiring from its entry's own annotation members, and has an
+ * annotation of its own, {@code @Paint}, whose check reads Java bodies. A profile author reads it as an example; the
+ * runtime's tests compile with it through {@code new RuntimeProcessor(new KioskProfile())}, with {@link #SOURCES}
+ * beside the application's.
  *
  * <p>Its run-time half is {@link #SOURCES}, written as source rather than shipped, since nothing runs it: the entry
  * annotation {@code @Kiosk}, the wiring base {@code KioskWiring} with a {@code screen} phase between {@code config} and
@@ -33,12 +34,17 @@ import java.util.Set;
  *       view is drained on the main thread here, as a window's is.</li>
  *   <li><b>Members</b>: {@code title()} from {@code @Kiosk(title)}, always; {@code fullScreen()} only when
  *       {@code @Kiosk(fullScreen = true)}, so the base's {@code false} stands otherwise.</li>
+ *   <li><b>Paint</b>: {@code @Paint} is the kiosk's own annotation, as {@code @Draw} is the GUI's, so under another
+ *       profile it is a compile error. What checks a painter and registers it is {@code -processor}'s
+ *       {@code PaintingKiosk}, which extends this one: a check that reads bodies needs {@code BodyCheck}, and
+ *       {@code -processor}'s tests depend on this module, not the other way round.</li>
  * </ul>
  */
-public final class KioskProfile implements Profile {
+public class KioskProfile implements Profile {
 
     public static final String PACKAGE = "example.kiosk";
     public static final String ENTRY = PACKAGE + ".Kiosk";
+    public static final String PAINT = PACKAGE + ".Paint";
     static final String CORE = "dev.vexelray.runtime.core.";
 
     /** The profile's run-time half, for a compilation to hold beside the application's sources. */
@@ -102,6 +108,26 @@ public final class KioskProfile implements Profile {
                 public static <T> void mailbox(KioskHost host, String mailbox, sibarum.atchung.Topic<T> topic,
                                                java.util.function.Consumer<T> subscriber, int capacity,
                                                Object... keys) {
+                }
+                public static void paint(KioskHost host, java.util.function.Consumer<Canvas> painter) {
+                }
+            }
+            """,
+            """
+            package example.kiosk;
+            import java.lang.annotation.*;
+            /** A view's painter: static, taking the view's state and the Canvas, run on every frame. */
+            @Retention(RetentionPolicy.CLASS) @Target(ElementType.METHOD)
+            public @interface Paint {
+            }
+            """,
+            """
+            package example.kiosk;
+            /** What a painter draws on. */
+            public final class Canvas {
+                public void text(String text) {
+                }
+                public void fill(int argb) {
                 }
             }
             """);
@@ -178,7 +204,7 @@ public final class KioskProfile implements Profile {
 
     @Override
     public Set<String> annotations() {
-        return Set.of();
+        return Set.of(PAINT);
     }
 
     @Override

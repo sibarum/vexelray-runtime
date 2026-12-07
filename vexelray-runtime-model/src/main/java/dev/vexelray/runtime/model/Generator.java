@@ -64,9 +64,11 @@ public final class Generator {
      *                     no view: its {@code mailbox(host, mailbox, topic, subscriber, capacity, keys...)}, with the
      *                     arguments a component's {@code Inboxes.mailbox} takes but its lane (D5)
      * @param members      what the profile adds to the class besides the program ({@link Member})
+     * @param afters       what the profile adds to a part's construction ({@link After})
      */
     public record Target(String wiringClass, String runtimeName, String wiringBase, String hostType,
-                         Map<String, String> phaseMethods, String viewDrainer, List<Member> members) {
+                         Map<String, String> phaseMethods, String viewDrainer, List<Member> members,
+                         List<After> afters) {
         public Target {
             Objects.requireNonNull(wiringClass, "wiringClass");
             Objects.requireNonNull(runtimeName, "runtimeName");
@@ -75,19 +77,27 @@ public final class Generator {
             phaseMethods = Map.copyOf(phaseMethods);
             Objects.requireNonNull(viewDrainer, "viewDrainer");
             members = List.copyOf(members);
+            afters = List.copyOf(afters);
         }
 
         /** A target for a profile that drives no view and adds nothing. */
         public Target(String wiringClass, String runtimeName, String wiringBase, String hostType,
                       Map<String, String> phaseMethods) {
-            this(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, "", List.of());
+            this(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, "", List.of(), List.of());
         }
 
         /** This target, with {@code more} members after its own. */
         public Target with(List<Member> more) {
             List<Member> all = new ArrayList<>(members);
             all.addAll(more);
-            return new Target(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, viewDrainer, all);
+            return new Target(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, viewDrainer, all, afters);
+        }
+
+        /** This target, with {@code more} statements after parts' construction besides its own. */
+        public Target after(List<After> more) {
+            List<After> all = new ArrayList<>(afters);
+            all.addAll(more);
+            return new Target(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, viewDrainer, members, all);
         }
 
         public String packageName() {
@@ -118,6 +128,25 @@ public final class Generator {
         public static Member returning(String returns, String name, String expression) {
             return new Member(name, "    @Override\n    public " + returns + " " + name + "() {\n        return "
                     + expression + ";\n    }\n");
+        }
+    }
+
+    /**
+     * A statement a profile adds to a part's construction (framework migration plan D8): written after the runtime's
+     * own, in the phase the part is built in and inside its guard, so it runs once the part exists and only if it does.
+     * The GUI's draw registration is one, handing the window a lambda that calls the view's static draw method with
+     * the view's state field.
+     *
+     * @param part      the part's type, by canonical name
+     * @param statement the statement, {@link #FIELD} standing for the field the part is held in
+     */
+    public record After(String part, String statement) {
+        /** What a statement writes for the part's field. */
+        public static final String FIELD = "{field}";
+
+        public After {
+            Objects.requireNonNull(part, "part");
+            Objects.requireNonNull(statement, "statement");
         }
     }
 
@@ -177,6 +206,12 @@ public final class Generator {
             }
             if (!plan.phase(phase).isEmpty() && !target.phaseMethods().containsKey(phase)) {
                 error(Where.named(target.wiringClass()), "the profile names no method for the phase '" + phase + "'");
+            }
+        }
+        for (After a : target.afters()) {
+            if (plan.steps().stream().noneMatch(s -> s.part().type().name().equals(a.part()))) {
+                error(Where.named(target.wiringClass()), "the profile adds a statement after " + a.part()
+                        + ", which the wiring does not build");
             }
         }
         for (Member m : target.members()) {
@@ -627,6 +662,11 @@ public final class Generator {
                 }
             }
             after.add("host.daemons().after(host.lifecycle(), " + daemon + names + ");");
+        }
+        for (After a : target.afters()) {
+            if (a.part().equals(p.type().name())) {
+                after.add(a.statement().replace(After.FIELD, field));
+            }
         }
         // A recipe may answer null, which means absent: nothing is then subscribed, closed or handed back, and it is
         // reported once, here, naming what is built with the null (Provides). A constructor cannot return null.

@@ -37,8 +37,12 @@ import java.util.Set;
  * whose profile is not on the processor path, is an error. A compilation with no entry is a library: it gets the model's
  * checks that do not need the whole program, under every loaded profile's modes, and no wiring.
  *
- * <p><b>Not here yet</b>: the checks that read Java bodies ({@code StepCheck}'s ledger and delivery rules, a profile's
- * {@code Check}s), deep immutability beyond a declaration's own fields ({@code Shareable}), destinations, and bound
+ * <p><b>A profile's own</b> (framework migration plan D8): its {@code Check}s run once, over every round so far, when
+ * the profile is known (every loaded profile's, for a library), and may read bodies through {@link BodyCheck#watch}.
+ * Its {@code annotations()} are this processor's too, and one met under another profile is an error at each use.
+ *
+ * <p><b>Not here yet</b>: the checks that read Java bodies ({@code StepCheck}'s ledger and delivery rules), deep
+ * immutability beyond a declaration's own fields ({@code Shareable}), destinations, and bound
  * state (bindings plan B2).
  */
 public final class RuntimeProcessor extends AbstractProcessor {
@@ -72,6 +76,8 @@ public final class RuntimeProcessor extends AbstractProcessor {
     private final Set<TypeElement> configurations = new LinkedHashSet<>();
     private final Set<TypeElement> parts = new LinkedHashSet<>();
     private final Map<String, Set<TypeElement>> entries = new LinkedHashMap<>();
+    /** Every round until the processor is done: what a profile's checks are handed. */
+    private final Rounds rounds = new Rounds();
     private boolean done;
 
     /** Also listens for each class javac analyzes, to read the bodies the model cannot see ({@link BodyCheck}). */
@@ -92,6 +98,9 @@ public final class RuntimeProcessor extends AbstractProcessor {
         out.add(Reader.API + "*");
         out.addAll(profiles().entries());
         out.addAll(KNOWN_ENTRIES.keySet());
+        for (Profile p : profiles().all()) {
+            out.addAll(p.annotations());
+        }
         return out;
     }
 
@@ -115,6 +124,7 @@ public final class RuntimeProcessor extends AbstractProcessor {
         if (done) {
             return false;
         }
+        rounds.add(round);
         // A type the wiring reads that does not resolve: said once, and nothing else checked or written (Unresolved).
         if (new Unresolved(processingEnv.getMessager(), processingEnv.getElementUtils()).report(round)) {
             done = true;
@@ -214,6 +224,8 @@ public final class RuntimeProcessor extends AbstractProcessor {
             return;
         }
         TypeElement entry = found.iterator().next();
+        foreign(profile);
+        check(profile);
         Reader reader = new Reader(processingEnv);
         Model model = reader.read(profile.environment(), entry, profile.entry(), configurations, parts);
         reader.problems().forEach(this::report);
@@ -224,9 +236,11 @@ public final class RuntimeProcessor extends AbstractProcessor {
         }
         AnnotationMirror annotation = Reader.find(entry, profile.entry());
         String name = Reader.string(annotation, "name");
+        Entry read = entry(entry, annotation, profile.entry(), name);
         Generator.Result wiring = Generator.write(model, outcome.plan(),
                 profile.target(entry.getQualifiedName() + "Wiring", name)
-                        .with(profile.members(outcome.plan(), entry(entry, annotation, profile.entry(), name))));
+                        .with(profile.members(outcome.plan(), read))
+                        .after(profile.after(outcome.plan(), read)));
         wiring.problems().forEach(this::report);
         if (wiring.failed()) {
             return;
@@ -237,6 +251,70 @@ public final class RuntimeProcessor extends AbstractProcessor {
             report(new Problem(true, Reader.where(entry, Reader.simple(entry)), "could not write "
                     + wiring.className() + ": " + e.getMessage()));
         }
+    }
+
+    /**
+     * A profile-only annotation ({@link Profile#annotations()}) met under another profile: an error at each use, since
+     * nothing here would read it and its rules would silently not hold (clean-slate plan §2.2).
+     */
+    private void foreign(Profile selected) {
+        for (Profile other : profiles().all()) {
+            if (other == selected) {
+                continue;
+            }
+            for (String a : other.annotations()) {
+                TypeElement type = processingEnv.getElementUtils().getTypeElement(a);
+                if (type == null || selected.annotations().contains(a)) {
+                    continue;
+                }
+                for (Element e : rounds.getElementsAnnotatedWith(type)) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "@" + type.getSimpleName()
+                            + " belongs to the profile of @" + simple(other.entry()) + ", and this compilation runs"
+                            + " @" + simple(selected.entry()) + "'s, which does not know it: remove it, or compile"
+                            + " this class where @" + simple(other.entry()) + " is the entry", e);
+                }
+            }
+        }
+    }
+
+    /**
+     * Run {@code profile}'s own checks over the rounds so far (framework migration plan D8): once, as a check may
+     * register with {@link BodyCheck#watch} to read bodies once javac has analyzed them.
+     */
+    private void check(Profile profile) {
+        dev.vexelray.runtime.spi.Check.Context context = new dev.vexelray.runtime.spi.Check.Context() {
+            @Override
+            public javax.annotation.processing.ProcessingEnvironment env() {
+                return processingEnv;
+            }
+
+            @Override
+            public RoundEnvironment round() {
+                return rounds;
+            }
+
+            @Override
+            public Profile profile() {
+                return profile;
+            }
+
+            @Override
+            public void error(Element at, String message) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, message, at);
+            }
+
+            @Override
+            public void note(Element at, String message) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.NOTE, message, at);
+            }
+        };
+        for (dev.vexelray.runtime.spi.Check c : profile.checks()) {
+            c.check(context);
+        }
+    }
+
+    private static String simple(String canonical) {
+        return canonical.substring(canonical.lastIndexOf('.') + 1);
     }
 
     /**
@@ -269,6 +347,9 @@ public final class RuntimeProcessor extends AbstractProcessor {
         Environment env = new Environment(headless.phases(), List.copyOf(modes), headless.roots(),
                 headless.handBacks(), headless.refused(), headless.applicationMainThread(), headless.viewFloor(),
                 stages);
+        for (Profile p : profiles().all()) {
+            check(p);
+        }
         Reader reader = new Reader(processingEnv);
         Model model = reader.read(env, null, null, configurations, parts);
         reader.problems().forEach(this::report);

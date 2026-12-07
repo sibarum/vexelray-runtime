@@ -8,6 +8,7 @@ package dev.vexelray.runtime.processor;
 
 import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.CompoundAssignmentTree;
@@ -20,7 +21,9 @@ import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.SynchronizedTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
@@ -55,6 +58,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * Reads Java bodies after javac has analyzed them, and refuses what is certainly wrong in one, each kind of body held to
@@ -101,7 +105,7 @@ import java.util.Set;
  * desugaring. A helper in a class analyzed earlier has since been desugared, so a call into one is not read. Under a
  * compiler without javac's tree API there is nothing to read, and nothing is refused.
  */
-final class BodyCheck implements TaskListener {
+public final class BodyCheck implements TaskListener {
 
     private static final String DERIVE = Reader.DERIVE;
     private static final String CHANGED = Reader.CHANGED;
@@ -150,6 +154,33 @@ final class BodyCheck implements TaskListener {
     private static final Set<String> PURE_FILE = Set.of("<init>", "getName", "getPath", "getParent",
             "getParentFile", "isAbsolute", "getAbsolutePath", "getAbsoluteFile", "toPath", "toString", "equals",
             "hashCode", "compareTo", "toURI");
+
+    /** The loggers a body run in every frame may not call: a log line there is a cost, enabled or not (D9). */
+    private static final Set<String> LOGGERS = Set.of("sibarum.probe.Log", "java.util.logging.Logger",
+            "java.lang.System.Logger", "org.slf4j.Logger", "org.apache.logging.log4j.Logger");
+
+    /** Whether {@code type}, or any of its supertypes, is one of {@code names}. */
+    private boolean is(TypeElement type, Set<String> names) {
+        if (names.contains(type.getQualifiedName().toString())) {
+            return true;
+        }
+        for (TypeMirror sup : types.directSupertypes(type.asType())) {
+            if (sup instanceof DeclaredType d && d.asElement() instanceof TypeElement t && is(t, names)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether {@code type} is declared in {@code pkg} or a package under it. */
+    private static boolean inPackage(TypeElement type, String pkg) {
+        Element at = type;
+        while (at != null && at.getKind() != ElementKind.PACKAGE) {
+            at = at.getEnclosingElement();
+        }
+        String name = at == null ? "" : at.toString();
+        return name.equals(pkg) || name.startsWith(pkg + ".");
+    }
 
     /** What sends a message or writes a bound state, by type: what a derivation may not call. */
     private static final Map<String, Set<String>> SENDS = Map.of(
@@ -233,7 +264,9 @@ final class BodyCheck implements TaskListener {
      */
     static void install(ProcessingEnvironment env) {
         try {
-            JavacTask.instance(env).addTaskListener(new BodyCheck(Trees.instance(env), env.getTypeUtils()));
+            BodyCheck check = new BodyCheck(Trees.instance(env), env.getTypeUtils());
+            JavacTask.instance(env).addTaskListener(check);
+            INSTALLED.put(env, check);
         } catch (IllegalArgumentException notJavac) {
             // Not javac: no trees to read.
         }
@@ -261,6 +294,9 @@ final class BodyCheck implements TaskListener {
                 }
             }
             read(current);
+            for (Watcher w : watchers) {
+                w.analyzed(current, bodies);
+            }
         } finally {
             analyzed.add(current);
             current = null;
@@ -783,7 +819,7 @@ final class BodyCheck implements TaskListener {
             if (e instanceof ExecutableElement m) {
                 if (subject.holds().ledger() && isSend(m)) {
                     send(call);
-                } else if (!effect(m, call) && !(subject.holds().quiet() && sends(m, call))
+                } else if (!effect(m, call) && !framed(m, call) && !(subject.holds().quiet() && sends(m, call))
                         && !follow(subject, m, seen) && subject.holds().ledger() && handsOut(call.getArguments())) {
                     sent.unsure();      // an Out handed to code that is not read may send anything
                 }
@@ -846,10 +882,106 @@ final class BodyCheck implements TaskListener {
             if (subject.holds().ledger() && handsOut(create.getArguments())) {
                 sent.unsure();          // a constructor is not read, and this one is handed the Out
             }
-            if (e instanceof ExecutableElement m && !effect(m, create) && subject.holds().exact()) {
-                follow(subject, m, seen);
+            if (e instanceof ExecutableElement m && !effect(m, create)) {
+                if (subject.frame() != null) {
+                    error("creates a new " + m.getEnclosingElement().getSimpleName() + ", which allocates in every"
+                            + " frame", subject.frame().allocates(), create);
+                } else if (subject.holds().exact()) {
+                    follow(subject, m, seen);
+                }
             }
             return super.visitNewClass(create, unused);
+        }
+
+        // ------------------------------------------------------------------ a body run in every frame (D9)
+
+        @Override
+        public Void visitNewArray(NewArrayTree create, Void unused) {
+            if (subject.frame() != null) {
+                error("builds an array, which allocates in every frame", subject.frame().allocates(), create);
+            }
+            return super.visitNewArray(create, unused);
+        }
+
+        @Override
+        public Void visitBinary(BinaryTree binary, Void unused) {
+            // Once per string built: a + b + c is one, reported at its outermost +.
+            if (subject.frame() != null && binary.getKind() == Tree.Kind.PLUS && string() && !constant(binary)
+                    && getCurrentPath().getParentPath().getLeaf().getKind() != Tree.Kind.PLUS) {
+                error("builds a string, which allocates in every frame", subject.frame().allocates(), binary);
+            }
+            return super.visitBinary(binary, unused);
+        }
+
+        @Override
+        public Void visitCompoundAssignment(CompoundAssignmentTree assign, Void unused) {
+            if (subject.frame() != null && assign.getKind() == Tree.Kind.PLUS_ASSIGNMENT && string()) {
+                error("builds a string, which allocates in every frame", subject.frame().allocates(), assign);
+            }
+            return super.visitCompoundAssignment(assign, unused);
+        }
+
+        /**
+         * Refuse what a body run in every frame may not call: a logger, a thread, the bus, a type its profile refuses,
+         * or varargs, which builds an array. @return whether it was refused, so the method is not read on top of it.
+         */
+        private boolean framed(ExecutableElement m, MethodInvocationTree call) {
+            if (subject.frame() == null || !(m.getEnclosingElement() instanceof TypeElement owner)) {
+                return false;
+            }
+            String what = owner.getSimpleName() + "." + m.getSimpleName();
+            if (is(owner, LOGGERS)) {
+                error("calls " + what + ", a logger's, and a body run in every frame logs nothing",
+                        "log where something changed, or count with a Probe", call);
+                return true;
+            }
+            if (is(owner, Set.of("java.lang.Thread"))) {
+                error("calls " + what + ", and a body run in every frame has no business with a thread",
+                        "take what it needs from what it is handed", call);
+                return true;
+            }
+            if (inPackage(owner, "sibarum.atchung")) {
+                error("calls " + what + ", which reaches the bus, and a body run in every frame sends nothing",
+                        "send from a @Subscribe method", call);
+                return true;
+            }
+            for (Refused r : subject.frame().refused()) {
+                if (is(owner, Set.of(r.type()))) {
+                    error("calls " + what + ". " + r.why(), r.fix(), call);
+                    return true;
+                }
+            }
+            int params = m.getParameters().size();
+            if (m.isVarArgs() && (call.getArguments().size() != params || trees.getTypeMirror(
+                    new TreePath(getCurrentPath(), call.getArguments().get(params - 1))).getKind() != TypeKind.ARRAY)) {
+                error("calls " + what + " with varargs, which builds an array in every frame",
+                        subject.frame().allocates(), call);
+                return true;
+            }
+            return false;
+        }
+
+        /** Whether the expression at the current path is a String. */
+        private boolean string() {
+            return isClass(trees.getTypeMirror(getCurrentPath()), "java.lang.String");
+        }
+
+        /** Whether {@code tree} is a compile-time constant, which javac folds and so allocates nothing. */
+        private boolean constant(ExpressionTree tree) {
+            if (tree instanceof LiteralTree) {
+                return true;
+            }
+            if (tree instanceof ParenthesizedTree p) {
+                return constant(p.getExpression());
+            }
+            if (tree instanceof BinaryTree b) {
+                return constant(b.getLeftOperand()) && constant(b.getRightOperand());
+            }
+            if (tree instanceof IdentifierTree || tree instanceof MemberSelectTree) {
+                Element e = trees.getElement(trees.getPath(unit, tree));
+                return e instanceof VariableElement v && v.getConstantValue() != null;
+            }
+            return false;
         }
 
         /** A method reference in the body: a function, so a delivery does not read it, as it does not read a lambda. */
@@ -1046,16 +1178,27 @@ final class BodyCheck implements TaskListener {
         }
     }
 
-    /** What a body is read as, and so how its errors are worded. */
+    /**
+     * What a body is read as, and so how its errors are worded.
+     *
+     * @param frame what it is held to on top of its holds because it runs in every frame, or null when it does not
+     */
     private record Subject(String name, String rule, String carry, String noEffects, String silent, Sends sends,
-                           Holds holds) {
+                           Holds holds, Frame frame) {
+
+        /** A profile's body, read by its rules ({@link Bodies#read}). */
+        static Subject of(Rules r) {
+            return new Subject(r.name(), r.rule(), r.carry(), r.noEffects(), r.silent(), Sends.NONE,
+                    new Holds(false, r.confined(), r.shared(), r.blocking(), r.deferred(), r.quiet(), r.exact()),
+                    r.frame());
+        }
 
         static Subject step(String name, Sends sends) {
             return new Subject("step '" + name + "'",
                     "A step sees only its state, its arguments and its Out (docs/plans/chains.md, design F)",
                     "carry it in the step's arguments, or keep it in the ledger's state",
                     "a step makes no effects and never waits: send a message to a @Job that does it, and take its"
-                            + " reply in a later step", "", sends, Holds.STEP);
+                            + " reply in a later step", "", sends, Holds.STEP, null);
         }
 
         static Subject delivery(String where) {
@@ -1066,7 +1209,7 @@ final class BodyCheck implements TaskListener {
                     "make it a @Job (docs/components.md section 10), a @Source if it reads for as long as it is"
                             + " connected (section 11), or a @Destination if it writes where a write may wait"
                             + " (section 12), send it a request, and take its reply in a later delivery", "",
-                    Sends.NONE, Holds.DELIVERY);
+                    Sends.NONE, Holds.DELIVERY, null);
         }
 
         static Subject derive(String where) {
@@ -1077,7 +1220,117 @@ final class BodyCheck implements TaskListener {
                     "a derivation makes no effects and never waits: do it in a @Subscribe method, a @Changed hook or"
                             + " a @Job",
                     "a derivation's only output is what it returns: send or write from a @Changed hook on its result",
-                    Sends.NONE, Holds.DERIVE);
+                    Sends.NONE, Holds.DERIVE, null);
         }
     }
+
+    // ------------------------------------------------------------------ for a profile's checks (migration plan D9)
+
+    /**
+     * What a profile holds a body to, read by this same reader with its effect tables (framework migration plan D9):
+     * the GUI profile's {@code @Draw} methods and display functions, or any body a profile has rules for. Each rule is
+     * what it is for the runtime's own bodies ({@link Holds}); the words are the profile's, and say what is wrong as
+     * {@code <name> <what it did>. <rule>: <fix>.}
+     *
+     * @param name      the body, as the error names it ({@code "@Draw Board.draw"})
+     * @param rule      the rule it breaks, with where it is written
+     * @param carry     the fix for a capture or shared state
+     * @param noEffects the fix for an effect or a lock
+     * @param silent    the fix for a send or a bound state written, when {@code quiet}
+     * @param confined  it sees only what it is handed: a capture is refused, and so is a lock
+     * @param shared    state another thread can see is refused
+     * @param blocking  only an effect that certainly makes its thread wait is refused; else every listed effect is
+     * @param deferred  a lambda, a method reference or a class declared in the body is read as part of it
+     * @param quiet     a call that sends on the bus or writes a bound state is refused
+     * @param exact     a method is followed only where the call certainly runs its body
+     * @param frame     what it is held to because it runs in every frame, or null when it does not
+     */
+    public record Rules(String name, String rule, String carry, String noEffects, String silent, boolean confined,
+                        boolean shared, boolean blocking, boolean deferred, boolean quiet, boolean exact, Frame frame) {
+        public Rules {
+            java.util.Objects.requireNonNull(name, "name");
+            java.util.Objects.requireNonNull(rule, "rule");
+            java.util.Objects.requireNonNull(carry, "carry");
+            java.util.Objects.requireNonNull(noEffects, "noEffects");
+            java.util.Objects.requireNonNull(silent, "silent");
+        }
+    }
+
+    /**
+     * What a body that runs in every frame is held to besides its rules: it allocates nothing (a {@code new}, an array,
+     * a string built, a varargs call), logs nothing, touches no {@code Thread}, and does not reach the bus; and calls
+     * none of the profile's own {@code refused} types, each with its reason.
+     *
+     * @param allocates the fix for anything it allocates
+     * @param refused   types whose methods it may not call, each with why and what to do instead
+     */
+    public record Frame(String allocates, List<Refused> refused) {
+        public Frame {
+            java.util.Objects.requireNonNull(allocates, "allocates");
+            refused = List.copyOf(refused);
+        }
+    }
+
+    /** A type a body that runs in every frame may not call: the error says {@code calls T.m. <why>}, then {@code fix}. */
+    public record Refused(String type, String why, String fix) {
+    }
+
+    /** A profile's check, told of each class javac has analyzed, when its trees can be read. */
+    @FunctionalInterface
+    public interface Watcher {
+        void analyzed(TypeElement type, Bodies bodies);
+    }
+
+    /** The reader, as a {@link Watcher} is handed it while a class's trees are attributed and not yet desugared. */
+    public interface Bodies {
+
+        /** javac's trees, for the watcher to find what it reads (a lambda handed to a widget, say). */
+        Trees trees();
+
+        /**
+         * Read {@code method}'s body by {@code rules}, if its source is in this compilation and not yet desugared.
+         *
+         * @return whether it was read
+         */
+        boolean read(ExecutableElement method, Rules rules);
+
+        /** Read the body at {@code body}, a lambda, a method or any tree, by {@code rules}. */
+        void read(TreePath body, Rules rules);
+    }
+
+    private static final Map<ProcessingEnvironment, BodyCheck> INSTALLED =
+            java.util.Collections.synchronizedMap(new WeakHashMap<>());
+
+    private final List<Watcher> watchers = new ArrayList<>();
+
+    /**
+     * Tell {@code watcher} of each class this compilation analyzes from now on, with the reader: how a profile's
+     * {@code Check} reads bodies (D9). Does nothing under a compiler whose trees cannot be read, where nothing is read.
+     */
+    public static void watch(ProcessingEnvironment env, Watcher watcher) {
+        BodyCheck installed = INSTALLED.get(env);
+        if (installed != null) {
+            installed.watchers.add(watcher);
+        }
+    }
+
+    private final Bodies bodies = new Bodies() {
+        @Override
+        public Trees trees() {
+            return trees;
+        }
+
+        @Override
+        public boolean read(ExecutableElement method, Rules rules) {
+            return follow(Subject.of(rules), method, new HashSet<>());
+        }
+
+        @Override
+        public void read(TreePath body, Rules rules) {
+            // A method's own this is its body's; a lambda's or anything else's is the enclosing object's.
+            boolean hasThis = body.getLeaf() instanceof MethodTree && trees.getElement(body) instanceof ExecutableElement m
+                    && !m.getModifiers().contains(Modifier.STATIC);
+            new Body(Subject.of(rules), body.getCompilationUnit(), hasThis, new HashSet<>()).scan(body, null);
+        }
+    };
 }

@@ -7,7 +7,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,5 +75,87 @@ final class KioskTest {
                 + "        board = new app.Board(host.screen());\n"
                 + "        example.kiosk.Screens.mailbox(host, \"app.Board#shown\", app.Note.TOPIC, board::shown, 64);\n"),
                 src);
+    }
+
+    // --- painters: a profile's annotation, its check reading bodies, and its statements after a part (D8, D9) ---
+
+    static final String LOBBY = IMPORTS + "@example.kiosk.Kiosk(name = \"lobby\")\npublic final class Lobby {}\n";
+
+    static String board(String body) {
+        return IMPORTS + "@View\npublic final class Board {\n"
+                + "    public String state = \"\";\n"
+                + "    public Board(example.kiosk.Screen screen) {}\n"
+                + "    @Subscribe public void shown(Note note) { state = note.text(); }\n"
+                + "    @example.kiosk.Paint public static void paint(String state, example.kiosk.Canvas canvas) {\n"
+                + body
+                + "    }\n}\n";
+    }
+
+    Compiled painting(String... classes) {
+        return Compilation.of(KioskProfile.with(classes)).processors(new RuntimeProcessor(new PaintingKiosk())).in(out)
+                .run();
+    }
+
+    List<String> errors(Compiled c) {
+        return c.errors().stream().map(d -> d.getMessage(Locale.ROOT)).toList();
+    }
+
+    @Test
+    void aPainterIsHandedToTheScreenOnceItsViewIsBuiltWithTheViewsState() {
+        Compiled c = painting(LOBBY, NOTE, board("        canvas.text(state);\n"));
+        assertTrue(c.ok(), c.toString());
+        String src = c.generated("app/LobbyWiring.java");
+        assertTrue(src.contains("        example.kiosk.Screens.mailbox(host, \"app.Board#shown\", app.Note.TOPIC,"
+                + " board::shown, 64);\n"
+                + "        example.kiosk.Screens.paint(host, canvas -> app.Board.paint(board.state, canvas));\n"), src);
+    }
+
+    @Test
+    void aPaintersBodyIsReadByTheProfilesFrameRules() {
+        Compiled c = painting(LOBBY, NOTE, board("        canvas.text(\"at \" + state + \"!\");\n"
+                + "        canvas.text(new StringBuilder().toString());\n"
+                + "        java.util.logging.Logger.getGlobal().info(state);\n"
+                + "        canvas.fill((int) System.nanoTime());\n"
+                + "        canvas.text(String.format(\"%s\", state));\n"));
+        assertFalse(c.ok(), c.toString());
+        List<String> errors = errors(c);
+        assertEquals(6, errors.size(), c.toString());
+        assertTrue(errors.stream().anyMatch(e -> e.startsWith("@Paint Board.paint builds a string, which allocates in"
+                + " every frame")), c.toString());
+        assertTrue(errors.stream().anyMatch(e -> e.contains("allocates in every frame")
+                && e.contains("build it in the view's @Subscribe method")), c.toString());
+        // Logger.getGlobal and Logger.info: both a logger's.
+        assertTrue(errors.stream().anyMatch(e -> e.contains("calls Logger.info, a logger's, and a body run in every frame logs nothing")),
+                c.toString());
+        assertTrue(errors.stream().anyMatch(e -> e.contains("calls System.nanoTime. A painter is handed its time")),
+                c.toString());
+        assertTrue(errors.stream().anyMatch(e -> e.contains("calls String.format with varargs")), c.toString());
+    }
+
+    @Test
+    void aConstantStringAndAPlainCallAreNotRefused() {
+        Compiled c = painting(LOBBY, NOTE, board("        canvas.text(\"a\" + \"b\");\n"
+                + "        canvas.fill(state.length());\n"));
+        assertTrue(c.ok(), c.toString());
+    }
+
+    @Test
+    void aPainterOffAViewIsTheChecksErrorAndNothingIsRegistered() {
+        Compiled c = painting(LOBBY, IMPORTS + "public final class Loose {\n"
+                + "    @example.kiosk.Paint public static void paint(String s, example.kiosk.Canvas c) {}\n}\n");
+        assertFalse(c.ok(), c.toString());
+        assertEquals(List.of("@Paint Loose.paint is not on a @View: a painter draws a view's state"), errors(c));
+    }
+
+    @Test
+    void theKiosksAnnotationUnderAnotherProfileIsAnError() {
+        Compiled c = Compilation.of(KioskProfile.with(IMPORTS + "@VexelRuntime(name = \"tool\")\npublic final class Tool {}\n",
+                IMPORTS + "@Component\npublic final class Part {\n    public Part() {}\n"
+                        + "    @example.kiosk.Paint public static void paint(String s, example.kiosk.Canvas c) {}\n}\n"))
+                .processors(new RuntimeProcessor(new PaintingKiosk())).in(out).run();
+        assertFalse(c.ok(), c.toString());
+        assertEquals(1, c.errors().size(), c.toString());
+        assertTrue(errors(c).get(0).startsWith("@Paint belongs to the profile of @Kiosk, and this compilation runs"
+                + " @VexelRuntime's"), c.toString());
     }
 }

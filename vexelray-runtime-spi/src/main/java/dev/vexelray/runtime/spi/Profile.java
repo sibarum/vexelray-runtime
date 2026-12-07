@@ -94,9 +94,19 @@ public interface Profile {
      * What this profile adds to the wiring besides the program (framework migration plan D3): a fact about the plan
      * that only it has a word for, such as the GUI's {@code icon()}, {@code startsHidden()} or {@code closeHearers()}.
      * It reads the plan, the entry's own members ({@link Entry#members()}, D4), and anything its {@link #checks()} read
-     * in the same compilation, such as the GUI's draws (D8). A name the wiring already has is a compile error.
+     * in the same compilation. A name the wiring already has is a compile error.
      */
     default List<Generator.Member> members(Plan plan, Entry entry) {
+        return List.of();
+    }
+
+    /**
+     * What this profile adds to a part's construction (framework migration plan D8): a statement written after the
+     * runtime's own for that part, such as the GUI's draw registration, which needs the view built. It reads what
+     * {@link #members} does, its {@link #checks()}' findings most of all, since a draw is a method the model has no word
+     * for. A statement after a part the wiring does not build is a compile error.
+     */
+    default List<Generator.After> after(Plan plan, Entry entry) {
         return List.of();
     }
 
@@ -110,7 +120,7 @@ public interface Profile {
             methods.put(phase, phaseMethod(phase));
         }
         return new Generator.Target(wiringClass, runtimeName, wiringBase(), hostType(), methods, views().drainer(),
-                List.of());
+                List.of(), List.of());
     }
 
     /** This profile's facts as the model reads them. */

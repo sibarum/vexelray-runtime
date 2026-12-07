@@ -91,6 +91,11 @@ public final class Profiles {
         return byEntry.keySet();
     }
 
+    /** Every profile on the path, the headless one first. */
+    public java.util.Collection<Profile> all() {
+        return byEntry.values();
+    }
+
     /**
      * Which profile a compilation runs, given the canonical names of the entry annotations it uses.
      *
