@@ -29,6 +29,7 @@ public final class HeadlessHost extends Host {
     private final CountDownLatch closed = new CountDownLatch(1);
     private Thread stopping;
     private volatile Settings settings;
+    private volatile List<String> arguments = List.of();
 
     HeadlessHost(Launch launch, RuntimeInfo info, List<Lifecycle.Stage> extra, IntConsumer halter) {
         super(launch, info, halter);
@@ -45,6 +46,18 @@ public final class HeadlessHost extends Host {
 
     void settings(Settings settings) {
         this.settings = settings;
+    }
+
+    void arguments(List<String> arguments) {
+        this.arguments = List.copyOf(arguments);
+    }
+
+    /**
+     * How this process was started, to start it again with some settings changed (migration plan D17): a shard
+     * restarted with a new setting, say. {@link Relaunch#start} makes the new process wait for this one to exit.
+     */
+    public Relaunch relaunch() {
+        return Relaunch.current(arguments);
     }
 
     /** A setting from the user's settings file, once it is open. */

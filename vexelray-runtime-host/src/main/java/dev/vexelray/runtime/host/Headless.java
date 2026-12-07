@@ -14,8 +14,14 @@ import dev.vexelray.runtime.core.Wiring;
 import dev.vexelray.runtime.home.AppHome;
 import dev.vexelray.runtime.home.Settings;
 import sibarum.probe.Log;
+import sibarum.probe.LogConfig;
+import sibarum.probe.Logging;
+import sibarum.probe.Mode;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -242,6 +248,9 @@ public final class Headless {
             // First thing after the flags are known, as VexelApplication does: the mode and the level come from them,
             // and the probe decides once, at class load (Logs). An in-JVM child logs where its parent does.
             Logs.start(info, launch, standardError);
+            // A restart waits for the process it replaces before opening anything: the settings that process saves on
+            // the way out are this one's to read (Relaunch, migration plan D17).
+            Relaunch.awaitPredecessor(launch);
             // Before anything else from the stack runs: a part installed over the one this was built against fails
             // only when the code that differs first runs, so its cause is said here (StackCheck). An in-JVM child
             // shares its parent's class path, which its parent has checked.
@@ -252,10 +261,12 @@ public final class Headless {
             }
             Faults.install(info);
         }
+        UncleanExits exits = spawned ? UncleanExits.NONE : unclean(info, build);
         List<Lifecycle.Stage> all = new ArrayList<>();
         extra.values().forEach(all::addAll);
         HeadlessHost host = new HeadlessHost(launch, info, all, halter);
         host.settings(settings(info));
+        host.arguments(List.of(args));
         if (spawned) {
             return run(host, wiring, info, null);
         }
@@ -270,9 +281,15 @@ public final class Headless {
                     Thread.currentThread().interrupt();
                 }
             }
+            // A stop the person asked for is a close: Ctrl+C and SIGTERM run this hook, a halt and a kill do not.
+            if (host.closed()) {
+                exits.closed();
+            }
         }, "vexel-signal");
         Runtime.getRuntime().addShutdownHook(hook);
-        return run(host, wiring, info, hook);
+        int status = run(host, wiring, info, hook);
+        exits.closed();   // not reached when the wiring threw: a run stopped by an exception did not close
+        return status;
     }
 
     /**
@@ -295,6 +312,56 @@ public final class Headless {
             }
         }
         return home.settings();
+    }
+
+    /**
+     * The property that overrides whether a bug report is written for an earlier run that did not close, as the GUI's
+     * prompt reads it: {@code write} (or the GUI's {@code ask}) always, {@code log} never, and then no marker is kept.
+     */
+    public static final String BUG_REPORT = "vexelray.bugReport";
+
+    /**
+     * This run's marker, and a bug report for the earlier runs that left one (migration plan D17): a headless runtime
+     * has nobody to ask, so the report the GUI offers to save is written beside the log, and the log says where. Not in
+     * an automation or test run, whose harness ends it by killing it, and which would take that for a crash.
+     */
+    private static UncleanExits unclean(RuntimeInfo info, BuildInfo build) {
+        LogConfig config = Logging.config();
+        if (!writesReport(config.mode(), System.getProperty(BUG_REPORT))) {
+            return UncleanExits.NONE;
+        }
+        UncleanExits exits = UncleanExits.begin(config);
+        if (exits.ended().isEmpty()) {
+            return exits;
+        }
+        for (UncleanExits.Ended e : exits.ended()) {
+            LOG.warn("an earlier run, process {} started {}, did not close: it crashed, was halted or was killed; its"
+                    + " records are earlier in {}", e.pid(), e.started(), config.logFile());
+        }
+        Path out = config.dir().resolve(BugReport.fileName(info.name(), Instant.now()));
+        try {
+            List<Path> logs = BugReport.logs(config.logFile());
+            List<String> names = logs.stream().map(p -> p.getFileName().toString()).toList();
+            String issues = build.issues().getOrDefault(build.group() + ":" + build.artifact(), "");
+            BugReport.write(out, BugReport.readme(info.name(), issues, names),
+                    BugReport.system(version(build), BugReport.machine(config.mode().name()), exits.ended()), logs,
+                    BugReport.Scrub.current());
+            LOG.warn("a bug report for it is in {}", out);
+        } catch (IOException | RuntimeException e) {
+            Diagnostics.dropped("Headless.unclean", "the bug report for an earlier run", e.toString());
+        }
+        return exits;
+    }
+
+    /** Whether a run in {@code mode} writes a report, with {@code property} as {@link #BUG_REPORT} says, or null. */
+    static boolean writesReport(Mode mode, String property) {
+        if ("write".equalsIgnoreCase(property) || "ask".equalsIgnoreCase(property)) {
+            return true;
+        }
+        if ("log".equalsIgnoreCase(property)) {
+            return false;
+        }
+        return mode != Mode.AUTOMATION && mode != Mode.TEST;
     }
 
     /** What {@link #VERSION} prints: the build in one line, then each part of its stack, indented. */

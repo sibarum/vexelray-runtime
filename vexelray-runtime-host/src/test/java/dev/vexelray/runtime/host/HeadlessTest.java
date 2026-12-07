@@ -24,6 +24,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -342,5 +343,63 @@ final class HeadlessTest {
         assertEquals(0, exit.get(10, TimeUnit.SECONDS));
         main.join();
         return wiring.said;
+    }
+
+    /**
+     * Migration plan D17: a run that did not close leaves its marker, and the next start, with nobody to ask, writes the
+     * bug report beside the log; this run's own marker goes when it closes.
+     */
+    @Test
+    void anEarlierRunThatDidNotCloseGetsABugReportBesideTheLog() throws Exception {
+        Path dir = Path.of("target", "bug-report-test").toAbsolutePath();
+        Files.createDirectories(dir);
+        try (var old = Files.list(dir)) {
+            for (Path p : old.toList()) {
+                Files.delete(p);
+            }
+        }
+        Path gone = dir.resolve("reporter-running-999999999.marker");
+        Files.writeString(gone, "1700000000000");
+        sibarum.probe.LogConfig before = sibarum.probe.Logging.config();
+        System.setProperty("log.dir", dir.toString());
+        System.setProperty("log.file", "info");
+        System.setProperty(Headless.BUG_REPORT, "write");
+        try {
+            Wiring wiring = new Wiring() {
+                @Override
+                public RuntimeInfo info() {
+                    return new RuntimeInfo("reporter");
+                }
+
+                @Override
+                public void run(Host host) {
+                    host.lifecycle().on("started", "app.Stopper", ((HeadlessHost) host)::stop);
+                }
+            };
+            assertEquals(0, Headless.host().halter(s -> { }).launch(wiring, new String[0]));
+        } finally {
+            System.clearProperty("log.dir");
+            System.clearProperty("log.file");
+            System.clearProperty(Headless.BUG_REPORT);
+            sibarum.probe.Logging.configure(before);
+        }
+        assertTrue(Files.notExists(gone), "claimed");
+        List<String> left;
+        try (var files = Files.list(dir)) {
+            left = files.map(p -> p.getFileName().toString()).sorted().toList();
+        }
+        assertTrue(left.stream().anyMatch(f -> f.startsWith("reporter-bug-report-") && f.endsWith(".zip")),
+                left.toString());
+        assertTrue(left.stream().noneMatch(f -> f.endsWith(".marker")), "this run closed: " + left);
+    }
+
+    @Test
+    void aBugReportIsWrittenOutsideAnAutomationOrTestRunUnlessThePropertySays() {
+        assertTrue(Headless.writesReport(sibarum.probe.Mode.DEV, null));
+        assertTrue(Headless.writesReport(sibarum.probe.Mode.PACKAGED, null));
+        assertFalse(Headless.writesReport(sibarum.probe.Mode.TEST, null));
+        assertFalse(Headless.writesReport(sibarum.probe.Mode.AUTOMATION, null));
+        assertTrue(Headless.writesReport(sibarum.probe.Mode.TEST, "write"));
+        assertFalse(Headless.writesReport(sibarum.probe.Mode.DEV, "log"));
     }
 }
