@@ -155,4 +155,39 @@ final class GreeterTest {
             assertFalse(greeter.lines().stream().anyMatch(l -> l.startsWith("banner")), greeter.lines().toString());
         }
     }
+
+    /**
+     * Framework migration plan M1's operational half, on the JVM: the greeter's home redirected to {@code dir}, it reads
+     * its greeting from its settings file (D14), logs to its file there (D13), writes a bug report for an earlier run
+     * that left its marker (D17), and on a signal takes its own marker away, since it closed. Replay (D15) is
+     * {@code ReplayTest}'s until the automation socket can ask for one (MQ5).
+     */
+    @Test
+    void theGreeterReadsItsSettingsFileLogsToItsFileAndReportsARunThatDidNotClose() throws Exception {
+        Path home = dir.resolve(".greeter");
+        Files.createDirectories(home.resolve("logs"));
+        Files.writeString(home.resolve("settings.properties"), "greeter.greeting=stored\n");
+        Path gone = home.resolve("logs").resolve("greeter-running-999999999.marker");
+        Files.writeString(gone, "1700000000000");
+        List<String> command = java("--greeter.journal=" + dir.resolve("home.journal"));
+        command.addAll(1, List.of("-Dgreeter.home=" + home, "-Dlog.file=info", "-Dvexelray.bugReport=write"));
+        try (Running greeter = new Running(command)) {
+            assertTrue(greeter.await("tally 1", 30), "no tally; it printed:\n" + greeter.lines());
+            assertTrue(greeter.lines().contains("banner STORED"), "the greeting from the settings file: "
+                    + greeter.lines());
+            int status = greeter.interrupt(30);
+            assertTrue(status == 130 || status == 143, "ended by its signal: " + status);
+        }
+        Path logs = home.resolve("logs");
+        String log = Files.readString(logs.resolve("greeter.log"));
+        assertTrue(log.contains("greeter starting"), log);
+        assertTrue(log.contains("did not close"), log);
+        List<String> left;
+        try (var files = Files.list(logs)) {
+            left = files.map(p -> p.getFileName().toString()).sorted().toList();
+        }
+        assertTrue(left.stream().anyMatch(f -> f.startsWith("greeter-bug-report-") && f.endsWith(".zip")),
+                left.toString());
+        assertTrue(left.stream().noneMatch(f -> f.endsWith(".marker")), "claimed, and its own taken away: " + left);
+    }
 }
