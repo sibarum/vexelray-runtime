@@ -7,6 +7,13 @@ from the commit named, port anything fixed in the framework since, and treat eac
 **Source commit:** `vexelray-framework` `3aded73` (`develop`, 2026-11-17), read with `git show`, so the framework's
 uncommitted work at the time is not in these copies.
 
+**Diffed forward to `5bbb48e`** (2026-12-06, the framework migration's M0): every copied source compared with
+`vexelray-framework` at that commit. One fix ported: `Timer`'s *a closed timer drops what it is asked* (`65fb61e`),
+with its test, so `Timer` and `TimerTest` now name `65fb61e` as their source. Not ported, each for its reason: the
+processor's `Declarations` exempting the framework's own starter from `returnsAnInterface` (`918b92b`), a rule the
+runtime does not have (ruled out 2026-11-29); `@VexelApp(startsHidden)` with `Window`, `VexelApplication` and `Wiring.startsHidden()`
+(`31cb143`), which are the GUI's; `BuildInfo`, `StackCheck` and `BuildBill`, unchanged since `aa8f0e1`.
+
 ## Rewrites applied to every copy
 
 These are mechanical and are not repeated per file:
@@ -40,7 +47,7 @@ These are mechanical and are not repeated per file:
 
 | File | Source | Departs |
 |---|---|---|
-| `Timer`, `Disposer`, `Stalled`, `MainThreadBeat`, `WakeSource` | `-core` | Repackaged only. |
+| `Timer`, `Disposer`, `Stalled`, `MainThreadBeat`, `WakeSource` | `-core` | Repackaged only. `Timer` and its test from `65fb61e` (diffed forward, 2026-12-06). |
 | `Watchdog` | `-core` | `watch(stalls, shortest)`: more to watch than the lanes, each by its own timeouts (a runtime's daemons, plan Q20); `heartbeat(every)`, a line in the log saying it is looking and what is stalled. |
 | `Lanes` | `-core` | `jobs(String lane)` added: a named job lane is a bounded pool of its own (cores threads, idle threads let go), its group under the job lane's, closed with the rest. |
 | `Ask`, `Answer` | `-core` | Links to `CloseRequested` became `{@code}` (Q5). |
