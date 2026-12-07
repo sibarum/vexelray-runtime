@@ -44,7 +44,7 @@ import java.util.Properties;
  * A build without the plugin, or a native image that did not keep these resources, has nothing to compare and says
  * nothing.
  */
-final class StackCheck {
+public final class StackCheck {
 
     private static final Log LOG = Log.of("runtime.stack");
 
@@ -72,7 +72,7 @@ final class StackCheck {
      *
      * @return the error, when the start should stop on it; empty otherwise
      */
-    static String report(BuildInfo build, ClassLoader loader) {
+    public static String report(BuildInfo build, ClassLoader loader) {
         try {
             List<Mismatch> found = find(build, loader);
             List<Mismatch> own = own(build, found);

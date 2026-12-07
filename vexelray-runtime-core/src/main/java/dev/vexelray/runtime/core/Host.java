@@ -378,6 +378,9 @@ public class Host implements AutoCloseable {
                 logic.record(recording);
             }
             logic.keepBoundsWith(timer);
+            if (logicWake != null) {
+                logic.onWake(logicWake);
+            }
             disposer.register(logic);
             if (started) {
                 logic.start();
@@ -441,9 +444,28 @@ public class Host implements AutoCloseable {
         return logic != null && logic.runOnMain();
     }
 
-    /** Ask to be told when a tick is wanted on the main thread ({@code --logic=main}): a host's loop wakes on it. */
-    protected void onLogicWake(Runnable wake) {
-        logic().onWake(wake);
+    /** What {@link #onLogicWake} asked for, connected to the logic lane when it is made; null for nothing. */
+    private volatile Runnable logicWake;
+
+    /**
+     * Ask to be told when a delivery is owed: on the logic's own thread a tick that delivered, on the main thread
+     * ({@code --logic=main}) a tick wanted. A host's loop wakes on it. Connected when the logic lane is made, so a runtime
+     * with no component makes no lane by asking.
+     */
+    protected synchronized void onLogicWake(Runnable wake) {
+        this.logicWake = wake;
+        if (logic != null) {
+            logic.onWake(wake);
+        }
+    }
+
+    /**
+     * Interrupt every thread of the lane {@code lane} names, as a liveness policy asks when a delivery there has stalled,
+     * and say whether there was any. {@code Component.DEFAULT_LANE} is the logic lane's own share: a component that names
+     * no lane runs there, so either name reaches it.
+     */
+    public boolean interruptLane(String lane) {
+        return lanes.interruptLane(Component.DEFAULT_LANE.equals(lane) ? Logic.LANE : lane);
     }
 
     // ---- settings ---------------------------------------------------------------------------------------

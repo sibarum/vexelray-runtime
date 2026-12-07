@@ -65,7 +65,7 @@ import java.util.concurrent.locks.LockSupport;
 public final class Logic implements WakeSource, AutoCloseable {
 
     /** The lane's name: on its thread, in the watchdog's report, and in a trace. */
-    static final String LANE = "logic";
+    public static final String LANE = "logic";
 
     /**
      * How long one tick may run before it stops between rounds and lets the frame loop see what it has done. A chain
