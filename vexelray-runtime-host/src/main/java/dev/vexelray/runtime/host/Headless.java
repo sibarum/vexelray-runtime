@@ -268,6 +268,7 @@ public final class Headless {
         HeadlessHost host = new HeadlessHost(launch, info, all, halter);
         host.settings(settings(info));
         host.arguments(List.of(args));
+        host.again(wiring.again());
         if (spawned) {
             return run(host, wiring, info, null);
         }

@@ -2,6 +2,7 @@ package dev.vexelray.runtime.host;
 
 import dev.vexelray.runtime.api.Stability;
 import dev.vexelray.runtime.core.Host;
+import dev.vexelray.runtime.core.Lanes;
 import dev.vexelray.runtime.core.Launch;
 import dev.vexelray.runtime.core.Lifecycle;
 import dev.vexelray.runtime.core.RuntimeInfo;
@@ -58,6 +59,21 @@ public final class HeadlessHost extends Host {
      */
     public Relaunch relaunch() {
         return Relaunch.current(arguments);
+    }
+
+    /** A replay's host (migration plan D15): the same launch, settings file and stages, and nothing started. */
+    private HeadlessHost(HeadlessHost of) {
+        super(of.launch(), of.info(), new Lanes(), true, null);
+        this.extra = of.extra;
+        for (Lifecycle.Stage s : extra) {
+            lifecycle().declare(s);
+        }
+        this.settings = of.settings;
+    }
+
+    @Override
+    protected Host replayHost() {
+        return new HeadlessHost(this);
     }
 
     /** A setting from the user's settings file, once it is open. */

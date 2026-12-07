@@ -73,6 +73,10 @@ public class Host implements AutoCloseable {
     private Logic logic;
     /** Whether this host is a replay's: no jobs, no sources, a silent timer. */
     private final boolean replaying;
+    /** What the logic lane takes in and sends, from launch, in a run launched {@code --replayable}; else null. */
+    private final InputRecording recording;
+    /** A fresh wiring of this runtime, for a replay to build its parts from; null when it has none. */
+    private volatile Wiring again;
     private boolean started;
     private boolean closed;
     private final List<Lifecycle.Failed> closeFailures = new ArrayList<>();
@@ -98,6 +102,7 @@ public class Host implements AutoCloseable {
         this.lanes = lanes;
         this.replaying = replaying;
         this.timer = replaying ? Timer.silent(bus) : new Timer(bus);
+        this.recording = !replaying && replayable(launch) ? new InputRecording(keepsValues(launch)) : null;
         this.watchdog = halter == null ? new Watchdog(lanes, bus) : new Watchdog(lanes, bus, halter);
         this.logicOnMain = logicOnMain(launch);
         this.lifecycle = new Lifecycle(Daemons.STOP_BOUND, bus);
@@ -112,6 +117,11 @@ public class Host implements AutoCloseable {
         // First registration, so it is the last thing closed: the backstop for the rest of the teardown (Shell's order).
         disposer.register(watchdog);
         disposer.register(lanes);
+        if (recording != null) {
+            // On a thread of the lanes, closed before them.
+            recording.start(lanes);
+            disposer.register(recording);
+        }
         disposer.beforeClose(timer::close);
     }
 
@@ -267,10 +277,106 @@ public class Host implements AutoCloseable {
         return replaying;
     }
 
+    // ---- replay (migration plan D15) --------------------------------------------------------------------
+
+    /** The launch setting that keeps what the logic takes in, so the run can be replayed ({@link Replay}). */
+    public static final String REPLAYABLE = "replayable";
+
+    /** What a recording keeps of each send besides its fingerprint: the send itself, with {@code --replayable=values}. */
+    public static final String VALUES = "values";
+
+    /** The lane a replay runs on: its thread, {@code vexel-component-replay}, writes the replay's rows, not the run's. */
+    public static final String REPLAY_LANE = "replay";
+
+    /**
+     * Whether this launch keeps a recording: {@code --replayable}, or {@code VEXELRAY_REPLAYABLE} in the environment
+     * when the launch does not say, as a tool that launches the runtime asks for it.
+     */
+    public static boolean replayable(Launch launch) {
+        String asked = replayableAsked(launch);
+        return !asked.isEmpty() && !asked.equals("false") && !asked.equals("0");
+    }
+
+    /** Whether this launch keeps each send too, so a replay can say what the run sent where it differs. */
+    public static boolean keepsValues(Launch launch) {
+        return replayableAsked(launch).equals(VALUES);
+    }
+
+    private static String replayableAsked(Launch launch) {
+        String asked = launch.override(REPLAYABLE);
+        if (asked == null) {
+            asked = System.getenv("VEXELRAY_REPLAYABLE");
+        }
+        return asked == null ? "" : asked.trim();
+    }
+
+    /** What the logic lane has taken in and sent, or null in a run not launched {@code --replayable}. */
+    InputRecording recording() {
+        return recording;
+    }
+
+    /** A fresh wiring of this runtime ({@link Wiring#again}), for a replay to build its parts from; null for none. */
+    public void again(Wiring again) {
+        this.again = again;
+    }
+
+    /** A fresh wiring of this runtime, or null. */
+    Wiring again() {
+        return again;
+    }
+
+    /** The logic lane's inboxes, in the order the tick delivers them; empty when there is no logic lane. */
+    List<String> logicInboxes() {
+        return logic == null ? List.of() : logic.names();
+    }
+
+    /** The logic lane's tick, for a replay to run. */
+    sibarum.atchung.Tick logicTick() {
+        return logic().tick();
+    }
+
+    /**
+     * A host for replaying this one's recording: the same launch and settings, a bus of its own, a silent timer, no jobs
+     * or sources, and nothing started. A host with a store of its own overrides this to hand the replay the same one.
+     */
+    protected Host replayHost() {
+        return new Host(launch, info, new Lanes(), true, null);
+    }
+
+    /**
+     * Build {@code again}'s parts on {@code replay}, as this host's phases built them: {@code config} and {@code run}
+     * here. A host whose components are built in other phases (the GUI's {@code CONFIG} and {@code MODEL}) overrides it.
+     */
+    protected void rebuild(Wiring again, Host replay) {
+        again.config(replay);
+        again.run(replay);
+    }
+
+    /**
+     * Run what the logic has taken in so far again, on a fresh set of this runtime's components, and say which sends
+     * differ ({@link Replay}): {@code ok replay ticks=.. sends=.. differ=..} and the differences, or
+     * {@code err replay: ...}. Any thread but the logic's; the replay runs on a thread of its own, so that the rows its
+     * components write are told from the run's by their thread, and this one waits for it.
+     */
+    public String replay() {
+        String[] answer = {"err replay: it ended without an answer"};
+        Thread replaying = lanes.thread(REPLAY_LANE, () -> answer[0] = Replay.run(this));
+        try {
+            replaying.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "err replay: interrupted while it ran";
+        }
+        return answer[0];
+    }
+
     /** The logic lane, made the first time a component asks for anything on it. */
     private Logic logic() {
         if (logic == null) {
             logic = new Logic(bus, lanes, logicOnMain);
+            if (recording != null) {
+                logic.record(recording);
+            }
             logic.keepBoundsWith(timer);
             disposer.register(logic);
             if (started) {
