@@ -1,7 +1,8 @@
 # `vexelray-runtime`: the runtime model, clean slate
 
 Status: **R0 to R5 built** (R0 and R1 closed 2026-11-30, `Report` aside by design; R2 ruled 2026-11-28; R5
-2026-11-30), **R6a planned** as the knowledge engine's slice R; §4.0 has the detail. The author chose the repository
+2026-11-30), **R6a built** as the knowledge engine's slice R (2026-12-06; R6b waits for the engine's M8); §4.0 has
+the detail. The author chose the repository
 name and ruled on `@Daemon` and the runtime model, and chose a clean-slate design over an in-place extraction, on
 2026-11-17. In `vexelray-framework`, only R0's additive entries changed: the runtime in `vexelray-bom` and in
 `bootstrap.sh`; no consumer's build changed.
@@ -354,6 +355,12 @@ explicit code at startup (a generated or hand-written registry)"* is `All<IndexP
 the registry is generated, not hand-written. The engine needs no profile of its own unless it wants roots the
 headless host doesn't have, and none is in sight.
 
+*As built in R6a (2026-12-06):* the shard replica's daemons are the engine's steps, one daemon each (sequencer,
+flusher, compactor, builder, vectors) sharing one `Shard`, plus one that reports its status. They are not a split of
+storage and transactions by messages: that is the engine's M8. A provider opens and replays the shard, and the
+runtime closes it after the daemons, so *started* and *stopping* hooks carry no storage work. A server runtime spawns
+the replica, and no profile of the engine's own was needed (R6, *R6a as built*).
+
 ### 2.8 How runtime instances extend the model
 
 A windowed application, a headless server, a CLI tool that runs once and exits, a test harness and an embedded
@@ -686,7 +693,7 @@ exists, against the milestones below:
 | **R3** | The profile SPI (§2.2, plus `stages()` and `hostType()`), the built-in headless profile, the loader's selection rule (§2.1), the headless profile's table test, the `-host` module. **2026-11-21:** `-model` (§2.10): the model as data, `Graph`'s and `Channels`' rules ported onto it, the portability rules (§2.5), hooks (§2.9), the binding rules (bindings plan §4.1), and the construction plan (`Generator`'s decision half), each refusal shown on a hand-built model (`ModelTest`, 32); `Check` split, with `Profile.rules()` over the model; a table test holding the model's type names against the runtime. **Later on 2026-11-21:** the generator (`Generator`, `GeneratorTest`), and a sample built through a hand-written model whose wiring is held to a golden file, compiled with `-Xlint:all -Werror`, and run on a real `Host` (`-host`'s `GeneratedWiringTest`: a daemon with hooks, a component, a job, `All<T>`, a setting, a session-only recipe, a closeable) . **2026-11-23:** the annotation processor (`RuntimeProcessor`, `Reader`): the sample, annotated, is compiled by `-host`'s build with the processor and generates the same golden wiring as the hand-built model, which then runs; each refusal is shown at its Java element (`RuntimeProcessorTest`, 14); static `@Provides`, named job lanes, `@Daemon(name)`; Q16's spellings drafted as `@Local`, `@Deadline`, `@IdempotencyKey` . **Later on 2026-11-23:** destinations (at start, or a connection per key, reading too when also a `@Source`), a source's `run(request, closer)` and `stop`, `Absences` for a recipe answering null; `-testing` (`Compilation`, `Golden`, `ProfileTableTest`, `Models`), which the processor's, the sample's and the headless table tests now use; `-acceptance`'s greeter, compiled by the processor, run as a JVM program and, with `-Pnative`, as a 15 MB native binary built in 21 s with no reachability config, both by test. **2026-11-29:** bindings B2 built and closed (bindings plan §7.3, §7.4): generation, `@Derive` purity, BQ6's identity opt-in, BQ3's diamond note, and the greeter binding across three parts, JVM and native | Nothing: stamping is R0's, done 2026-11-30 |
 | **R4** | `Daemons` (threads, mailboxes in arrival order on atchung's ordered pump, senders, hooks on the daemon's thread, supersession by a newer state message for the key, by a declared stop or by the close, a main-thread daemon, ordered bounded close), named job lanes (`Lanes.jobs(lane)`, `Jobs` overloads), `Lifecycle` (§2.9). **2026-11-23:** Q20's pacing (`Pacing`: the frame gap with its two parks, a batch limit on atchung's new `Pump.drain(max)`, back to back as the opt-out), shown by `DaemonPacingTest` (a lone message at once, a storm a batch a frame, a batch limit in order, a ping-pong paced to the frame and spinning without it); the watchdog's per-daemon timeouts (`stall`, `busy`) and its heartbeat; `@Daemon(frame, batch, stall, busy)`, read by the processor and written into the daemon's declaration; the model refuses a misspelt pace and an unbounded mailbox on a daemon, and reports each loop of topics between daemons, refusing one that nothing paces; `-acceptance`'s greeter grows a journal daemon (a file opened while starting, flushed while stopping) and a listener on a loopback socket built from the journal's own file, and its tests check, on the JVM and as a native binary with empty reachability config, that it starts its daemons, answers on its socket, logs the watchdog's heartbeat, and on Ctrl+C (SIGTERM elsewhere) runs the stopping hooks in reverse order and exits 130 **2026-11-30:** the static analysis past loops (Q20's item 5): a loop's note names what each turn writes, the states its daemons own, derive or send, and by whom; a state written from two threads is found, refused when unkeyed (it holds whichever thread got there last, the binding rules' "never a race" for every state) and a note when keyed (each writer may keep to its own keys). Components on one lane, and parts in modes that never meet, do not race; two bound owners stay the binding rules' to refuse. `ModelTest` (4 more), `RuntimeProcessorTest` (at the second writer) | The SIGTERM run on Linux, which the tests do but this machine cannot. *Deferred* (the author, 2026-11-30): the shared frame clock and staggered frames (Q20's item 1), until a runtime needs one; each daemon has its own clock |
 | **R5** | **2026-11-29:** Q12–Q14 ruled (§5.1). R5a by hand: `-link` (`Link`, `Child`, `LinkState`, `ChildExited`), an in-JVM child over the in-VM, `uds` or `tcp` transport, its start in the parent's `started`, its close first in the parent's, `required`; `Host.stop(status)`, `Host.closing`, `Daemons.settle`, `Headless.spawned()`; `LinkTest` (8), the guard seeing the wire in `-link` only (R5a, under R5 below) Q7 ruled D (§5.2). The processor's half: `@Spawn`, `@Local` on a topic, `@Surface` on every generated wiring, `Model.spawns`, `Network.links`, the generated `Link.child` call; `LinkModelTest` (9), `SpawnTest` (4, compiled and run) R5b: `--runtime` dispatch (`Wiring.runtime`, `Headless`), the child process (`in = CHILD_PROCESS`, `ChildReady`, `CloseChild`, closing by itself on a lost link), `restarts`; `ProcessTest` (6), `SpawnTest` run as processes; a native parent and child (`-acceptance-spawn`, `SpawnerNativeTest`) and a child's settings from its parent's command line (`Wiring.settingKeys`) and the placement as a setting (`spawn.<name>.in`) and the outbox (`Outbox`) and the link under loss (`LossTest`, after a fix in elektro-Q's `ReliableTransport`) and the two-runtime harness (`Runtimes`, in `-link`); the child's half of Q7 (`@VexelRuntime(spawned = true)`, `fromParent`, `toParent`). **2026-12-05:** Q22, a counted spawn (`@Spawn(count)`, `spawn.<name>.count`, instances `<name>-<i>` with their own settings by placeholder, a state carried up keyed; §5.4, *Built*) | Ends outside parts stay the hand-written `Link` API's |
-| **R6** | **2026-11-30:** split in two and R6a planned as the engine's slice R, its decisions ruled (R6, below) | R6a's build, after the engine's slice 3; R6b with the engine's M8 |
+| **R6** | **2026-11-30:** split in two and R6a planned as the engine's slice R, its decisions ruled (R6, below). **2026-12-06:** R6a built: the shard's steps on daemons, a server runtime spawning the shard-replica runtime in-JVM or as a child process, one native binary through a kill and three restarts, the engine's suites on daemons (R6, *R6a as built*) | R6b, with the engine's M8 |
 
 
 #### What building the model decided (2026-11-21), for ruling
@@ -1185,6 +1192,38 @@ check moves to where it can be decided:
 What slice R found the runtime lacks is in its §5: a long step needs `busy` set (nothing to build), a spawn count
 chosen at launch (Q22, below), and Q9's shape, which slice R is the first real use of.
 
+**R6a as built** (the engine's slice R, W0 to W5, 2026-12-04 to 2026-12-05; its plan's §10 has each step):
+
+- **The shard's steps on daemons.** Five, since the engine's slice 4 added a vector step: a daemon each, in the
+  engine's `knowledge-shard-runtime`, parked until a keyed `Wake` state for its step arrives, and woken again by itself
+  for the next frame while its step reports more work. Two also take a `Timer` tick. An idle shard calls no step,
+  counted by test. The shard is opened in a provider, so a failed recovery fails the start (status 70), and closed
+  after the daemons stop.
+- **Q20's pacing, measured.** The sequencer's frame is 100 µs. A lone commit's median is within 0.08 ms of the
+  engine's polling test driver, and a 16-thread storm runs at 92–120% of its throughput. At 1 ms, a commit cost
+  0.13–0.32 ms more and a storm lost up to a quarter. The engine's plan has the table. The opt-out to back to back was
+  not needed.
+- **Spawning, as R5 built it.** The server runtime spawns the shard-replica runtime with
+  `@Spawn(in = CHILD_PROCESS, over = UDS, restarts = 3)`, overridden by `spawn.shard.in=same`. Its `ShardStatus`
+  state crosses the link up, and its settings come down from the server's command line. The engine's acceptance
+  binary builds natively with empty reachability config. Its kill test kills the child three times mid-workload. Each
+  time the parent reports the link lost, restarts the child, and hears its status again. The child's output is
+  relayed `[shard]`-prefixed, and every acknowledged row survives.
+- **`Runtimes` as a test host.** The engine's slice 1–4 suites (104 tests) run a second time with each engine they
+  open hosted by a runtime launched through `Runtimes`. The suite's in-memory `FileIO` and settings are handed over
+  in the JVM.
+- **Found and fixed in the runtime and atchung on the way,** as the author ruled (fix it there, not around it):
+  - A state topic from a library was read as an edge, because a class file does not keep a topic's initializer.
+    Fixed with `@TopicKind` on the constant, which the runtime's own `LinkState` now carries too.
+  - A daemon's `@Subscribe(key = ...)` was generated to nothing. Fixed by `Pump.subscribe(..., keys)` in atchung, and
+    by `Daemons.mailbox` with keys.
+  - Q22's counted spawn was built (§5.4).
+- **Found in the engine, worth knowing here:** an annotation processor that claims `*` and returns `true` hides every
+  annotation from the runtime's and intrabuf's processors in the same compilation, with no error until a parent
+  misses its child's wiring. The engine's own processor did this. It now claims nothing.
+- **Not in R6a:** the three-node cluster (R6b); `knowledge-embedded` as an application's client (the engine's M7);
+  the diagnostics link (waits on the `vexelray-gui-automation` split).
+
 The knowledge engine is the runtime's first real user. It can start as early as R3 (headless, no daemons yet) if
 its own milestones want it, since nothing in the runtime depends on it.
 
@@ -1254,6 +1293,13 @@ the migration is designed against a finished API and not alongside one. What tha
 - **Q9: One logic, two hosts.** This plan says one entry per compilation. A multi-module application whose `-core`
   is shared by a windowed runtime and a headless one would compile `-core` with no entry, and each host module with
   its own. Confirm that is the intended shape.
+  *Evidence from the engine's slice R (2026-12-06), for ruling:* the shape held, used three times over. One library of
+  parts with no entry (`knowledge-shard-runtime`, its `ShardStarter`) is listed by three runtimes: the shard replica,
+  a test runtime and the acceptance workload's. Each entry had to be a module of its own: four in all, with the
+  server's and the acceptance server's. Server and shard replica began in one module and could not stay there, since
+  a child is compiled before its parent. A `@Default` recipe in the library, replaced by a runtime's own `@Provides`,
+  was what let one library serve production, tests and acceptance. Nothing found argues for more than one entry per
+  compilation.
 - **Q10: The headless runtime's entry. Closed** (the author, 2026-11-28): `@VexelRuntime` (§4.0, *R2's rulings*).
   The question was: It needs one (§2.4): something carries `name`, `formerNames` and
   `starters`, and is the handle a parent spawns. It can't be `@VexelApp` (the windowed runtime's) or `@Daemon`
