@@ -231,6 +231,27 @@ final class GeneratorTest {
         assertTrue(src.contains("(message, superseded) -> store.get(message), 64);"), src);
     }
 
+    /**
+     * Migration plan D10: each part hearing {@code Answer} is handed only the answers addressed to it, and the wiring
+     * lists those parts, so whoever shows an {@code Ask} knows which askers can hear the answer.
+     */
+    @Test
+    void eachHearerOfAnAnswerIsHandedItsOwnAndIsListed() {
+        Type answer = Type.of(ModelTest.CORE + "Answer");
+        String src = source(model().channel(Channel.edge(answer, ModelTest.CORE + "Answer.TOPIC"))
+                .value(Value.wire(answer, false, true))
+                .part(ModelTest.listening(EDITOR, List.of(Mailbox.of("answered", answer))))
+                .part(ModelTest.daemon(STORE, List.of(Mailbox.of("answered", answer))))
+                .build());
+        assertTrue(src.contains("editor::answered, 64, \"app.Editor\");"), src);
+        assertTrue(src.contains("(message, superseded) -> store.answered(message), 64, null, java.util.Set.of("
+                + "\"app.Store\"));"), src);
+        assertTrue(src.contains("    public java.util.List<String> answerHearers() {\n"
+                + "        return java.util.List.of(\"app.Editor\", \"app.Store\");\n    }\n"), src);
+        assertFalse(source(model().part(component(EDITOR)).build()).contains("answerHearers"),
+                "with no hearer, the base's empty list stands");
+    }
+
     /** Plan §2.9.1, A4: a component's hook for a stage that fires each time is a mailbox on its inbox; once, as before. */
     @Test
     void aComponentsHookForAStageThatFiresEachTimeIsWrittenOnItsInbox() {

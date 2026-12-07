@@ -78,6 +78,15 @@ public abstract class Wiring {
         return java.util.List.of(info().name());
     }
 
+    /**
+     * The parts that hear {@link Answer}, by canonical name. An {@link Ask}'s answer reaches only the part it names, so
+     * whoever shows the question can say, once, when a choice is offered by a part that will never hear the answer. A
+     * generated wiring lists them; by default, none.
+     */
+    public java.util.List<String> answerHearers() {
+        return java.util.List.of();
+    }
+
     /** A fresh wiring of the same runtime, for a replay or a spawn to build its parts again from; null for none. */
     public Wiring again() {
         return null;

@@ -45,6 +45,8 @@ public final class Generator {
     static final String ABSENCES = CORE + "Absences";
     static final String RUNTIME_INFO = CORE + "RuntimeInfo";
     static final String BUILD_INFO = CORE + "BuildInfo";
+    /** An answer to an {@code Ask}, addressed to the part that asked: each hearer is handed only its own. */
+    static final String ANSWER = CORE + "Answer";
     /** A {@code @Subscribe}'s capacity when it names none, as the annotation's default. */
     static final int CAPACITY = 64;
 
@@ -108,7 +110,7 @@ public final class Generator {
     // Taken by the class itself: a field named like a phase method's parameter or local would shadow it, and an accessor
     // named like one of Wiring's methods taking nothing would override it. A phase method only overloads an accessor.
     private final Set<String> names = new HashSet<>(List.of("INFO", "host", "mode", "info", "again", "topics",
-            "busGraph", "runtime", "runtimes", "settingKeys", "build"));
+            "busGraph", "runtime", "runtimes", "settingKeys", "build", "answerHearers"));
 
     private Generator(Model model, Plan plan, Target target) {
         this.model = model;
@@ -267,6 +269,7 @@ public final class Generator {
 
         src.append("\n    @Override\n    public ").append(target.wiringBase()).append(" again() {\n        return new ")
                 .append(target.simpleName()).append("();\n    }\n");
+        answerHearers(src);
         if (!model.spawns().isEmpty()) {
             links(src);
         }
@@ -303,6 +306,40 @@ public final class Generator {
             src.append("    }\n");
         }
         return src.append("}\n").toString();
+    }
+
+    /**
+     * {@code answerHearers()}: each part that hears {@code Answer}, by name, sorted. An {@code Ask} names its asker, and
+     * its answer reaches only the part of that name; these are the names something hears, so whoever shows the
+     * question can say when a choice is offered by a part that will never hear the answer. Written only when there is
+     * one, since the base answers none.
+     */
+    private void answerHearers(StringBuilder src) {
+        Set<String> hearers = new java.util.TreeSet<>();
+        for (Plan.Step s : plan.steps()) {
+            Part p = s.part();
+            for (Mailbox m : p instanceof Part.Job ? List.<Mailbox>of() : p.mailboxes()) {
+                if (m.payload().name().equals(ANSWER)) {
+                    hearers.add(p.type().name());
+                }
+            }
+            for (Plan.Arg a : s.args()) {
+                if (a instanceof Plan.Arg.OwnInbox inbox
+                        && inbox.hears().stream().anyMatch(c -> c.payload().name().equals(ANSWER))) {
+                    hearers.add(p.type().name());
+                }
+            }
+        }
+        if (hearers.isEmpty()) {
+            return;
+        }
+        src.append("\n    @Override\n    public java.util.List<String> answerHearers() {\n        return java.util.List.of(");
+        String sep = "";
+        for (String h : hearers) {
+            src.append(sep).append(literal(h));
+            sep = ", ";
+        }
+        src.append(");\n    }\n");
     }
 
     // --- links (clean-slate plan R5, Q7) ---------------------------------------------------------------------------
@@ -466,13 +503,15 @@ public final class Generator {
             String topic = model.channel(m.payload()).expression();
             int capacity = m.capacity() > 0 ? m.capacity() : CAPACITY;
             String mailbox = literal(name + "#" + m.method());
+            // The answers to its own questions and no other part's, by the address an Ask's answer carries.
+            List<String> heard = m.payload().name().equals(ANSWER) ? List.of(name) : m.keys();
             if (p instanceof Part.Daemon) {
                 // A key filter is the pump's, so a message with another key never wakes the daemon.
                 StringBuilder keys = new StringBuilder();
-                if (!m.keys().isEmpty()) {
+                if (!heard.isEmpty()) {
                     keys.append(", null, java.util.Set.of(");
                     String between = "";
-                    for (String k : m.keys()) {
+                    for (String k : heard) {
                         keys.append(between).append(literal(k));
                         between = ", ";
                     }
@@ -483,7 +522,7 @@ public final class Generator {
                         + capacity + keys + ");");
             } else {
                 StringBuilder keys = new StringBuilder();
-                for (String k : m.keys()) {
+                for (String k : heard) {
                     keys.append(", ").append(literal(k));
                 }
                 Part.Component c = (Part.Component) p;
