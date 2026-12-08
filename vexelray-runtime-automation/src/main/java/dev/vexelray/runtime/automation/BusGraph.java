@@ -71,8 +71,8 @@ public final class BusGraph {
         return "ok bus graph lines=" + l.size() + "\n" + String.join("\n", l);
     }
 
-    /** Forget the graph. For tests, which share one process. */
-    static void clear() {
+    /** Forget the graph. For tests, which share one process; public for a host's, whose verbs answer it. */
+    public static void clear() {
         lines = null;
     }
 

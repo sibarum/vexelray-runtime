@@ -39,8 +39,8 @@ public final class Replays {
         return r.get();
     }
 
-    /** Forget it. For tests, which share one process. */
-    static void clear() {
+    /** Forget it. For tests, which share one process; public for a host's, whose verbs answer it. */
+    public static void clear() {
         replay = null;
     }
 }

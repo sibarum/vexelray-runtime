@@ -121,7 +121,9 @@ final class GuardsTest {
 
     @Test
     void theHomeNamesNothingButTheJdk() {
-        List<String> v = violations(List.of(Settings.class), NOT_IN_HOME);
+        // But its @Stability marks: CLASS-retained, from an optional dependency, read by tools and never loaded (M4, D14).
+        List<String> v = violations(List.of(Settings.class), NOT_IN_HOME).stream()
+                .filter(s -> !s.contains("dev/vexelray/runtime/api/Stability")).toList();
         assertTrue(v.isEmpty(), String.join("\n", v));
     }
 

@@ -1,6 +1,8 @@
 // Copied from vexelray-gui 4e5555ae:vexelray-gui-core/src/main/java/dev/vexelray/gui/core/app/Settings.java
-// Departs: no @Stability, which is vexelray-gui-core's: the class and every member were FROZEN there, open() EXPERIMENTAL.
+// Departs: the package; its marks are vexelray-runtime-api's @Stability, the same two levels, where gui-core's were its own.
 package dev.vexelray.runtime.home;
+
+import dev.vexelray.runtime.api.Stability;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,6 +15,9 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+
+import static dev.vexelray.runtime.api.Stability.Level.EXPERIMENTAL;
+import static dev.vexelray.runtime.api.Stability.Level.FROZEN;
 
 /**
  * Per-user application settings, persisted as {@code $HOME/.{appName}/settings.properties} — window placement,
@@ -32,6 +37,7 @@ import java.util.Properties;
  * <p>Thread-safe: all access is serialized on the instance. Values are typed at the accessor, not the store —
  * a malformed value falls back to the caller's default, same policy as a missing one.
  */
+@Stability(FROZEN)
 public final class Settings {
 
     /** Separates list elements inside one property value (paths may contain anything printable; this cannot). */
@@ -58,16 +64,19 @@ public final class Settings {
      * <p>Shorthand for {@code AppHome.of(appName).settings()}; go through {@link AppHome} directly for a second
      * store beside this one, for any other file in the directory, or to redirect where the directory lives.
      */
+    @Stability(EXPERIMENTAL)
     public static Settings open(String appName) {
         return AppHome.of(appName).settings();
     }
 
     /** Open (or start empty) a settings file at an explicit path — for tests, or a non-standard location. */
+    @Stability(FROZEN)
     public static Settings at(Path file) {
         return new Settings(file);
     }
 
     /** Where this store persists. */
+    @Stability(FROZEN)
     public Path path() {
         return file;
     }
@@ -76,6 +85,7 @@ public final class Settings {
      * Write every setting to disk atomically: to a sibling temporary file first, then moved into place, so a
      * crash mid-write can lose this save but never the file. Creates the parent directory on first use.
      */
+    @Stability(FROZEN)
     public synchronized void save() {
         try {
             Files.createDirectories(file.getParent());
@@ -95,11 +105,13 @@ public final class Settings {
 
     // --- typed accessors: the type lives at the call site, and a malformed value is a missing one ---
 
+    @Stability(FROZEN)
     public synchronized String getString(String key, String def) {
         String v = props.getProperty(key);
         return v != null ? v : def;
     }
 
+    @Stability(FROZEN)
     public synchronized Settings putString(String key, String value) {
         if (value == null) {
             props.remove(key);
@@ -109,6 +121,7 @@ public final class Settings {
         return this;
     }
 
+    @Stability(FROZEN)
     public synchronized int getInt(String key, int def) {
         try {
             String v = props.getProperty(key);
@@ -118,11 +131,13 @@ public final class Settings {
         }
     }
 
+    @Stability(FROZEN)
     public synchronized Settings putInt(String key, int value) {
         props.setProperty(key, Integer.toString(value));
         return this;
     }
 
+    @Stability(FROZEN)   // judged: one of the store's typed accessors, beside getInt and getFloat, which applications call
     public synchronized long getLong(String key, long def) {
         try {
             String v = props.getProperty(key);
@@ -132,11 +147,13 @@ public final class Settings {
         }
     }
 
+    @Stability(FROZEN)   // judged: one of the store's typed accessors, beside putInt and putString, which applications call
     public synchronized Settings putLong(String key, long value) {
         props.setProperty(key, Long.toString(value));
         return this;
     }
 
+    @Stability(FROZEN)
     public synchronized float getFloat(String key, float def) {
         try {
             String v = props.getProperty(key);
@@ -146,22 +163,26 @@ public final class Settings {
         }
     }
 
+    @Stability(FROZEN)   // judged: the setter of getFloat, which applications call
     public synchronized Settings putFloat(String key, float value) {
         props.setProperty(key, Float.toString(value));
         return this;
     }
 
+    @Stability(FROZEN)   // judged: one of the store's typed accessors, beside getInt and getFloat, which applications call
     public synchronized boolean getBoolean(String key, boolean def) {
         String v = props.getProperty(key);
         return v != null ? Boolean.parseBoolean(v.trim()) : def;
     }
 
+    @Stability(FROZEN)   // judged: one of the store's typed accessors, beside putInt and putString, which applications call
     public synchronized Settings putBoolean(String key, boolean value) {
         props.setProperty(key, Boolean.toString(value));
         return this;
     }
 
     /** An ordered list of strings (e.g. the open files) — stored as one property, order preserved. */
+    @Stability(FROZEN)
     public synchronized List<String> getList(String key) {
         String v = props.getProperty(key);
         if (v == null || v.isEmpty()) {
@@ -171,6 +192,7 @@ public final class Settings {
     }
 
     /** Store an ordered list under {@code key}. Null or empty removes it. Elements must not contain U+001F. */
+    @Stability(FROZEN)
     public synchronized Settings putList(String key, List<String> values) {
         if (values == null || values.isEmpty()) {
             props.remove(key);
@@ -188,12 +210,14 @@ public final class Settings {
     }
 
     /** Remove {@code key} entirely, so the caller's default applies again. */
+    @Stability(FROZEN)
     public synchronized Settings remove(String key) {
         props.remove(key);
         return this;
     }
 
     /** Whether {@code key} is present. */
+    @Stability(FROZEN)
     public synchronized boolean has(String key) {
         return props.containsKey(key);
     }

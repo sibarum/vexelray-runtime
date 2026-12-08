@@ -18,5 +18,12 @@
     </description>
 
     <dependencies>
+        <!-- @Stability alone, CLASS retention: Settings' marks, per member, as vexelray-gui-core's copy carried them.
+             Optional, so a reader of the settings file still takes nothing but this jar and the JDK. -->
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-api</artifactId>
+            <optional>true</optional>
+        </dependency>
     </dependencies>
 </project>

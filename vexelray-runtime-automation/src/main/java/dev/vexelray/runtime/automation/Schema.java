@@ -1,6 +1,6 @@
 // Copied from vexelray-gui 4e5555ae:vexelray-gui-automation/src/main/java/dev/vexelray/gui/automation/Schema.java
 // Departs: the verbs are read from the Commands served (Commands.help, changes, fields), so a host's own verbs are
-// described by the host and the server holds no list of the GUI's.
+// described by the host and the server holds no list of the GUI's; public, so a host reads its own schema.
 package dev.vexelray.runtime.automation;
 
 import java.util.ArrayList;
@@ -20,7 +20,7 @@ import java.util.Map;
  * answer the server enforces), and, for the instrument verbs whose first reply line is {@code key=value} pairs, the
  * keys a script can assert on. A verb whose reply is not such a line says {@code "reply":"text"}.
  */
-final class Schema {
+public final class Schema {
 
     /** {@code hello}'s first-line keys: the server answers it, so they are the server's to say. */
     private static final Map<String, List<String>> FIELDS = Map.of("hello", List.of("protocol", "app", "pid", "port",
@@ -30,12 +30,12 @@ final class Schema {
     }
 
     /** One verb as the help lines describe it, plus what they do not say. */
-    record Verb(String name, List<String> forms, String description, boolean acts, Capability needs,
+    public record Verb(String name, List<String> forms, String description, boolean acts, Capability needs,
                 List<String> fields) {
     }
 
     /** {@code help --schema}, or {@code help <verb>}, over the verbs {@code commands} serves. */
-    static String answer(String rest, Commands commands) {
+    public static String answer(String rest, Commands commands) {
         String arg = rest.trim();
         Map<String, Verb> verbs = verbs(commands);
         if (arg.equalsIgnoreCase("--schema")) {
@@ -58,7 +58,7 @@ final class Schema {
     }
 
     /** Every verb, in help's order, with its forms gathered from every help line that begins with it. */
-    static Map<String, Verb> verbs(Commands commands) {
+    public static Map<String, Verb> verbs(Commands commands) {
         List<String> sources = new ArrayList<>(commands.help());
         sources.add(AutomationServer.HAND_HELP);
         Map<String, List<String>> fields = new LinkedHashMap<>(FIELDS);

@@ -19,9 +19,13 @@ import java.lang.annotation.Target;
  * using an experimental type; a check here would be a new compile error, which is exactly what v1 says a
  * release may not add. It is {@code CLASS} retention for the reason {@link dev.vexelray.runtime.api} gives:
  * nothing reflects, and a tool that wants the list can read it off the class files.
+ *
+ * <p><b>On a member</b> it marks that member alone, where a ruling is per method: {@code vexelray-runtime-home}'s
+ * {@code Settings} carries the marks vexelray-gui-core's copy had (vexelray-gui's {@code docs/reference/stability.md},
+ * whose census test reads them).
  */
 @Stability(Stability.Level.EXPERIMENTAL)
-@Target(ElementType.TYPE)
+@Target({ElementType.TYPE, ElementType.METHOD, ElementType.CONSTRUCTOR, ElementType.FIELD})
 @Retention(RetentionPolicy.CLASS)
 public @interface Stability {
 
