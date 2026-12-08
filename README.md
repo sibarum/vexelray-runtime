@@ -3,11 +3,13 @@
 The VexelRay runtime model, for any jar or native-image binary: parts built once in an inferred order, components on
 lanes, jobs, sources and destinations, **daemons** (the runtime's basic unit) with **lifecycle hooks**, a watchdog
 and an orderly close; and **runtimes that spawn and link to each other**, in one JVM or as child processes, over
-elektro-Q. `vexelray-framework` is to become its GUI profile.
+elektro-Q. `vexelray-framework` is its GUI profile (since 2026-12-08, the framework's
+[runtime migration](../vexelray-framework/docs/plans/runtime-migration.md)): what an application writes for a window
+is this runtime's vocabulary and processor with the framework's `GuiProfile`.
 
-The plan is [docs/plans/clean-slate.md](docs/plans/clean-slate.md); its §4.0 says what is built. It is a clean-slate
-implementation that will be refactored into `vexelray-framework`, so it is written in the framework's shapes: what was
-copied, and every place it departs, is in [docs/copied.md](docs/copied.md). Bound state is planned in
+The plan is [docs/plans/clean-slate.md](docs/plans/clean-slate.md); its §4.0 says what is built. It was a clean-slate
+implementation written in the framework's shapes so that the framework could move onto it; what was copied, and every
+place it departs, is in [docs/copied.md](docs/copied.md). Bound state is planned in
 [docs/plans/bindings.md](docs/plans/bindings.md), and placing runtimes across machines in
 [docs/plans/clusters.md](docs/plans/clusters.md).
 

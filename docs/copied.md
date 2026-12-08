@@ -1,7 +1,7 @@
 # What was copied, and where it departs
 
 Every file `vexelray-runtime` took from `vexelray-framework` (or from `vexelray`), the commit it came from, and every
-place it departs from its source. The later migration (clean-slate plan §4.2) starts here: diff each source forward
+place it departs from its source. The later migration (clean-slate plan §4.2) started here: diff each source forward
 from the commit named, port anything fixed in the framework since, and treat each departure as a decision, not drift.
 
 **Source commit:** `vexelray-framework` `3aded73` (`develop`, 2026-11-17), read with `git show`, so the framework's
@@ -13,6 +13,14 @@ with its test, so `Timer` and `TimerTest` now name `65fb61e` as their source. No
 processor's `Declarations` exempting the framework's own starter from `returnsAnInterface` (`918b92b`), a rule the
 runtime does not have (ruled out 2026-11-29); `@VexelApp(startsHidden)` with `Window`, `VexelApplication` and `Wiring.startsHidden()`
 (`31cb143`), which are the GUI's; `BuildInfo`, `StackCheck` and `BuildBill`, unchanged since `aa8f0e1`.
+
+**Closed 2026-12-08** (the framework migration's M6). The migration is done: since M2 and M4 the framework has no
+copy of anything listed here, because it takes these classes from the runtime, so there is nothing left to diff
+forward and **these files are the code now, not copies**. The last check: every `vexelray-framework` commit after
+`5bbb48e` is the migration's own (M0–M5), and the copied `vexelray-gui` files below were not changed in that
+repository between `4e5555ae` and their deletion there at M4, so nothing fixed at a source is unported. A fix now
+lands here. The headers' *Copied from* lines and the departures below stay as the record of where each file came
+from and why it differs.
 
 ## Rewrites applied to every copy
 

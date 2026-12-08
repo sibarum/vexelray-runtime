@@ -1229,8 +1229,12 @@ its own milestones want it, since nothing in the runtime depends on it.
 
 ### 4.2 Later, and separately: `vexelray-framework` onto the runtime
 
-**Planned, 2026-12-05:** [`vexelray-framework/docs/plans/runtime-migration.md`](../../../vexelray-framework/docs/plans/runtime-migration.md),
-drafted for ruling. What follows is what it inherited.
+**Done, 2026-12-08:** [`vexelray-framework/docs/plans/runtime-migration.md`](../../../vexelray-framework/docs/plans/runtime-migration.md),
+planned 2026-12-05 and carried out in M0–M6. The framework is the runtime's GUI profile: its generic half, the
+annotations, the operational half and automation's windowless half are this repository's, and its processor is this
+one's with `GuiProfile`. Every consumer moved by its imports with its tests passing; the bar below held, golden wirings
+(M3, only named differences) and native (M5: MainFrame, the generated project and the component witness, none with
+hand-written config). [copied.md](../copied.md) is closed. What follows is what that plan inherited.
 
 Not planned here, on purpose. It gets its own plan once R2's API is ruled and R4 has shown daemons work, so that
 the migration is designed against a finished API and not alongside one. What that plan inherits from this one:
