@@ -391,7 +391,11 @@ final class Network {
                             + ", and " + c.expression() + " is an edge channel. A key names the latest value of a"
                             + " state; an edge has no latest to keep");
                 }
-                if (!(p instanceof Part.Daemon)) {
+                // A view's mailbox on its driver's own message has crossed nothing: the widgets publish it on the
+                // thread the view is drained on (T7.4). What else a view hears is checked as any payload.
+                boolean home = p instanceof Part.Component viewer && viewer.view()
+                        && model.environment().viewOwns(m.payload());
+                if (!(p instanceof Part.Daemon) && !home) {
                     Value v = model.value(m.payload());
                     if (v != null && v.uncrossable() != null) {
                         error(m.where(), "T2.4: " + p.name() + "." + m.method() + "() receives "
@@ -414,6 +418,9 @@ final class Network {
             if (p instanceof Part.Component c) {
                 for (Type heard : c.hears()) {
                     declared(c.name() + " hears " + heard.simple(), heard, c.where());
+                }
+                for (Type sent : c.publishes()) {
+                    declared("@Publishes on " + c.name() + " lists " + sent.simple(), sent, c.where());
                 }
             }
             if (p instanceof Part.Job j) {
@@ -452,7 +459,7 @@ final class Network {
             return null;
         }
         if (found.isEmpty()) {
-            error(at, "T4.1: " + what + ", and no channel of it is declared. Declare one beside the payload, as a"
+            error(at, "T4.1: " + what + ", and no channel of it is declared. Declare one beside the payload or in the type enclosing it, as a"
                     + " static final Topic, state or edge");
         } else {
             List<String> names = new ArrayList<>();

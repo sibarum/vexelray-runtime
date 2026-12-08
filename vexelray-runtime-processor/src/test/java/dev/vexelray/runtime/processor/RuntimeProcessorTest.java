@@ -108,6 +108,16 @@ final class RuntimeProcessorTest {
     }
 
     @Test
+    void theWiringsInfoCarriesTheFormerNamesSoTheHostFindsTheOldHome() throws IOException {
+        Compiled c = compile(IMPORTS + "@VexelRuntime(name = \"app\", formerNames = {\"old\", \"older\"})\n"
+                + "public final class App {}\n");
+        assertTrue(c.ok(), c.toString());
+        String wiring = Files.readString(c.generated().resolve("app/AppWiring.java"));
+        assertTrue(wiring.contains("new dev.vexelray.runtime.core.RuntimeInfo(\"app\", java.util.List.of(\"old\","
+                + " \"older\"), java.util.Set.of());"), wiring);
+    }
+
+    @Test
     void aLibraryMayNeedWhatAnotherModuleProvidesAndGetsNoWiring() throws IOException {
         Compiled c = compile(IMPORTS + "public record Name(String text) {}\n",
                 IMPORTS + "@Component\npublic final class Greeter {\n    public Greeter(Name name) {}\n}\n");
@@ -245,6 +255,19 @@ final class RuntimeProcessorTest {
         Compiled c = compile(IMPORTS + "public record Note(java.util.List<String> lines) {\n"
                 + "    public static final Topic<Note> TOPIC = Topic.edge(Note.class);\n}\n", LISTENER);
         assertTrue(c.ok(), c.toString());
+    }
+
+    /** A widget declares the channels of its messages on itself: Button.PRESSED for Button.Pressed. */
+    @Test
+    void aChannelDeclaredByThePayloadsEnclosingTypeIsItsChannel() throws IOException {
+        Compiled c = compile(ENTRY, IMPORTS + "public final class Button {\n"
+                        + "    public record Pressed(String id) {}\n"
+                        + "    public static final Topic<Pressed> PRESSED = Topic.edge(Pressed.class);\n}\n",
+                IMPORTS + "@Component\npublic final class Listener {\n    public Listener() {}\n"
+                        + "    @Subscribe\n    public void heard(Button.Pressed p) {}\n}\n");
+        assertTrue(c.ok(), c.toString());
+        String wiring = Files.readString(c.generated().resolve("app/AppWiring.java"));
+        assertTrue(wiring.contains("app.Button.PRESSED"), wiring);
     }
 
     @Test
@@ -560,5 +583,15 @@ final class RuntimeProcessorTest {
         String src = Files.readString(c.generated().resolve("app/AppWiring.java"));
         assertTrue(src.contains("name = app.Config.name();"), src);
         assertFalse(src.contains("new app.Config()"), src);
+    }
+
+    /** A part that holds a resource implements AutoCloseable and the wiring closes it, though nothing takes it. */
+    @Test
+    void aCloseableComponentNothingTakesIsClosedByTheWiring() throws IOException {
+        Compiled c = compile(ENTRY, IMPORTS + "@Component\npublic final class Holder implements AutoCloseable {\n"
+                + "    public Holder() {}\n    @Override public void close() {}\n}\n");
+        assertTrue(c.ok(), c.toString());
+        String wiring = Files.readString(c.generated().resolve("app/AppWiring.java"));
+        assertTrue(wiring.contains("host.disposer().register(holder);"), wiring);
     }
 }

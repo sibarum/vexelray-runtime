@@ -104,6 +104,15 @@ public final class RuntimeProcessor extends AbstractProcessor {
         return out;
     }
 
+    /** What {@code profiles} accept on a type's own contract, together. */
+    static Shareable.Trust trust(java.util.Collection<Profile> profiles) {
+        Shareable.Trust trust = Shareable.Trust.NONE;
+        for (Profile p : profiles) {
+            trust = trust.and(new Shareable.Trust(p.trustedValues(), p.trustedHandles()));
+        }
+        return trust;
+    }
+
     private Profiles profiles() {
         if (profiles == null) {
             profiles = Profiles.load(RuntimeProcessor.class.getClassLoader(), extra);
@@ -154,7 +163,8 @@ public final class RuntimeProcessor extends AbstractProcessor {
 
     /** The checks one declaration settles alone, each reported where it is found, in the round it is found in. */
     private void declarations(RoundEnvironment round) {
-        Declarations declarations = new Declarations(processingEnv.getMessager());
+        // Before a profile is chosen: every loaded profile's trust, which refuses no more than the chosen one's.
+        Declarations declarations = new Declarations(processingEnv.getMessager(), trust(profiles().all()));
         Set<TypeElement> parts = new LinkedHashSet<>();
         for (String kind : PARTS) {
             parts.addAll(ElementFilter.typesIn(annotated(round, kind)));
@@ -226,7 +236,7 @@ public final class RuntimeProcessor extends AbstractProcessor {
         TypeElement entry = found.iterator().next();
         foreign(profile);
         check(profile);
-        Reader reader = new Reader(processingEnv);
+        Reader reader = new Reader(processingEnv, trust(List.of(profile)));
         Model model = reader.read(profile.environment(), entry, profile.entry(), configurations, parts);
         reader.problems().forEach(this::report);
         Model.Outcome outcome = model.check(profile.rules());
@@ -239,8 +249,9 @@ public final class RuntimeProcessor extends AbstractProcessor {
         Entry read = entry(entry, annotation, profile.entry(), name);
         Generator.Result wiring = Generator.write(model, outcome.plan(),
                 profile.target(entry.getQualifiedName() + "Wiring", name)
-                        .with(profile.members(outcome.plan(), read))
-                        .after(profile.after(outcome.plan(), read)));
+                        .formerNames(List.copyOf(Reader.strings(annotation, "formerNames")))
+                        .with(profile.members(model, outcome.plan(), read))
+                        .after(profile.after(model, outcome.plan(), read)));
         wiring.problems().forEach(this::report);
         if (wiring.failed()) {
             return;
@@ -350,7 +361,7 @@ public final class RuntimeProcessor extends AbstractProcessor {
         for (Profile p : profiles().all()) {
             check(p);
         }
-        Reader reader = new Reader(processingEnv);
+        Reader reader = new Reader(processingEnv, trust(profiles().all()));
         Model model = reader.read(env, null, null, configurations, parts);
         reader.problems().forEach(this::report);
         model.check().problems().forEach(this::report);

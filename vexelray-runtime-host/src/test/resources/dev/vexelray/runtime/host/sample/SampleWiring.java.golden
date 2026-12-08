@@ -162,11 +162,11 @@ public final class SampleWiring extends dev.vexelray.runtime.core.Wiring {
         }
         left = sampleConfig.left();
         if (left == null) {
-            dev.vexelray.runtime.core.Absences.provided("SampleConfig.left()", "Piece", "SampleConfig.shelf()");
+            dev.vexelray.runtime.core.Absences.provided("SampleConfig.left()", "Piece");
         }
         right = sampleConfig.right();
         if (right == null) {
-            dev.vexelray.runtime.core.Absences.provided("SampleConfig.right()", "Piece", "SampleConfig.shelf()");
+            dev.vexelray.runtime.core.Absences.provided("SampleConfig.right()", "Piece");
         }
         shelf = sampleConfig.shelf(dev.vexelray.runtime.api.All.<dev.vexelray.runtime.host.sample.Piece>of(left, right));
         if (shelf == null) {

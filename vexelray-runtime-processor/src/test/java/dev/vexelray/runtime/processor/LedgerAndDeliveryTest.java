@@ -320,4 +320,25 @@ final class LedgerAndDeliveryTest {
                 """);
         assertEquals(List.of(), errors(c));
     }
+
+    /**
+     * What {@code @Publishes} lists is the component's send, as a sender's is: on its runtime's {@code @Surface} for a
+     * parent compiled elsewhere, and a payload with no channel is T4.1 here as anywhere.
+     */
+    @Test
+    void whatPublishesListsIsOnTheSurfaceAndNeedsItsChannel() throws java.io.IOException {
+        String entry = IMPORTS + "@VexelRuntime(name = \"app\")\npublic final class App {}\n";
+        Compiled c = compile(entry, PING, PONG, DING, counter("@Component @Hears(Ping.class) @Publishes({Pong.class,"
+                + " Ding.class})", "", "out.send(Pong.TOPIC, new Pong(p.a())); tell(out, p.a());"));
+        assertEquals(List.of(), errors(c));
+        String wiring = java.nio.file.Files.readString(c.generated().resolve("app/AppWiring.java"));
+        String surface = wiring.substring(wiring.indexOf("sends = {"), wiring.indexOf("hears = {"));
+        assertTrue(surface.contains("app.Pong.class") && surface.contains("app.Ding.class"), surface);
+        String bare = IMPORTS + "public record Bare(String a) {}\n";
+        Compiled missing = compile(entry, PING, PONG, DING, bare, counter("@Component @Hears(Ping.class)"
+                + " @Publishes({Pong.class, Ding.class, Bare.class})", "",
+                "out.send(Pong.TOPIC, new Pong(p.a())); tell(out, p.a());"));
+        assertTrue(errors(missing).stream().anyMatch(e -> e.startsWith("T4.1: @Publishes on Counter lists Bare, and no"
+                + " channel of it is declared")), missing.toString());
+    }
 }

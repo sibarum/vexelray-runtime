@@ -158,4 +158,43 @@ final class KioskTest {
         assertTrue(errors(c).get(0).startsWith("@Paint belongs to the profile of @Kiosk, and this compilation runs"
                 + " @VexelRuntime's"), c.toString());
     }
+
+    /**
+     * A profile's trust (clean-slate plan §1.4): a trusted value is accepted everywhere, a trusted handle only where a
+     * value crosses, so a payload may carry both and a provided handle is still refused (T2.6).
+     */
+    @Test
+    void aTrustedValueIsSharedAnywhereAndATrustedHandleOnlyAcross() {
+        KioskProfile trusting = new KioskProfile() {
+            @Override
+            public java.util.Set<String> trustedValues() {
+                return java.util.Set.of("app.Colour");
+            }
+
+            @Override
+            public java.util.Set<String> trustedHandles() {
+                return java.util.Set.of("app.Ring");
+            }
+        };
+        String colour = IMPORTS + "public interface Colour {}\n";
+        String ring = IMPORTS + "public final class Ring {\n    public int at;\n}\n";
+        String note = IMPORTS + "public record Note(Ring ring, Colour colour) {\n"
+                + "    public static final Topic<Note> TOPIC = Topic.edge(Note.class);\n}\n";
+        String hears = IMPORTS + "@Component\npublic final class Hears {\n    public Hears(Colour colour) {}\n"
+                + "    @Subscribe public void heard(Note n) {}\n}\n";
+        String config = IMPORTS + "@Configuration\npublic final class Config {\n"
+                + "    @Provides public Colour colour() { return new Colour() {}; }\n"
+                + "    @Provides public Ring ring() { return new Ring(); }\n}\n";
+        Compiled ok = Compilation.of(KioskProfile.with(LOBBY, colour, ring, note, hears, config))
+                .processors(new RuntimeProcessor(trusting)).in(out).run();
+        assertTrue(ok.ok(), ok.toString());
+        String holds = IMPORTS + "@Component\npublic final class Holds {\n    public Holds(Ring ring) {}\n}\n";
+        Compiled refused = Compilation.of(KioskProfile.with(LOBBY, colour, ring, note, hears, config, holds))
+                .processors(new RuntimeProcessor(trusting)).in(out.resolve("refused")).run();
+        assertTrue(errors(refused).stream().anyMatch(e -> e.startsWith("T2.6: Holds takes ring")), refused.toString());
+        Compiled untrusted = Compilation.of(KioskProfile.with(LOBBY, colour, ring, note, hears, config))
+                .processors(new RuntimeProcessor(new KioskProfile())).in(out.resolve("untrusted")).run();
+        assertTrue(errors(untrusted).stream().anyMatch(e -> e.startsWith("T2.4: Hears.heard() receives Note")),
+                untrusted.toString());
+    }
 }

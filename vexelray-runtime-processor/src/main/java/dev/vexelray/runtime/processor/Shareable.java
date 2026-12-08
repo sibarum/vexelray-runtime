@@ -1,7 +1,8 @@
 // Copied from vexelray-framework 3aded73:vexelray-framework-processor/src/main/java/dev/vexelray/framework/processor/Shareable.java
 // Departs: the generic half. vexelray-gui's handles and values accepted by contract (Node, Feed, ImageSdg,
-// TechniqueView, Paint/Role/Ink) and the drawn-state rules are cut: a profile's trusted value types (clean-slate plan
-// §1.4). Mirrors.simple is the element's simple name.
+// TechniqueView, Paint/Role/Ink) are named by no one here: a profile's Trust carries them, values (shared anywhere)
+// apart from handles (shared only where a crossing is checked, as a payload), clean-slate plan §1.4. The drawn-state
+// rules are the profile's own check. Mirrors.simple is the element's simple name.
 package dev.vexelray.runtime.processor;
 
 import javax.lang.model.element.ElementKind;
@@ -48,7 +49,37 @@ import java.util.Set;
  * 2026-10-26). Unmodifiable is the sender's part, kept by building it with {@code List.copyOf}; a record that copies in
  * its compact constructor keeps it for every sender.
  */
-final class Shareable {
+public final class Shareable {
+
+    /**
+     * What a profile accepts on a type's own contract (clean-slate plan §1.4), where a declaration cannot prove it:
+     * {@code values} everywhere, as the GUI's {@code Paint} is; {@code handles} only in what crosses, as its
+     * {@code Feed} is, a seam built to be handed over and never state a holder keeps.
+     */
+    public record Trust(Set<String> values, Set<String> handles) {
+
+        public static final Trust NONE = new Trust(Set.of(), Set.of());
+
+        public Trust {
+            values = Set.copyOf(values);
+            handles = Set.copyOf(handles);
+        }
+
+        /** This and {@code other}: what either accepts. */
+        public Trust and(Trust other) {
+            Set<String> v = new HashSet<>(values);
+            v.addAll(other.values);
+            Set<String> h = new HashSet<>(handles);
+            h.addAll(other.handles);
+            return new Trust(v, h);
+        }
+
+        Set<String> crossing() {
+            Set<String> all = new HashSet<>(values);
+            all.addAll(handles);
+            return all;
+        }
+    }
 
     private static final Set<String> VALUES = Set.of(
             "java.lang.String", "java.lang.Boolean", "java.lang.Byte", "java.lang.Short", "java.lang.Character",
@@ -68,19 +99,20 @@ final class Shareable {
      * it, or {@code null} when it can. For state that stays, a job's field or a provided value: a collection there is
      * refused, because it is one the holder made and can change.
      */
-    static String why(TypeMirror type) {
-        return why(type, "", new HashSet<>(), false);
+    public static String why(TypeMirror type, Trust trust) {
+        return why(type, "", new HashSet<>(), false, trust.values());
     }
 
     /**
-     * Why a payload of this type cannot cross, as {@link #why(TypeMirror)}, except that a {@code List}, {@code Set} or
-     * {@code Map} inside it is accepted when what it holds is shareable (ROADMAP fork 6).
+     * Why a payload of this type cannot cross, as {@link #why(TypeMirror, Trust)}, except that a {@code List},
+     * {@code Set} or {@code Map} inside it is accepted when what it holds is shareable (ROADMAP fork 6), and a trusted
+     * handle is accepted too.
      */
-    static String crossing(TypeMirror type) {
-        return why(type, "", new HashSet<>(), true);
+    public static String crossing(TypeMirror type, Trust trust) {
+        return why(type, "", new HashSet<>(), true, trust.crossing());
     }
 
-    private static String why(TypeMirror type, String path, Set<String> visiting, boolean collections) {
+    private static String why(TypeMirror type, String path, Set<String> visiting, boolean collections, Set<String> trusted) {
         if (type.getKind().isPrimitive()) {
             return null;
         }
@@ -93,16 +125,16 @@ final class Shareable {
         DeclaredType declared = (DeclaredType) type;
         TypeElement element = (TypeElement) declared.asElement();
         String name = element.getQualifiedName().toString();
-        if (VALUES.contains(name) || element.getKind() == ElementKind.ENUM) {
+        if (VALUES.contains(name) || trusted.contains(name) || element.getKind() == ElementKind.ENUM) {
             return null;
         }
         if (!declared.getTypeArguments().isEmpty()) {
             if (name.equals("java.util.Optional")) {
-                return why(declared.getTypeArguments().get(0), path, visiting, collections);
+                return why(declared.getTypeArguments().get(0), path, visiting, collections, trusted);
             }
             if (collections && COLLECTIONS.contains(name)) {
                 for (TypeMirror held : declared.getTypeArguments()) {
-                    String why = why(held, join(path, simple(element) + " of " + held), visiting, collections);
+                    String why = why(held, join(path, simple(element) + " of " + held), visiting, collections, trusted);
                     if (why != null) {
                         return why;
                     }
@@ -116,18 +148,18 @@ final class Shareable {
             return null; // a recursive type: the first visit decides it
         }
         try {
-            return structure(element, path, visiting, collections);
+            return structure(element, path, visiting, collections, trusted);
         } finally {
             visiting.remove(name);
         }
     }
 
-    private static String structure(TypeElement element, String path, Set<String> visiting, boolean collections) {
+    private static String structure(TypeElement element, String path, Set<String> visiting, boolean collections, Set<String> trusted) {
         String simple = simple(element);
         switch (element.getKind()) {
             case RECORD -> {
                 for (RecordComponentElement c : element.getRecordComponents()) {
-                    String why = why(c.asType(), join(path, simple + "." + c.getSimpleName()), visiting, collections);
+                    String why = why(c.asType(), join(path, simple + "." + c.getSimpleName()), visiting, collections, trusted);
                     if (why != null) {
                         return why;
                     }
@@ -139,7 +171,7 @@ final class Shareable {
                     return at(path, simple + " is an interface that is not sealed, so what implements it is unknown");
                 }
                 for (TypeMirror permitted : element.getPermittedSubclasses()) {
-                    String why = why(permitted, join(path, simple), visiting, collections);
+                    String why = why(permitted, join(path, simple), visiting, collections, trusted);
                     if (why != null) {
                         return why;
                     }
@@ -148,12 +180,12 @@ final class Shareable {
             }
             case CLASS -> {
                 if (element.getModifiers().contains(Modifier.SEALED)) {
-                    String why = fields(element, path, visiting, collections);
+                    String why = fields(element, path, visiting, collections, trusted);
                     if (why != null) {
                         return why;
                     }
                     for (TypeMirror permitted : element.getPermittedSubclasses()) {
-                        why = why(permitted, join(path, simple), visiting, collections);
+                        why = why(permitted, join(path, simple), visiting, collections, trusted);
                         if (why != null) {
                             return why;
                         }
@@ -163,7 +195,7 @@ final class Shareable {
                 if (!element.getModifiers().contains(Modifier.FINAL)) {
                     return at(path, simple + " is neither final nor sealed, so a subclass could add mutable state");
                 }
-                return fields(element, path, visiting, collections);
+                return fields(element, path, visiting, collections, trusted);
             }
             default -> {
                 return at(path, simple + " is " + element.getKind().toString().toLowerCase(Locale.ROOT)
@@ -178,7 +210,7 @@ final class Shareable {
      * it holds. A class that holds its enclosing instance is refused at any level, because that reference is a field
      * javac never shows.
      */
-    private static String fields(TypeElement element, String path, Set<String> visiting, boolean collections) {
+    private static String fields(TypeElement element, String path, Set<String> visiting, boolean collections, Set<String> trusted) {
         for (TypeElement at = element; at != null; at = superclass(at)) {
             String simple = simple(at);
             if (holdsItsMaker(at)) {
@@ -193,7 +225,7 @@ final class Shareable {
                 if (!f.getModifiers().contains(Modifier.FINAL)) {
                     return at(where, "is not final, so it can change after the value has been sent");
                 }
-                String why = why(f.asType(), where, visiting, collections);
+                String why = why(f.asType(), where, visiting, collections, trusted);
                 if (why != null) {
                     return why;
                 }

@@ -7,6 +7,7 @@
 package dev.vexelray.runtime.model;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -65,10 +66,12 @@ public final class Generator {
      *                     arguments a component's {@code Inboxes.mailbox} takes but its lane (D5)
      * @param members      what the profile adds to the class besides the program ({@link Member})
      * @param afters       what the profile adds to a part's construction ({@link After})
+     * @param formerNames  what the runtime was called before, from its entry: written into its {@code RuntimeInfo}, so
+     *                     its host finds the home directory an older name left
      */
     public record Target(String wiringClass, String runtimeName, String wiringBase, String hostType,
                          Map<String, String> phaseMethods, String viewDrainer, List<Member> members,
-                         List<After> afters) {
+                         List<After> afters, List<String> formerNames) {
         public Target {
             Objects.requireNonNull(wiringClass, "wiringClass");
             Objects.requireNonNull(runtimeName, "runtimeName");
@@ -78,6 +81,13 @@ public final class Generator {
             Objects.requireNonNull(viewDrainer, "viewDrainer");
             members = List.copyOf(members);
             afters = List.copyOf(afters);
+            formerNames = List.copyOf(formerNames);
+        }
+
+        /** A target for a runtime with no former name. */
+        public Target(String wiringClass, String runtimeName, String wiringBase, String hostType,
+                      Map<String, String> phaseMethods, String viewDrainer, List<Member> members, List<After> afters) {
+            this(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, viewDrainer, members, afters, List.of());
         }
 
         /** A target for a profile that drives no view and adds nothing. */
@@ -90,14 +100,22 @@ public final class Generator {
         public Target with(List<Member> more) {
             List<Member> all = new ArrayList<>(members);
             all.addAll(more);
-            return new Target(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, viewDrainer, all, afters);
+            return new Target(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, viewDrainer, all, afters,
+                    formerNames);
         }
 
         /** This target, with {@code more} statements after parts' construction besides its own. */
         public Target after(List<After> more) {
             List<After> all = new ArrayList<>(afters);
             all.addAll(more);
-            return new Target(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, viewDrainer, members, all);
+            return new Target(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, viewDrainer, members, all,
+                    formerNames);
+        }
+
+        /** This target, for a runtime once called {@code names}. */
+        public Target formerNames(List<String> names) {
+            return new Target(wiringClass, runtimeName, wiringBase, hostType, phaseMethods, viewDrainer, members, afters,
+                    names);
         }
 
         public String packageName() {
@@ -214,8 +232,12 @@ public final class Generator {
                         + ", which the wiring does not build");
             }
         }
+        Set<String> added = new HashSet<>();
         for (Member m : target.members()) {
-            if (!names.add(m.name())) {
+            // busGraph() is Wiring's and never the generator's: an accessor may not take its name, and a profile that
+            // draws its own graph, as the GUI's does, writes it.
+            boolean open = m.name().equals("busGraph");
+            if (!added.add(m.name()) || !open && !names.add(m.name())) {
                 error(Where.named(target.wiringClass()), "the profile adds a member " + m.name() + "(), which the"
                         + " wiring already has");
             }
@@ -246,26 +268,46 @@ public final class Generator {
     // --- names ---------------------------------------------------------------------------------------------------
 
     private void nameFields() {
+        // A slot with one writer, a provider, is named for its method, as the accessor a test calls was before the
+        // runtime (Recipes.look() is look()); a slot several modes write, or a component's, for its type.
+        Map<Type, Integer> writers = new HashMap<>();
+        for (Plan.Step s : plan.steps()) {
+            if (!(s.part() instanceof Part.Provider pr && pr.effect())) {
+                writers.merge(s.part().type(), 1, Integer::sum);
+            }
+        }
+        // Who gets a name first, when two want one, is the old processor's: what a provider's method names, then what a
+        // type names, then the configurations (cruncher's examples() is examples, and its Examples examples2). Each
+        // map still fills in the plan's order, which is the order the fields are declared in.
+        Map<Part, String> named = new HashMap<>();
         for (Plan.Step s : plan.steps()) {
             Part p = s.part();
-            if (p instanceof Part.Provider provider) {
-                if (provider.effect()) {
-                    continue;
+            if (p instanceof Part.Provider provider && !provider.effect()) {
+                if (gathered(p.type())) {
+                    named.put(p, unique(provider.method()));
+                } else if (writers.get(p.type()) == 1) {
+                    named.put(p, slotFields.computeIfAbsent(p.type(), t -> unique(provider.method())));
                 }
-                if (!provider.isStatic() && !configurations.containsKey(provider.configuration())) {
-                    configurations.put(provider.configuration(), unique(decapitalize(simple(provider.configuration()))));
-                }
-            }
-            if (gathered(p.type())) {
-                fields.put(p, unique(((Part.Provider) p).method()));
-            } else {
-                fields.put(p, slotFields.computeIfAbsent(p.type(), t -> unique(decapitalize(simple(t.name())))));
             }
         }
         for (Plan.Step s : plan.steps()) {
-            if (s.part() instanceof Part.Provider provider && provider.effect() && !provider.isStatic()
-                    && !configurations.containsKey(provider.configuration())) {
-                configurations.put(provider.configuration(), unique(decapitalize(simple(provider.configuration()))));
+            Part p = s.part();
+            if (!(p instanceof Part.Provider provider && provider.effect()) && !named.containsKey(p)) {
+                named.put(p, slotFields.computeIfAbsent(p.type(), t -> unique(decapitalize(simple(t.name())))));
+            }
+        }
+        for (Plan.Step s : plan.steps()) {
+            if (named.containsKey(s.part())) {
+                fields.put(s.part(), named.get(s.part()));
+            }
+        }
+        for (boolean effects : new boolean[] {false, true}) {
+            for (Plan.Step s : plan.steps()) {
+                if (s.part() instanceof Part.Provider provider && provider.effect() == effects && !provider.isStatic()
+                        && !configurations.containsKey(provider.configuration())) {
+                    configurations.put(provider.configuration(),
+                            unique(decapitalize(simple(provider.configuration()))));
+                }
             }
         }
     }
@@ -316,8 +358,19 @@ public final class Generator {
             }
         }
         src.append("    private static final ").append(RUNTIME_INFO).append(" INFO = new ").append(RUNTIME_INFO)
-                .append("(").append(literal(target.runtimeName())).append(", java.util.Set.of(");
+                .append("(").append(literal(target.runtimeName())).append(", ");
         String sep = "";
+        // Its former names, so the host adopts the home directory an older name left (Headless, VexelApplication).
+        if (!target.formerNames().isEmpty()) {
+            src.append("java.util.List.of(");
+            for (String f : target.formerNames()) {
+                src.append(sep).append(literal(f));
+                sep = ", ";
+            }
+            src.append("), ");
+            sep = "";
+        }
+        src.append("java.util.Set.of(");
         for (String k : keys) {
             src.append(sep).append(literal(k));
             sep = ", ";
@@ -768,9 +821,9 @@ public final class Generator {
                 .append(literal(p.name())).append(", ").append(literal(p.type().simple()));
         for (Plan.Step s : plan.steps()) {
             for (Plan.Arg a : s.args()) {
-                boolean takes = a instanceof Plan.Arg.Built b && b.writers().contains(p)
-                        || a instanceof Plan.Arg.Every e && e.providers().contains(p)
-                        || a instanceof Plan.Arg.Maybe m && m.writers().contains(p);
+                // Not an All or an Optional: All.of drops a null and ofNullable makes it empty, so neither is built
+                // with it, and the framework never listed them.
+                boolean takes = a instanceof Plan.Arg.Built b && b.writers().contains(p);
                 if (takes) {
                     call.append(", ").append(literal(s.part().name()));
                     break;
@@ -893,7 +946,9 @@ public final class Generator {
                 case Part.Daemon d -> "host.daemons().sender(" + daemon + ", " + send.channel().expression() + ")";
                 case Part.Component c when !c.view() -> INBOXES + ".sender(host, " + literal(c.type().name()) + ", "
                         + literal(c.lane()) + ", " + send.channel().expression() + ")";
-                case Part.Job j when j.job() == Part.Job.Kind.SOURCE -> SOURCES + ".sender(host, "
+                // Outside every tick, each message a cause of its own, paced by its hearer: a source, or a
+                // destination that reads as it goes (MainFrame's Shell), as the framework handed both.
+                case Part.Job j when j.sends() -> SOURCES + ".sender(host, "
                         + literal(j.type().name()) + ", " + send.channel().expression() + ")";
                 default -> "host.senders().to(" + send.channel().expression() + ")";
             };
@@ -937,8 +992,22 @@ public final class Generator {
         };
     }
 
-    private static String threadName(Part.Job j) {
-        return decapitalize(j.type().simple());
+    /**
+     * A source's or a destination's thread name after {@code vexel-source-}: its simple name in lower case, words joined
+     * by hyphens ({@code ScanRepos} is {@code scan-repos}), as the framework named it before the runtime: a thread dump
+     * and a liveness report show it.
+     */
+    static String threadName(Part.Job j) {
+        String simple = j.type().simple();
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < simple.length(); i++) {
+            char c = simple.charAt(i);
+            if (Character.isUpperCase(c) && i > 0 && !Character.isUpperCase(simple.charAt(i - 1))) {
+                out.append('-');
+            }
+            out.append(Character.toLowerCase(c));
+        }
+        return out.toString();
     }
 
     static String simple(String name) {

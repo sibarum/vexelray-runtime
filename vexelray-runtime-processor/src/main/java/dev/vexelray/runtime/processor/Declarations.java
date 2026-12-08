@@ -60,8 +60,10 @@ final class Declarations {
     static final Set<String> RESERVED_LANES = Set.of("logic", "job");
 
     private final Messager messager;
+    private final Shareable.Trust trust;
 
-    Declarations(Messager messager) {
+    Declarations(Messager messager, Shareable.Trust trust) {
+        this.trust = trust;
         this.messager = messager;
     }
 
@@ -563,7 +565,7 @@ final class Declarations {
                     + " interface with no type arguments: wrap it in a record");
             return;
         }
-        String why = Shareable.crossing(type);
+        String why = Shareable.crossing(type, trust);
         if (why != null) {
             error(run, "T2.4: " + where + "'s " + what + " is " + type + ", and it cannot cross a lane as itself: "
                     + why + ". Requests and replies cross between the sender's lane and the job lane, so they are"

@@ -129,10 +129,33 @@ final class GeneratorTest {
 
     @Test
     void twoPartsWithOneSimpleNameGetTwoFields() {
-        Part.Provider a = provider("a", Type.of("one.Store"));
-        Part.Provider b = provider("b", Type.of("two.Store"));
-        String src = source(model().part(a).part(b).build());
+        String src = source(model().part(component(Type.of("one.Store"))).part(component(Type.of("two.Store")))
+                .build());
         assertTrue(src.contains("    private one.Store store;\n    private two.Store store2;\n"), src);
+    }
+
+    /** A provided value is held under its provider's method, as the old processor's accessor was: look(), not appearance(). */
+    @Test
+    void aProvidedValueIsNamedForItsProvidersMethod() {
+        String src = source(model().part(provider("look", STORE)).part(provider("second", Type.of("two.Store")))
+                .build());
+        assertTrue(src.contains("    private app.Store look;\n"), src);
+        assertTrue(src.contains("    private two.Store second;\n"), src);
+        assertTrue(src.contains("    app.Store look() {\n        return look;\n    }"), src);
+    }
+
+    /** A provider's method is named before a type, and both before a configuration, as the old processor named them. */
+    @Test
+    void aProvidersMethodIsNamedBeforeATypeAndBothBeforeAConfiguration() {
+        Part.Provider window = new Part.Provider("app.Examples", "examples", Type.of("app.ExamplesWindow"), List.of(),
+                false, false, Set.of(), Where.named("Examples.examples()"));
+        Part.Provider panel = new Part.Provider("app.Examples", "later", Type.of("app.LaterPanel"), List.of(),
+                false, false, Set.of(), Where.named("Examples.later()"));
+        String src = source(model().part(component(Type.of("app.Later"))).part(window).part(panel).build());
+        assertTrue(src.contains("    private app.ExamplesWindow examples;\n"), src);
+        assertTrue(src.contains("    private app.LaterPanel later;\n"), src);
+        assertTrue(src.contains("    private app.Later later2;\n"), src);
+        assertTrue(src.contains("    private final app.Examples examples2 = new app.Examples();\n"), src);
     }
 
     @Test
@@ -196,6 +219,14 @@ final class GeneratorTest {
                 .part(reader).part(ModelTest.listening(EDITOR, List.of(Mailbox.of("doc", DOC)))).build());
         assertTrue(src.contains("dev.vexelray.runtime.core.Sources.run(host, \"app.Reader\", \"reader\", app.Save.TOPIC,"
                 + " reader::run, app.Doc.TOPIC, app.Hangup.TOPIC);"), src);
+    }
+
+    /** A source's thread is named for its class, in lower case with its words hyphened, as the framework named it. */
+    @Test
+    void aSourcesThreadIsItsNameHyphened() {
+        Part.Job scan = new Part.Job(Type.of("app.ScanRepos"), Part.Job.Kind.SOURCE, SAVE, null, List.of(), List.of(),
+                List.of(), Set.of(), Where.named("ScanRepos"), Part.Job.SHARED_LANE, null, false, null);
+        assertEquals("scan-repos", Generator.threadName(scan));
     }
 
     /** Plan §2.9.1: a hook that takes its payload is registered typed, and after is said by the daemons' names. */
@@ -267,6 +298,25 @@ final class GeneratorTest {
         assertTrue(missing.failed());
         assertEquals("the profile adds a statement after app.Nowhere, which the wiring does not build",
                 missing.problems().get(0).message());
+    }
+
+    /**
+     * A profile's member may override busGraph(), which is Wiring's and never the generator's, as the GUI's does; one
+     * the generator writes itself, or two of one name, is an error.
+     */
+    @Test
+    void aProfilesMemberMayWriteTheBusGraphButNothingTheGeneratorWrites() {
+        Model model = model().part(component(EDITOR)).build();
+        Model.Outcome outcome = model.check();
+        Generator.Member graph = Generator.Member.returning("String", "busGraph", "\"# graph\"");
+        Generator.Result r = Generator.write(model, outcome.plan(), TARGET.with(List.of(graph)));
+        assertFalse(r.failed(), r.problems().toString());
+        assertTrue(r.source().contains("public String busGraph() {\n        return \"# graph\";"), r.source());
+        assertTrue(Generator.write(model, outcome.plan(), TARGET.with(List.of(graph, graph))).failed());
+        Generator.Result topics = Generator.write(model, outcome.plan(), TARGET.with(List.of(
+                Generator.Member.returning("String", "topics", "null"))));
+        assertEquals("the profile adds a member topics(), which the wiring already has",
+                topics.problems().get(0).message());
     }
 
     /** Plan §2.9.1, A4: a component's hook for a stage that fires each time is a mailbox on its inbox; once, as before. */

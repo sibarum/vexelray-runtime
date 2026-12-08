@@ -99,18 +99,28 @@ public sealed interface Part permits Part.Provider, Part.Component, Part.Job, Pa
      * @param lane  its lane: {@link #DEFAULT_LANE} for the logic lane's own share
      * @param view  a {@code @View}: presentation, driven by the profile's view driver
      * @param hears what {@code @Hears} lists, for a component that takes its inbox
+     * @param publishes what {@code @Publishes} lists, on the class or a method of it: what its ledger's steps send
+     *                  through their {@code Out}, which no sender it takes shows
      */
     record Component(Type type, String lane, boolean view, List<Type> hears, List<Param> params,
-                     List<Mailbox> mailboxes, List<Bound> bound, List<Hook> hooks, Set<String> modes, Where where)
+                     List<Mailbox> mailboxes, List<Bound> bound, List<Hook> hooks, Set<String> modes, Where where,
+                     List<Type> publishes)
             implements Part {
 
         /** The logic lane's own share, as {@code Component.DEFAULT_LANE}: what a component that names no lane is on. */
         public static final String DEFAULT_LANE = "<default>";
 
+        /** A component that lists nothing in {@code @Publishes}. */
+        public Component(Type type, String lane, boolean view, List<Type> hears, List<Param> params,
+                         List<Mailbox> mailboxes, List<Bound> bound, List<Hook> hooks, Set<String> modes, Where where) {
+            this(type, lane, view, hears, params, mailboxes, bound, hooks, modes, where, List.of());
+        }
+
         public Component {
             Objects.requireNonNull(type, "type");
             Objects.requireNonNull(lane, "lane");
             hears = List.copyOf(hears);
+            publishes = List.copyOf(publishes);
             params = List.copyOf(params);
             mailboxes = List.copyOf(mailboxes);
             bound = List.copyOf(bound);

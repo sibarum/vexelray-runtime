@@ -3,6 +3,7 @@ package dev.vexelray.runtime.spi;
 import dev.vexelray.runtime.model.Entry;
 import dev.vexelray.runtime.model.Environment;
 import dev.vexelray.runtime.model.Generator;
+import dev.vexelray.runtime.model.Model;
 import dev.vexelray.runtime.model.Plan;
 import dev.vexelray.runtime.model.Rule;
 
@@ -64,8 +65,20 @@ public interface Profile {
     /** How a {@code @View} is driven. */
     ViewDriver views();
 
-    /** Value types accepted as shareable on their own contract, as {@code Feed} and {@code Paint} are. Local by nature. */
+    /**
+     * Value types accepted as shareable on their own contract wherever a value is judged, as the GUI's {@code Paint}
+     * is: a provided value, a job's field, a payload. Local by nature.
+     */
     Set<String> trustedValues();
+
+    /**
+     * Handles accepted on their own contract only in what crosses a lane, a payload or a job's request or reply, as the
+     * GUI's {@code Feed} is: a seam built to be handed over, and never state a holder keeps, so a provided value or a
+     * job's field of one is still refused. Local by nature. None by default.
+     */
+    default Set<String> trustedHandles() {
+        return Set.of();
+    }
 
     /** Annotations only this profile understands ({@code @Draw}); met under another profile, each is a compile error. */
     Set<String> annotations();
@@ -111,6 +124,20 @@ public interface Profile {
     }
 
     /**
+     * {@link #members(Plan, Entry)} with the model the plan was made from, for a member that reads what the plan does not
+     * carry: a channel's constant ({@link dev.vexelray.runtime.model.Channel#expression()}), as the GUI's bus graph
+     * does. What the processor calls; by default the plan's alone.
+     */
+    default List<Generator.Member> members(Model model, Plan plan, Entry entry) {
+        return members(plan, entry);
+    }
+
+    /** {@link #after(Plan, Entry)} with the model the plan was made from; what the processor calls. */
+    default List<Generator.After> after(Model model, Plan plan, Entry entry) {
+        return after(plan, entry);
+    }
+
+    /**
      * What a wiring for this profile is written as: its base, its host and its phase methods, with the entry's class
      * name and runtime name.
      */
@@ -139,6 +166,7 @@ public interface Profile {
             stages.add(new Environment.Stage(s.name(), s.payload(), s.each()));
         }
         return new Environment(phases(), modes(), roots, handBacks, refused(), mainThreadForApplication(),
-                views().drives() ? views().floorPhase() : "", stages);
+                views().drives() ? views().floorPhase() : "", stages, views().ownPackages(),
+                views().drives() && views().drainsOnMain());
     }
 }

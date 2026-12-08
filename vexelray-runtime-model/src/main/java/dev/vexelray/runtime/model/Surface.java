@@ -60,6 +60,7 @@ public record Surface(String runtime, List<Type> sends, List<Type> hears, List<S
             }
             if (p instanceof Part.Component c) {
                 hears.addAll(c.hears());
+                sends.addAll(c.publishes());
             }
             if (p instanceof Part.Job j) {
                 if (j.request() != null) {

@@ -293,7 +293,9 @@ final class Resolution {
                         + " a thread, so moving one to a lane of its own costs capacity and never behaviour. Send it"
                         + " a message");
             }
-            if (main == null && held == null) {
+            // A view drained on the main thread takes what a recipe takes there: a provided value is shared with
+            // nothing that runs beside it.
+            if (main == null && held == null && !(c.view() && env.viewsOnMain())) {
                 provided(name, parameter);
             }
             heldPart(name, parameter, held);

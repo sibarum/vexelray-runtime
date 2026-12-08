@@ -112,7 +112,7 @@ public final class BodyCheck implements TaskListener {
     private static final String OWNED = Reader.OWNED;
     private static final String COMPONENT = Reader.COMPONENT;
     private static final String SUBSCRIBE = Reader.SUBSCRIBE;
-    private static final String PUBLISHES = Reader.API + "Publishes";
+    private static final String PUBLISHES = Reader.PUBLISHES;
     private static final String BUILDER = "sibarum.atchung.Ledger.Builder";
     private static final String OUT = "sibarum.atchung.Out";
     private static final String INBOX = "sibarum.atchung.Inbox";

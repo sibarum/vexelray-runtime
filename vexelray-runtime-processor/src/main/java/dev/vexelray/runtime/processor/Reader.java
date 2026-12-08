@@ -66,6 +66,7 @@ final class Reader {
     static final String COMPONENT = API + "Component";
     static final String VIEW = API + "View";
     static final String HEARS = API + "Hears";
+    static final String PUBLISHES = API + "Publishes";
     static final String JOB = API + "Job";
     static final String SOURCE = API + "Source";
     static final String DESTINATION = API + "Destination";
@@ -104,12 +105,19 @@ final class Reader {
     private final Types types;
     private final Trees trees;
     private final javax.annotation.processing.Filer filer;
+    private final Shareable.Trust trust;
     private final List<Problem> problems = new ArrayList<>();
     /** Every type the parts name, for its {@link Value} row and, if it is a payload, its channel. */
     private final Map<Type, TypeMirror> seen = new LinkedHashMap<>();
     private final Set<Type> payloads = new LinkedHashSet<>();
 
     Reader(ProcessingEnvironment env) {
+        this(env, Shareable.Trust.NONE);
+    }
+
+    /** A reader whose values are judged with {@code trust}: the selected profile's, or every loaded one's for a library. */
+    Reader(ProcessingEnvironment env, Shareable.Trust trust) {
+        this.trust = trust;
         this.elements = env.getElementUtils();
         this.types = env.getTypeUtils();
         this.filer = env.getFiler();
@@ -211,7 +219,7 @@ final class Reader {
     // --- parts -----------------------------------------------------------------------------------------------------
 
     private Part part(TypeElement type) {
-        Type t = type(type.asType());
+        Type t = use(type.asType());     // its own Value too: whether the wiring closes it
         Where where = where(type, simple(type));
         Set<String> modes = strings(find(type, ON_MODE), "value");
         ExecutableElement constructor = constructor(type);
@@ -266,8 +274,19 @@ final class Reader {
         for (TypeElement h : classes(find(type, HEARS), "value")) {
             hears.add(payload(h.asType()));
         }
+        // What its ledger's steps send through their Out, which no sender shows: listed on the class or a method.
+        Set<Type> publishes = new LinkedHashSet<>();
+        for (TypeElement p : classes(find(type, PUBLISHES), "value")) {
+            publishes.add(payload(p.asType()));
+        }
+        for (ExecutableElement m : ElementFilter.methodsIn(type.getEnclosedElements())) {
+            for (TypeElement p : classes(find(m, PUBLISHES), "value")) {
+                publishes.add(payload(p.asType()));
+            }
+        }
         return new Part.Component(t, lane.isEmpty() ? Part.Component.DEFAULT_LANE : lane, view, hears, params,
-                mailboxes(type), view ? List.of() : bound(type, constructor), hooks(type), modes, where);
+                mailboxes(type), view ? List.of() : bound(type, constructor), hooks(type), modes, where,
+                List.copyOf(publishes));
     }
 
     private Part.Provider provider(TypeElement configuration, ExecutableElement m) {
@@ -863,15 +882,27 @@ final class Reader {
 
     // --- channels and values ---------------------------------------------------------------------------------------
 
-    /** Every {@code static final Topic<P>} the payload declares; its kind read from the initializer where there is one. */
+    /**
+     * Every {@code static final Topic<P>} declared where a payload's channel is: in the payload, or, when it declares
+     * none, in the type enclosing it, as a widget declares {@code Button.PRESSED} for {@code Button.Pressed}. Each
+     * one's kind is read from its initializer where there is one.
+     */
     private void channels(TypeElement payload, Type t, Model.Builder model) {
-        for (VariableElement f : ElementFilter.fieldsIn(payload.getEnclosedElements())) {
+        if (channels(payload, payload, t, model) == 0 && payload.getEnclosingElement() instanceof TypeElement owner) {
+            channels(owner, payload, t, model);
+        }
+    }
+
+    /** The channels of {@code payload} that {@code in} declares, added to {@code model}; how many there were. */
+    private int channels(TypeElement in, TypeElement payload, Type t, Model.Builder model) {
+        int count = 0;
+        for (VariableElement f : ElementFilter.fieldsIn(in.getEnclosedElements())) {
             if (!f.getModifiers().containsAll(Set.of(Modifier.STATIC, Modifier.FINAL))
                     || !(f.asType() instanceof DeclaredType d) || !isType(d, TOPIC) || d.getTypeArguments().size() != 1
                     || !types.isSameType(d.getTypeArguments().get(0), payload.asType())) {
                 continue;
             }
-            String expression = payload.getQualifiedName() + "." + f.getSimpleName();
+            String expression = in.getQualifiedName() + "." + f.getSimpleName();
             String kind = factory(f);
             if ("of".equals(kind)) {
                 kind = "edge";      // Topic.of is an edge by another name
@@ -894,7 +925,9 @@ final class Reader {
             }
             Channel channel = new Channel(t, expression, "state".equals(kind), where(f, expression), keyed);
             model.channel(has(f, LOCAL) ? channel.asLocal() : channel);
+            count++;
         }
+        return count;
     }
 
     /** {@code state} or {@code edge}: the method a topic's initializer calls, or {@code null} with no source to read. */
@@ -947,8 +980,8 @@ final class Reader {
         }
         TypeElement closeable = elements.getTypeElement("java.lang.AutoCloseable");
         boolean closes = closeable != null && types.isAssignable(types.erasure(element.asType()), closeable.asType());
-        return new Value(type, has(element, MAIN_THREAD), Shareable.why(mirror), has(element, INTRABUF), deadline, key,
-                closes, where(element, simple(element)), Shareable.crossing(mirror),
+        return new Value(type, has(element, MAIN_THREAD), Shareable.why(mirror, trust), has(element, INTRABUF), deadline, key,
+                closes, where(element, simple(element)), Shareable.crossing(mirror, trust),
                 Boolean.TRUE.equals(value(find(element, BINDABLE), "identity")));
     }
 

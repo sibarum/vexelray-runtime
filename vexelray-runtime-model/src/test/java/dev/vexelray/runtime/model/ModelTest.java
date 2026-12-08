@@ -168,6 +168,38 @@ final class ModelTest {
         error(out, "T2.6: Editor takes store");
     }
 
+    /**
+     * A view drained on the main thread hears its driver's own messages without a crossing (T2.4) and takes a provided
+     * value that is not shareable (T2.6), as the old processor's views did; a message of the application's it hears is
+     * still a crossing, and a profile whose views are not drained on the main thread is held to T2.6.
+     */
+    @Test
+    void aViewOnTheMainThreadHearsItsDriversMessagesAndTakesWhatARecipeTakes() {
+        Type pressed = Type.of("gui.Button.Pressed");
+        Type view = Type.of("app.Panel");
+        Part.Component panel = new Part.Component(view, Part.Component.DEFAULT_LANE, true, List.of(),
+                List.of(p("store", STORE)), List.of(Mailbox.of("pressed", pressed), Mailbox.of("save", SAVE)),
+                List.of(), List.of(), Set.of(), Where.named("Panel"));
+        Environment onMain = new Environment(ENV.phases(), ENV.modes(), ENV.roots(), ENV.handBacks(), ENV.refused(),
+                true, "config", ENV.stages(), Set.of("gui."), true);
+        Model.Outcome out = Model.in(onMain)
+                .value(Value.unshareable(STORE, "it has a mutable field"))
+                .value(Value.unshareable(pressed, "it holds the widget"))
+                .value(Value.unshareable(SAVE, "it holds a byte[]"))
+                .channel(Channel.edge(pressed, "gui.Button.PRESSED")).channel(Channel.edge(SAVE, "app.Save.TOPIC"))
+                .part(provider("store", STORE)).part(panel)
+                .build().check();
+        assertTrue(out.problems().stream().noneMatch(pr -> pr.message().contains("T2.6")), out.problems()::toString);
+        assertTrue(out.problems().stream().noneMatch(pr -> pr.message().contains("receives Pressed")),
+                out.problems()::toString);
+        error(out, "T2.4: Panel.save() receives Save");
+
+        Environment offMain = new Environment(ENV.phases(), ENV.modes(), ENV.roots(), ENV.handBacks(), ENV.refused(),
+                true, "config", ENV.stages(), Set.of("gui."), false);
+        error(Model.in(offMain).value(Value.unshareable(STORE, "it has a mutable field"))
+                .part(provider("store", STORE)).part(panel).build().check(), "T2.6: Panel takes store");
+    }
+
     @Test
     void theRawBusAnExecutorAndAProfilesRefusalAreRefused() {
         Model.Outcome out = model()

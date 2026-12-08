@@ -4,6 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * What the kind of executable contributes to the model: the facts a {@code Profile} states, as data the checks read.
@@ -17,10 +18,32 @@ import java.util.Objects;
  * @param applicationMainThread whether application code may own the main thread (plan §2.3)
  * @param viewFloor    the earliest phase a view is built in, or empty when this profile cannot drive a view at all
  * @param stages       the lifecycle stages a hook may name, besides the runtime's {@link #BUILT_IN_STAGES}
+ * @param viewPackages package prefixes whose messages a view hears without a crossing: its driver's own, published on
+ *                     the thread the view is drained on (T2.4)
+ * @param viewsOnMain  whether views are drained on one thread, the main one: then a view may take a provided value
+ *                     that is not shareable, as a recipe does, since nothing it shares the value with runs beside it
+ *                     (T2.6)
  */
 public record Environment(List<String> phases, List<String> modes, List<Root> roots, List<HandBack> handBacks,
                           Map<String, String> refused, boolean applicationMainThread, String viewFloor,
-                          List<Stage> stages) {
+                          List<Stage> stages, Set<String> viewPackages, boolean viewsOnMain) {
+
+    /** An environment whose views, if any, have no packages of their own and are not drained on the main thread. */
+    public Environment(List<String> phases, List<String> modes, List<Root> roots, List<HandBack> handBacks,
+                       Map<String, String> refused, boolean applicationMainThread, String viewFloor,
+                       List<Stage> stages) {
+        this(phases, modes, roots, handBacks, refused, applicationMainThread, viewFloor, stages, Set.of(), false);
+    }
+
+    /** Whether {@code payload}, heard by a view, is its driver's own message, published where the view is drained. */
+    public boolean viewOwns(Type payload) {
+        for (String prefix : viewPackages) {
+            if (payload.name().startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /** The stages every executable has (plan §2.9). */
     public static final List<String> BUILT_IN_STAGES = List.of("started", "stopping", "stopped");
@@ -69,6 +92,7 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
         refused = Map.copyOf(refused);
         Objects.requireNonNull(viewFloor, "viewFloor");
         stages = List.copyOf(stages);
+        viewPackages = Set.copyOf(viewPackages);
         if (phases.isEmpty()) {
             throw new IllegalArgumentException("an environment has at least one phase");
         }
