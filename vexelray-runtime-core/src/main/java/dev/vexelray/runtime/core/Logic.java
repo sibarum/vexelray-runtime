@@ -1,4 +1,5 @@
 // Copied from vexelray-framework 3aded73:vexelray-framework-shell/src/main/java/dev/vexelray/framework/shell/Logic.java
+// Departs: the logic's thread lets the declared lanes go, and a lane that outstays its stop delivers nothing more.
 // Departs: flushes the components' bindings after each tick that ran to quiescence (bindings plan B0).
 package dev.vexelray.runtime.core;
 
@@ -97,6 +98,10 @@ public final class Logic implements WakeSource, AutoCloseable {
     private volatile boolean arrived;
     private volatile boolean running;
     private volatile boolean stopped;
+    /** Whether the close has given up waiting: from here nothing more is delivered. See {@link #abandon}. */
+    private volatile boolean abandoned;
+    /** Whether the bindings are being flushed, which runs components' code outside the lanes' gauges. */
+    private volatile boolean flushing;
     private volatile Thread thread;
     /** The declared lanes' threads, or null when there are none or the ticks run on the main thread. */
     private Crew crew;
@@ -230,18 +235,26 @@ public final class Logic implements WakeSource, AutoCloseable {
         if (flushOrder == null) {
             flushOrder = Bindings.inOrder(bindings);
         }
-        for (Bindings b : flushOrder) {
-            try {
-                b.flush();
-            } catch (RuntimeException | Error e) {
-                if (!running) {
-                    Diagnostics.dropped("the logic lane", "a binding while stopping", e.toString());
-                    continue;
+        flushing = true;
+        try {
+            for (Bindings b : flushOrder) {
+                if (abandoned) {
+                    return;
                 }
-                Atchung.fatal().fault(new IllegalStateException(b.part() + "'s bindings failed at the end of a tick,"
-                        + " and nothing declared the failure: " + e, e));
-                throw e;
+                try {
+                    b.flush();
+                } catch (RuntimeException | Error e) {
+                    if (!running) {
+                        Diagnostics.dropped("the logic lane", "a binding while stopping", e.toString());
+                        continue;
+                    }
+                    Atchung.fatal().fault(new IllegalStateException(b.part() + "'s bindings failed at the end of a"
+                            + " tick, and nothing declared the failure: " + e, e));
+                    throw e;
+                }
             }
+        } finally {
+            flushing = false;
         }
     }
 
@@ -311,7 +324,7 @@ public final class Logic implements WakeSource, AutoCloseable {
         checkDeclarations();
         List<String> names = new ArrayList<>(declaredLanes.keySet());
         if (!onMain && !names.isEmpty()) {
-            crew = new Crew(lanes, lanes.busy(LANE), names);
+            crew = new Crew(lanes, lanes.busy(LANE), names, () -> abandoned);
             runner = crew;
         } else {
             runner = inTurn(names);
@@ -324,7 +337,15 @@ public final class Logic implements WakeSource, AutoCloseable {
             }
             return;
         }
-        thread = lanes.logic(this::runUntilStopped);
+        thread = lanes.logic(() -> {
+            try {
+                runUntilStopped();
+            } finally {
+                if (crew != null) {
+                    crew.close();
+                }
+            }
+        });
     }
 
     /** Record what the component owning the inbox {@code name} declared it hears ({@code @Hears}). */
@@ -437,7 +458,9 @@ public final class Logic implements WakeSource, AutoCloseable {
                 Lanes.Busy busy = gauges[Math.min(i, gauges.length - 1)];
                 busy.enter();
                 try {
-                    work.lane(i);
+                    if (!abandoned) {
+                        work.lane(i);
+                    }
                 } finally {
                     busy.exit();
                 }
@@ -497,8 +520,10 @@ public final class Logic implements WakeSource, AutoCloseable {
     }
 
     /**
-     * Stop: say so, end the park, and wait for the last tick; then let the declared lanes go. In single-thread mode the
-     * last tick runs here, on the thread closing the application. Idempotent.
+     * Stop: say so, end the park, and wait for the last tick, after which the logic's thread lets the declared lanes go.
+     * In single-thread mode the last tick runs here, on the thread closing the application. Returns after
+     * {@value #JOIN_MILLIS} ms whether or not the tick has ended: {@link Lanes#close} then interrupts what is left and
+     * waits for it. Idempotent.
      */
     @Override
     public void close() {
@@ -519,8 +544,19 @@ public final class Logic implements WakeSource, AutoCloseable {
         } else if (onMain && wasRunning) {
             lastTick();
         }
-        if (crew != null) {
-            crew.close();
-        }
+    }
+
+    /**
+     * Deliver nothing more, on any lane: the lanes have had their time to stop, and components are about to be closed.
+     * A handler already running goes on, and {@link #inside} says where; a lane found outside one starts no other. Each
+     * side writes its own flag before it reads the other's, so one of them always sees the other.
+     */
+    void abandon() {
+        abandoned = true;
+    }
+
+    /** Whether components' code is running on {@code lane} now ({@link Component#DEFAULT_LANE}: the logic's share). */
+    boolean inside(String lane) {
+        return flushing || lanes.busy(Component.DEFAULT_LANE.equals(lane) ? LANE : lane).inside();
     }
 }

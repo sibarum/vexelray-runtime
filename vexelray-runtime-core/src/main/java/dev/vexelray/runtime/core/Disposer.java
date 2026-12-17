@@ -1,9 +1,12 @@
 // Copied from vexelray-framework 3aded73:vexelray-framework-core/src/main/java/dev/vexelray/framework/core/Disposer.java
+// Departs: the lanes are stopped before the first resource is closed (quiesce), and a component is held with its lane.
 package dev.vexelray.runtime.core;
 
 import dev.vexelray.runtime.api.Stability;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
+import sibarum.probe.Log;
 
 /**
  * Closes what the container built, in reverse construction order, without letting one failure hide the rest.
@@ -20,7 +23,12 @@ import java.util.List;
  * resource that still holds a handle to it. On this stack that surfaces as a driver-level crash during
  * shutdown: after the last frame, hard to reproduce, and easy to dismiss as "it was exiting anyway".
  *
- * <p><b>Every close is attempted.</b> A throwing close is recorded and the walk continues, because the
+ * <p><b>The lanes first.</b> Before any resource is closed, everything that runs application code is stopped and waited
+ * for ({@code quiesce}), so a {@code close()} never frees what a handler on another thread is still using. The wait is
+ * bounded, so a lane can outstay it: a component still inside a handler then is <em>not</em> closed (see
+ * {@link #register(AutoCloseable, String)}).
+ *
+ * <p><b>Every other close is attempted.</b> A throwing close is recorded and the walk continues, because the
  * remaining resources are native handles and skipping them leaks them. The first failure is rethrown with the
  * later ones attached as suppressed exceptions, which is the same shape try-with-resources produces and reads
  * the same way in a log.
@@ -28,8 +36,17 @@ import java.util.List;
 @Stability(Stability.Level.EXPERIMENTAL)
 public final class Disposer implements AutoCloseable {
 
-    private final List<AutoCloseable> resources = new ArrayList<>();
+    private static final Log LOG = Log.of("runtime.disposer");
+
+    /** A resource, and the lane its handlers run on; null for one no lane runs. */
+    private record Held(AutoCloseable resource, String lane) {
+    }
+
+    private final List<Held> resources = new ArrayList<>();
     private final List<Runnable> beforeClose = new ArrayList<>(1);
+
+    private Runnable quiesce = () -> { };
+    private Predicate<String> inside = lane -> false;
 
     private boolean closed;
 
@@ -43,11 +60,23 @@ public final class Disposer implements AutoCloseable {
      * @return {@code resource}, so a call can wrap a construction expression
      */
     public <T extends AutoCloseable> T register(T resource) {
+        return register(resource, null);
+    }
+
+    /**
+     * {@link #register(AutoCloseable)}, for a component whose handlers run on {@code lane}.
+     *
+     * <p>If the lane is still inside a handler when the component's turn comes, having outstayed the bound it was given
+     * to stop, the component is left open, and that is logged with its lane's name. Closing it would free what the
+     * handler is using, which for a native handle is a crash rather than an exception; leaving it costs a leak in a
+     * process that is ending. Everything else is still closed in its turn.
+     */
+    public <T extends AutoCloseable> T register(T resource, String lane) {
         if (closed) {
             throw new IllegalStateException("already closed; nothing more can be registered");
         }
         if (resource != null) {
-            resources.add(resource);
+            resources.add(new Held(resource, lane));
         }
         return resource;
     }
@@ -61,6 +90,16 @@ public final class Disposer implements AutoCloseable {
      */
     public void beforeClose(Runnable action) {
         beforeClose.add(action);
+    }
+
+    /**
+     * What stops the lanes: {@code stop} runs once, after every {@link #beforeClose} action and before the first
+     * resource is closed, and returns when the lanes have stopped or outstayed their bound. After it, {@code inside}
+     * says whether a lane is still in a handler; once it has answered no for a lane, no handler may start there again.
+     */
+    void quiesce(Runnable stop, Predicate<String> inside) {
+        this.quiesce = stop;
+        this.inside = inside;
     }
 
     /** How many resources are registered. */
@@ -86,9 +125,24 @@ public final class Disposer implements AutoCloseable {
                 failure = t;
             }
         }
+        try {
+            quiesce.run();
+        } catch (Throwable t) {
+            if (failure == null) {
+                failure = t;
+            } else {
+                failure.addSuppressed(t);
+            }
+        }
         for (int i = resources.size() - 1; i >= 0; i--) {
+            Held held = resources.get(i);
+            if (held.lane() != null && inside.test(held.lane())) {
+                LOG.error("{} is left open: its lane, {}, is still inside a handler after the time it was given to stop",
+                        held.resource().getClass().getName(), held.lane());
+                continue;
+            }
             try {
-                resources.get(i).close();
+                held.resource().close();
             } catch (Throwable t) {
                 if (failure == null) {
                     failure = t;

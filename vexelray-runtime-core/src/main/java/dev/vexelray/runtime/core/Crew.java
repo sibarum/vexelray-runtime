@@ -1,4 +1,5 @@
 // Copied from vexelray-framework 3aded73:vexelray-framework-shell/src/main/java/dev/vexelray/framework/shell/Crew.java
+// Departs: delivers nothing once the lanes are abandoned, and is closed by the thread that runs the ticks.
 package dev.vexelray.runtime.core;
 
 import dev.vexelray.runtime.core.Lanes;
@@ -6,6 +7,7 @@ import sibarum.atchung.Tick;
 
 import java.util.List;
 import java.util.concurrent.Phaser;
+import java.util.function.BooleanSupplier;
 
 /**
  * The declared lanes' threads: what runs a round's lanes in parallel for the logic's {@link Tick}
@@ -30,14 +32,17 @@ final class Crew implements Tick.Lanes, AutoCloseable {
 
     /** Lane 0's gauge: the logic lane's, entered around its share on the thread running the tick. */
     private final Lanes.Busy logic;
+    /** Whether the close has given up on the lanes, when nothing more may be delivered. Read inside the gauge. */
+    private final BooleanSupplier abandoned;
 
     /**
      * One thread per name in {@code declared}, lane {@code i + 1} for the {@code i}th, started here and idle until a
      * round. Each lane's share is watched by its own gauge, so a wedged lane is reported by its name, and the lanes
      * waiting for it at the round's end are not reported with it.
      */
-    Crew(Lanes lanes, Lanes.Busy logic, List<String> declared) {
+    Crew(Lanes lanes, Lanes.Busy logic, List<String> declared, BooleanSupplier abandoned) {
         this.logic = logic;
+        this.abandoned = abandoned;
         for (int i = 0; i < declared.size(); i++) {
             start.register();
             done.register();
@@ -56,7 +61,9 @@ final class Crew implements Tick.Lanes, AutoCloseable {
         if (count > 0) {
             logic.enter();
             try {
-                work.lane(0);
+                if (!abandoned.getAsBoolean()) {
+                    work.lane(0);
+                }
             } finally {
                 logic.exit();
             }
@@ -72,7 +79,9 @@ final class Crew implements Tick.Lanes, AutoCloseable {
             if (lane < count) {
                 busy.enter();
                 try {
-                    work.lane(lane);
+                    if (!abandoned.getAsBoolean()) {
+                        work.lane(lane);
+                    }
                 } finally {
                     busy.exit();
                 }
@@ -83,7 +92,10 @@ final class Crew implements Tick.Lanes, AutoCloseable {
         }
     }
 
-    /** Let every lane's thread return. Called once no round is running, by whoever ran the last one. */
+    /**
+     * Let every lane's thread return. Called once no round is running, by the thread that ran the last one: from
+     * another, it would end a round a lane is still in, and the tick would go on without it.
+     */
     @Override
     public void close() {
         stopping = true;

@@ -107,10 +107,10 @@ public final class Jobs {
             }
         }, shell.jobLane(lane));
         closing.subscription = subscription;
-        shell.disposer().register(closing);
+        shell.closesFirst(closing);
     }
 
-    /** The subscription, closed with the application before the lanes are, and whether it has been. */
+    /** The subscription, closed before the lanes are stopped, and whether it has been. */
     private static final class Closing implements AutoCloseable {
         volatile boolean closed;
         Subscription subscription;

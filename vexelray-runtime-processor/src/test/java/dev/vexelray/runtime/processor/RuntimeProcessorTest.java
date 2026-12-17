@@ -585,13 +585,14 @@ final class RuntimeProcessorTest {
         assertFalse(src.contains("new app.Config()"), src);
     }
 
-    /** A part that holds a resource implements AutoCloseable and the wiring closes it, though nothing takes it. */
+    /** A part that holds a resource implements AutoCloseable and the wiring closes it, with its lane, though nothing
+     * takes it. */
     @Test
     void aCloseableComponentNothingTakesIsClosedByTheWiring() throws IOException {
         Compiled c = compile(ENTRY, IMPORTS + "@Component\npublic final class Holder implements AutoCloseable {\n"
                 + "    public Holder() {}\n    @Override public void close() {}\n}\n");
         assertTrue(c.ok(), c.toString());
         String wiring = Files.readString(c.generated().resolve("app/AppWiring.java"));
-        assertTrue(wiring.contains("host.disposer().register(holder);"), wiring);
+        assertTrue(wiring.contains("host.disposer().register(holder, \"<default>\");"), wiring);
     }
 }

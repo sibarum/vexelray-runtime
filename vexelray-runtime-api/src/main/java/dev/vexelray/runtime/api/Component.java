@@ -50,7 +50,9 @@ import java.lang.annotation.Target;
  * {@code vexelray-framework-core}, whose own note is worth reading beside this one.
  *
  * <p>If the component holds a resource, implement {@link AutoCloseable}: it is closed in reverse construction
- * order at shutdown, after the last tick has delivered what was queued.
+ * order at shutdown, after the last tick has delivered what was queued and every lane has stopped, so never while one of
+ * its own methods is running. The wait is bounded: a component whose lane is still inside a method when the bound
+ * passes is not closed at all, which is logged, since closing it would free what that method is using.
  *
  * <p><b>Checked and generated.</b> {@code vexelray-runtime-processor} holds every rule above that a declaration
  * can decide, and the generated wiring constructs each component in its inferred phase, subscribes its mailboxes on

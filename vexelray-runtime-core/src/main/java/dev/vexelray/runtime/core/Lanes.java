@@ -278,6 +278,11 @@ public final class Lanes implements AutoCloseable {
         public void exit() {
             since = IDLE;
         }
+
+        /** Whether the lane's thread is inside a delivery now. Any thread. */
+        boolean inside() {
+            return since != IDLE;
+        }
     }
 
     /**

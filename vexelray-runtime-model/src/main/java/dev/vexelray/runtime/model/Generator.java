@@ -690,7 +690,9 @@ public final class Generator {
         }
         Value v = model.value(p.type());
         if (handBack == null && v != null && v.closeable()) {
-            after.add("host.disposer().register(" + field + ");");
+            // A component with its lane, so one still inside a handler at shutdown is not closed under it.
+            String lane = p instanceof Part.Component c && !c.view() ? ", " + literal(c.lane()) : "";
+            after.add("host.disposer().register(" + field + lane + ");");
         }
         String name = p.type().name();
         for (Mailbox m : p instanceof Part.Job ? List.<Mailbox>of() : p.mailboxes()) {

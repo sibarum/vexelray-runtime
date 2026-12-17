@@ -44,8 +44,10 @@ import java.util.function.IntConsumer;
  *       open their mailboxes.</li>
  *   <li>The host's main thread does its kind's work: a window's frame loop, a main-thread daemon, or waiting.</li>
  *   <li>{@link #close()}: {@code stopping} fires (daemons superseded first), the daemons end within their bound,
- *       {@code stopped} fires, and the {@link Disposer} closes everything in reverse construction order, the lanes and
- *       the watchdog last.</li>
+ *       {@code stopped} fires, the lanes run their last tick and stop within their bound, and the {@link Disposer}
+ *       closes everything in reverse construction order, the watchdog last. So no component is closed while a handler
+ *       of its own is running; one whose lane outstays the bound is left open ({@link Disposer#register(AutoCloseable,
+ *       String)}).</li>
  * </ol>
  */
 @Stability(Stability.Level.EXPERIMENTAL)
@@ -110,17 +112,14 @@ public class Host implements AutoCloseable {
             lifecycle.declare(s);
         }
         this.daemons = new Daemons(bus);
+        disposer.quiesce(this::stopLanes, lane -> logic != null && logic.inside(lane));
         if (replaying) {
-            disposer.register(lanes);
             return;
         }
         // First registration, so it is the last thing closed: the backstop for the rest of the teardown (Shell's order).
         disposer.register(watchdog);
-        disposer.register(lanes);
         if (recording != null) {
-            // On a thread of the lanes, closed before them.
-            recording.start(lanes);
-            disposer.register(recording);
+            recording.start(lanes);   // on a thread of the lanes, so stopped with them (stopLanes)
         }
         disposer.beforeClose(timer::close);
     }
@@ -188,6 +187,46 @@ public class Host implements AutoCloseable {
     /** The main thread's pulse, for a host whose main thread loops, so the watchdog can tell idle from wedged. */
     public MainThreadBeat beat() {
         return beat;
+    }
+
+    /** The jobs' subscriptions, closed before the lanes stop. */
+    private final List<AutoCloseable> closesFirst = new ArrayList<>();
+
+    /** Close {@code subscription} before the lanes stop, so the last tick asks nothing of a job lane that is ending. */
+    void closesFirst(AutoCloseable subscription) {
+        closesFirst.add(subscription);
+    }
+
+    /**
+     * Stop everything that runs a part's code on a lane, before the first part is closed ({@link Disposer#quiesce}), and
+     * after the timer and the sources have stopped, so what they sent last is in the last tick:
+     *
+     * <ol>
+     *   <li>the jobs take no more requests, and a failure of one in flight is no longer a fault;</li>
+     *   <li>the logic lane runs its last tick, to components that are all still open, and is waited for uninterrupted;</li>
+     *   <li>the lanes are closed: what is left is interrupted, and waited for within their bound, the jobs in flight
+     *       with them;</li>
+     *   <li>whatever outstayed that delivers nothing more ({@link Logic#abandon}).</li>
+     * </ol>
+     */
+    private void stopLanes() {
+        for (AutoCloseable c : closesFirst.reversed()) {
+            try {
+                c.close();
+            } catch (Exception e) {
+                LOG.error("a job's subscription did not close: {}", e.toString());
+            }
+        }
+        if (logic != null) {
+            logic.close();
+        }
+        if (recording != null) {
+            recording.close();
+        }
+        lanes.close();
+        if (logic != null) {
+            logic.abandon();
+        }
     }
 
     /** The runtime's threads. Not public, as in {@code Shell}: what runs where is the runtime's to decide (T2.5, T7.2). */
@@ -381,7 +420,6 @@ public class Host implements AutoCloseable {
             if (logicWake != null) {
                 logic.onWake(logicWake);
             }
-            disposer.register(logic);
             if (started) {
                 logic.start();
             }
@@ -619,7 +657,8 @@ public class Host implements AutoCloseable {
 
     /**
      * The orderly close: {@code stopping} (every daemon superseded first, so a long delivery returns), the daemons
-     * ended within their bound, {@code stopped}, then everything the {@link Disposer} holds in reverse order.
+     * ended within their bound, {@code stopped}, the lanes stopped within theirs, then everything
+     * the {@link Disposer} holds in reverse order.
      * Idempotent; any thread but a daemon's.
      */
     @Override

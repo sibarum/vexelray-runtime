@@ -55,12 +55,14 @@ These are mechanical and are not repeated per file:
 
 | File | Source | Departs |
 |---|---|---|
-| `Timer`, `Disposer`, `Stalled`, `MainThreadBeat`, `WakeSource` | `-core` | Repackaged only. `Timer` and its test from `65fb61e` (diffed forward, 2026-12-06). |
+| `Timer`, `Stalled`, `MainThreadBeat`, `WakeSource` | `-core` | Repackaged only. `Timer` and its test from `65fb61e` (diffed forward, 2026-12-06). |
+| `Disposer` | `-core` | Since 2026-12-17 the lanes are no longer resources in it: `Host` stops them (`quiesce`: the jobs' subscriptions, the last tick, the lanes) before the first resource is closed, so no component is closed while a handler of its own runs (`CloseOrderTest`). The generated wiring registers a component with its lane (`register(part, lane)`), and one whose lane is still inside a handler after the bound is left open and logged; everything else is closed. |
 | `Watchdog` | `-core` | `watch(stalls, shortest)`: more to watch than the lanes, each by its own timeouts (a runtime's daemons, plan Q20); `heartbeat(every)`, a line in the log saying it is looking and what is stalled. |
 | `Lanes` | `-core` | `jobs(String lane)` added: a named job lane is a bounded pool of its own (cores threads, idle threads let go), its group under the job lane's, closed with the rest. |
 | `Ask`, `Answer` | `-core` | Links to `CloseRequested` became `{@code}` (Q5). |
 | `Launch` | `-core` | `RunMode` → `String mode`: `SESSION` (was `WINDOWED`) and `FIXED` (was `FRAMES`), plus a reserved `--mode=<name>` for a profile's other modes. |
-| `Crew`, `Senders`, `Absences`, `Sources`, `Destinations` | `-shell` | The rewrites above only. |
+| `Crew` | `-shell` | Closed by the logic's own thread after its last tick, and delivers nothing once the close has given up on the lanes (`Logic.abandon`), 2026-12-17. |
+| `Senders`, `Absences`, `Sources`, `Destinations` | `-shell` | The rewrites above only. |
 | `UncleanExits` | `-shell` | Public since 2026-12-06 (migration plan D17), with what the GUI's start and `Headless` call; logs as `runtime.crash`. Unchanged at the framework's `a5c48f3`. |
 | `InputRecording`, `Replay` (2026-12-06, from `a5c48f3`, migration plan D15) | `-shell` | In `-core` beside `Host`, which holds the recording (`--replayable`, `Host.REPLAYABLE`), its `again` and a public `replay()`. `Replay` runs on a `Host`: the run says how to build its parts again (`Host.replayHost`, `Host.rebuild`: `config` and `run` here, which the GUI's host overrides with `CONFIG` and `MODEL`), and says "the same sends" where it said "widget writes". `HeadlessHost`'s replay host has the same settings file and stages. Copied with `ReplayTest`, on a `Host`. |
 | `Logic` | `-shell` | Flushes the components' bindings after each tick that ran to quiescence, in the order of their reads (`adopt`, `again`, `afterTick`; bindings plan B0). A tick with nothing delivered and no flush owed runs as before. |
