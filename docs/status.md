@@ -1,0 +1,62 @@
+# Status
+
+Where `vexelray-runtime` stands, as of 2026-12-17. The plans hold the detail and the reasons. This page is the
+summary, and it should be updated whenever a milestone moves.
+
+## Built
+
+| Milestone | What | Done |
+|---|---|---|
+| **R0** | The repository, its modules, the architecture guards | 2026-11-30 |
+| **R1** | The framework's generic half, copied, with its tests ([copied.md](copied.md)) | 2026-11-30 |
+| **R2** | The vocabulary: `@Daemon`, the lifecycle hooks, `@VexelRuntime`, `@OnMode(String[])`, `@View` without windows, `@Job(lane)`, the portability annotations | Ruled 2026-11-28 |
+| **R3** | The profile SPI, the headless profile, `-host`, the wiring model and generator, the `greeter` on the JVM and natively | By 2026-11-30 |
+| **R4** | Daemons: threads, ordered mailboxes, hooks on the daemon's thread, supersession, a main-thread daemon, pacing, ordered bounded close | By 2026-11-30 |
+| **R5** | Runtimes spawning runtimes: in-JVM or child process, over in-VM, `uds` or `tcp`, link states, restarts, outboxes, one binary holding every runtime, `Runtimes` | 2026-11-30 |
+| **R6a** | The knowledge engine on the runtime (its slice R): the shard's steps on daemons, a server spawning shard replicas, one native binary through kills and restarts, the engine's suites on daemons | 2026-12-06 |
+| **Bindings B0–B2** | `@Bindable`, `Owned`, `Live`, `@Derive`, `@Changed`: checked, generated, and run natively ([bindings.md](plans/bindings.md)) | 2026-11-29 |
+| **Counted spawns** (Q22) | `@Spawn(count)` and `spawn.<name>.count` | 2026-11-30 |
+| **Accepted links** (Q23) | `@Accept`, `@Connect`, `Peer`, `PeerSender`, `Overflow` | 2026-12-06 |
+| **`Background`** | A runtime on its own thread inside another program (the engine's G5) | 2026-12-17 |
+| **Lanes stop before parts close** | `Host.stopLanes` quiesces every lane before the disposer closes anything | 2026-12-17 |
+
+**The framework is on the runtime.** `vexelray-framework` moved onto it in its own plan
+([runtime-migration.md](../../vexelray-framework/docs/plans/runtime-migration.md), M0–M6, done 2026-12-08). The
+framework is now the runtime's GUI profile. Every consumer on 0.2.x and `develop` moved with its tests passing,
+generated wirings matched before and after, and the framework's binaries build natively with no hand-written config.
+[copied.md](copied.md) is closed: the files listed there are the code now, not copies.
+
+## Waiting on others
+
+| Item | Waits on | Notes |
+|---|---|---|
+| **R6b**: three replica runtimes and a gateway on loopback pass the engine's first replication test | The knowledge engine's **M8** (replication) | M8 comes after the engine's MVP (M0–M7). Its slice 5 (M7's first half) was finished on 2026-12-17; slice 6 and M6 (auth) are not planned yet. The gateway runtime moved to the engine's M9. |
+| **Bindings B3**: `Timed<T>`, the kronometer adapter | Was the GUI profile, which now exists | Unblocked since 2026-12-08, not started |
+| **The diagnostics link** across a spawned child | The `vexelray-gui-automation` split | |
+| **Pontif as a front end** | Pontif's own work | The model and generator are ready for it ([profiles.md](guide/profiles.md#one-model-several-front-ends)) |
+
+## Designed, not built
+
+- **Clusters** ([clusters.md](plans/clusters.md)). The direction was ruled on 2026-11-23: one binary deployed
+  everywhere, roles and a manifest, connectivity per link, a preboot gate. Built so far: link states, outboxes,
+  restarts and `--runtime`. Not built: roles and the manifest, `@Link` and its per-sender policy, the link state as a
+  topic, peer and role hooks, preboot and go-live, joining a live cluster.
+
+## Open questions
+
+From [clean-slate.md](plans/clean-slate.md) §5:
+
+| | Question | Where it stands |
+|---|---|---|
+| **Q4** | Does an embedded runtime keep its own watchdog and lanes, or share its host's? | Open. `Background` gives it its own; nothing shares yet. |
+| **Q5** | A generic "shutdown requested: finish or refuse" | Left to the GUI profile for the migration (MQ3). The "your parent is stopping" half is answered by links. Generalising later only adds. |
+| **Q9** | One entry per compilation; shared logic compiled with no entry | The engine's slice R used this shape three times and it held. Awaiting a formal ruling. |
+| **Q18** | Quiescence and well-clocked cycles over daemons, for Pontif | Needs re-expressing as a protocol over messages |
+| **Q19** | Snapshot reads across daemons | A library above the runtime, or the knowledge engine |
+| **Q21** | Which fields decide a write | A future direction, not scheduled |
+
+## Drafts
+
+The API is marked `@Stability(EXPERIMENTAL)` until the v1 freeze pass. Some spellings are drafts by ruling and may
+still change: `@Spawn`'s `in` and `restarts`, `@VexelRuntime(spawned)`, and `@Surface`. Each says so in its
+Javadoc.

@@ -1,6 +1,9 @@
 # Bindings: state dependencies declared, wiring generated
 
-Status: **B0, B1 and B2 built; BQ1–BQ10 ruled (2026-11-29, §8); B3 waits on the GUI profile.** B0 and B1's model
+*The design record. How to use bound state is in [concepts.md](../guide/concepts.md#bound-state).*
+
+Status: **B0, B1 and B2 built; BQ1–BQ10 ruled (2026-11-29, §8); B3 waited on the GUI profile, which exists since
+2026-12-08 (the framework's runtime migration), so B3 is unblocked and not started.** B0 and B1's model
 half on 2026-11-21: `Owned`, `Live`, `@Bindable`, `@Derive` and `@Changed` in `-api` as drafts, `Bindings` and
 `BindingGraph` in `-core`, flushed by daemons and the logic lane (§7.1 has what B0 found), and §4.1's checks on the
 clean-slate plan's wiring model (§7.2). B2 on 2026-11-29: the processor reads bound state and surfaces those checks at

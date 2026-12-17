@@ -4,8 +4,11 @@ Status: **R0 to R5 built** (R0 and R1 closed 2026-11-30, `Report` aside by desig
 2026-11-30), **R6a built** as the knowledge engine's slice R (2026-12-06; R6b waits for the engine's M8); §4.0 has
 the detail. The author chose the repository
 name and ruled on `@Daemon` and the runtime model, and chose a clean-slate design over an in-place extraction, on
-2026-11-17. In `vexelray-framework`, only R0's additive entries changed: the runtime in `vexelray-bom` and in
-`bootstrap.sh`; no consumer's build changed.
+2026-11-17. §4.2, moving `vexelray-framework` onto the runtime, was done in that repository's own plan by 2026-12-08:
+the framework is now the runtime's GUI profile.
+
+*This is the design record. For how to use the runtime, read the guides in [../guide](../guide); for a summary of
+where things stand, [../status.md](../status.md).*
 
 The compile-time wiring in `vexelray-framework`, the `-api` vocabulary and the `-processor` that reads it, was written for a
 desktop application with a window. Most of it isn't about windows. It describes how *any* VexelRay process is put

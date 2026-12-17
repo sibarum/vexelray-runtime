@@ -1,5 +1,7 @@
 # Clusters: where a daemon runs, and how a network of runtimes comes online
 
+*The design record. What is built of it is in [links.md](../guide/links.md).*
+
 Status: **direction ruled in conversation** (2026-11-23). The author ruled the shape of the design (§1).
 **Built since, for a runtime spawning a child** (the clean-slate plan's R5, 2026-11-29 and 2026-11-30): §4.1's
 states for a spawned link (`LinkState`: connected, disconnected, lost), §4.2's outbox for a child process (states
