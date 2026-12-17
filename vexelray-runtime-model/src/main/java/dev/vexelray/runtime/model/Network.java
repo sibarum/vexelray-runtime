@@ -106,7 +106,8 @@ final class Network {
                         + " PeerSender");
             }
         }
-        boolean accepts = !model.accepts().isEmpty();
+        // A library of parts has no entry to declare an end on: each runtime that lists its parts is held to this.
+        boolean accepts = !model.complete() || !model.accepts().isEmpty();
         for (Part p : model.parts()) {
             for (Mailbox m : p.mailboxes()) {
                 if (m.peer() && !accepts) {

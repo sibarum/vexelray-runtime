@@ -208,6 +208,13 @@ final class PeersTest {
         server.errorAt("this runtime has no accept end for a peer to come by", "public void ask(Ask ask, Peer from)");
     }
 
+    /** A library of parts has no entry, so nothing to declare an end on: the runtime that lists them is checked. */
+    @Test
+    void aLibraryOfPartsMayHearAPeer() {
+        Compiled library = server(ASK, REPLY, SESSIONS);
+        assertTrue(library.ok(), library.toString());
+    }
+
     @Test
     void onlyADaemonHearsAPeer() {
         Compiled server = server(ASK, REPLY, SESSIONS.replace("@Daemon", "@Component"), SERVER);
