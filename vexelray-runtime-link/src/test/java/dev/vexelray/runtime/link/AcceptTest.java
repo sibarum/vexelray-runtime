@@ -150,10 +150,13 @@ final class AcceptTest {
     @EnumSource(Link.Transport.class)
     void eachClientIsAnsweredAloneAndNewsReachesAll(Link.Transport transport) {
         ServerWiring wiring = new ServerWiring(transport, Outbox.CAPACITY);
-        try (Runtimes.Running server = Runtimes.of(wiring).hearing(Overflow.TOPIC).launch()) {
+        try (Runtimes.Running server = Runtimes.of(wiring).hearing(Overflow.TOPIC, Listening.TOPIC).launch()) {
             assertTrue(server.started());
             String at = wiring.acceptor.get().address();
             assertNotNull(at);
+            assertEquals(List.of(new Listening("clients", at)), server.await(Listening.TOPIC, 1, WAIT),
+                    "its parts hear where it listens");
+            assertFalse(at.endsWith(":0"), "the port it bound, not the one it was given: " + at);
             try (Runtimes.Running a = Runtimes.of(new ClientWiring("alpha", at, false, true))
                     .hearing(Reply.TOPIC, News.TOPIC).launch();
                  Runtimes.Running b = Runtimes.of(new ClientWiring("beta", at, false, true))

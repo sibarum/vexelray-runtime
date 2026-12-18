@@ -6,6 +6,7 @@ import dev.vexelray.runtime.model.Generator;
 import dev.vexelray.runtime.model.Model;
 import dev.vexelray.runtime.model.Problem;
 import dev.vexelray.runtime.spi.Profile;
+import dev.vexelray.runtime.spi.Vouch;
 
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.RoundEnvironment;
@@ -58,6 +59,7 @@ public final class RuntimeProcessor extends AbstractProcessor {
             Reader.DESTINATION, Reader.DAEMON);
 
     private Profiles profiles;
+    private List<Vouch> vouches;
     /** Profiles handed to this instance besides those on the path: a test's, which no service file names. */
     private final List<Profile> extra;
 
@@ -104,13 +106,34 @@ public final class RuntimeProcessor extends AbstractProcessor {
         return out;
     }
 
-    /** What {@code profiles} accept on a type's own contract, together. */
-    static Shareable.Trust trust(java.util.Collection<Profile> profiles) {
+    /**
+     * What {@code profiles} accept on a type's own contract, together, and what every library on the processor path
+     * vouches for ({@link Vouch}), whatever the profile.
+     */
+    Shareable.Trust trust(java.util.Collection<Profile> profiles) {
+        return trust(profiles, vouches());
+    }
+
+    /** As {@link #trust(java.util.Collection)}, with {@code vouches} for the libraries'. */
+    static Shareable.Trust trust(java.util.Collection<Profile> profiles, java.util.Collection<Vouch> vouches) {
         Shareable.Trust trust = Shareable.Trust.NONE;
+        for (Vouch v : vouches) {
+            trust = trust.and(new Shareable.Trust(v.values(), v.handles()));
+        }
         for (Profile p : profiles) {
             trust = trust.and(new Shareable.Trust(p.trustedValues(), p.trustedHandles()));
         }
         return trust;
+    }
+
+    /** The libraries' vouches on the processor path, found once. */
+    private List<Vouch> vouches() {
+        if (vouches == null) {
+            List<Vouch> found = new ArrayList<>();
+            java.util.ServiceLoader.load(Vouch.class, RuntimeProcessor.class.getClassLoader()).forEach(found::add);
+            vouches = List.copyOf(found);
+        }
+        return vouches;
     }
 
     private Profiles profiles() {

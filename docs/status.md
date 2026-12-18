@@ -18,6 +18,8 @@ summary, and it should be updated whenever a milestone moves.
 | **Counted spawns** (Q22) | `@Spawn(count)` and `spawn.<name>.count` | 2026-11-30 |
 | **Accepted links** (Q23) | `@Accept`, `@Connect`, `Peer`, `PeerSender`, `Overflow` | 2026-12-06 |
 | **`Background`** | A runtime on its own thread inside another program (the engine's G5) | 2026-12-17 |
+| **What an accept end reports, heard** | `Listening`, the address an end bound; `Overflow` and `Peer` intrabuf records, so a daemon hears a refusal (the engine's G8 and G9) | 2026-12-17 |
+| **A daemon hands a job its handle** | A daemon's payload on a `@Local` topic is held to T2.4, not §2.5, since it never crosses a link; `Vouch`, a library's trusted types on the processor path (the engine's G7, ruled 2026-12-17) | 2026-12-17 |
 | **Lanes stop before parts close** | `Host.stopLanes` quiesces every lane before the disposer closes anything | 2026-12-17 |
 
 **The framework is on the runtime.** `vexelray-framework` moved onto it in its own plan

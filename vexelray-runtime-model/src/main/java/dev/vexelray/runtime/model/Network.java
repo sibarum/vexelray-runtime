@@ -24,7 +24,10 @@ import java.util.function.Consumer;
  *   <li><b>T2.4</b>: what a component hears is deeply immutable. A daemon's payloads are held to plan §2.5 instead.</li>
  *   <li>One job per request, and, in a complete model, a reply somebody hears.</li>
  *   <li><b>Portability</b> (clean-slate plan §2.5): what a daemon hears and sends is an intrabuf record; an ask a daemon
- *       makes carries a deadline; an edge a daemon hears carries an idempotency key.</li>
+ *       makes carries a deadline; an edge a daemon hears carries an idempotency key. On a {@code @Local} topic, which
+ *       never crosses a link, none of the three: the payload crosses a lane and nothing else, so it is held to T2.4
+ *       instead, with what profiles trust and libraries vouch for (the knowledge engine's G7: a daemon hands a job a
+ *       handle it owns).</li>
  *   <li><b>Bindings</b> (bindings plan §4.1): bound state is on a state channel, has one writer, and its derivations
  *       form no cycle; a read has a writer in a complete model; a derivation takes no main-thread value; a diamond
  *       across threads is a note naming its paths (BQ3).</li>
@@ -525,8 +528,12 @@ final class Network {
         for (Part.Daemon d : model.parts(Part.Daemon.class)) {
             String who = "@Daemon " + d.name();
             for (Mailbox m : d.mailboxes()) {
-                Value v = wire(who + " hears " + m.payload().simple(), m.payload(), m.where());
                 Channel c = model.channel(m.payload());
+                if (c != null && c.local()) {
+                    lane(who + " hears " + m.payload().simple(), m.payload(), m.where());
+                    continue;
+                }
+                Value v = wire(who + " hears " + m.payload().simple(), m.payload(), m.where());
                 if (v != null && c != null && !c.state() && !v.idempotencyKey()) {
                     error(m.where(), who + " hears the edge " + m.payload().simple() + ", which carries no"
                             + " idempotency key. An edge sent to a daemon is work of its own, and a retry over the"
@@ -537,6 +544,11 @@ final class Network {
             for (Param parameter : d.params()) {
                 Type sent = parameter.sends();
                 if (sent == null || sent.equals(Type.UNKNOWN)) {
+                    continue;
+                }
+                Channel local = model.channel(sent);
+                if (local != null && local.local()) {
+                    lane(who + " sends " + sent.simple(), sent, parameter.where());
                     continue;
                 }
                 Value v = wire(who + " sends " + sent.simple(), sent, parameter.where());
@@ -551,6 +563,22 @@ final class Network {
             for (Bound b : d.bound()) {
                 wire(who + " binds " + b.state().simple(), b.state(), b.where());
             }
+        }
+    }
+
+    /**
+     * A daemon's payload on a {@code @Local} topic: it never crosses a link, so it need not be an intrabuf record, but it
+     * crosses a lane, so it is deeply immutable, or trusted, or an intrabuf record, which a daemon already shares.
+     */
+    private void lane(String what, Type payload, Where at) {
+        Value v = model.value(payload);
+        if (v == null || v.intrabuf() || v.uncrossable() == null) {
+            return;
+        }
+        if (judged.add("lane|" + at.name() + "|" + payload)) {
+            error(at, what + " on a @Local topic, so it never crosses a link, but it crosses a lane, and it cannot as"
+                    + " itself: " + v.uncrossable() + ". Make it deeply immutable, or have its library vouch for the"
+                    + " handle in it (dev.vexelray.runtime.spi.Vouch; T2.4)");
         }
     }
 

@@ -132,6 +132,7 @@ public final class Acceptor {
             outbound(d);
         }
         LOG.info("{} accepts {} at {}", host.info().name(), spec.name, a.bound());
+        host.bus().publish(Listening.TOPIC, new Listening(spec.name, a.bound()));
     }
 
     // ---- a peer's hello ---------------------------------------------------------------------------------------------

@@ -95,6 +95,12 @@ direct method reference.
 Register it on the processor path in `META-INF/services/dev.vexelray.runtime.spi.Profile`. The runtime's processor
 then loads it. The application's binary never sees the profile, so nothing about it reaches native-image.
 
+**A library's own trust** is not a profile's: a compilation runs one profile, and a library's parts are read again
+under whichever entry lists them. A library vouches for its handles with `dev.vexelray.runtime.spi.Vouch`
+(`values()`, `handles()`), registered in `META-INF/services/dev.vexelray.runtime.spi.Vouch` on the processor path,
+and every compilation adds it to its trust whatever the profile. The knowledge engine's `knowledge-vouch` is one: a
+daemon hands its open transaction to a job on a `@Local` topic.
+
 **Worked examples:**
 - **`KioskProfile`** in `vexelray-runtime-testing`: a made-up kind of executable, a screen of views. It has a
   `screen` phase between `config` and `run`, a `KioskHost` owning a main-thread `Screen`, views drained on the main

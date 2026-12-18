@@ -216,6 +216,21 @@ final class PeersTest {
     }
 
     @Test
+    void aDaemonHearsWhatItsAcceptEndReports() {
+        String hears = """
+                    @Subscribe
+                    public void overflow(dev.vexelray.runtime.link.Overflow o) {
+                    }
+                    @Subscribe
+                    public void listening(dev.vexelray.runtime.link.Listening l) {
+                    }
+                    @Subscribe
+                    public void ask(""";
+        Compiled server = server(ASK, REPLY, SESSIONS.replace("    @Subscribe\n    public void ask(", hears), SERVER);
+        assertTrue(server.ok(), server.toString());
+    }
+
+    @Test
     void onlyADaemonHearsAPeer() {
         Compiled server = server(ASK, REPLY, SESSIONS.replace("@Daemon", "@Component"), SERVER);
         server.errorAt("takes a Peer, which is a daemon's", "public void ask(Ask ask, Peer from)");
