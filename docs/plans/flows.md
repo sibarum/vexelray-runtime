@@ -1,0 +1,224 @@
+# Flows: what happens, in order, written in one place
+
+*The design record. Nothing here is built.*
+
+Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 not started.**
+
+**The ask** (the author, 2026-12-18): a module outside `vexelray-gui`, used extensively by it but decoupled from it,
+for defining flows. *"To design a vexelray app, you define all the internal components, you have to be aware of the
+mailboxes and which widget is on which thread, etc. You need to know the internals of the system very well to do
+practically anything."* Instead: the developer defines the components it cares about and sets up user-interaction
+flows (*press button, then validate, then play an animation, then fork off some process*). Each callback with
+mutations runs on the appropriate thread; syncing state between components, timeline integration and custom
+animations are made easy. The runtime is the place for it.
+
+**The short answer.** Yes, and most of the engine exists. atchung's `Chain` (vexelray-framework
+`docs/plans/chains.md`, ruled 2026-10-28 and 2026-11-02) is already a flow: declared steps, typed branching
+(`.then`/`.or`), bounded waits (ALL, ANY, NONE), sub-flows as branches, run ids. What it lacks is everything around it
+that this ask names: a chain's links live only on ledgers on the logic side, the author still writes every topic,
+sender and mailbox that joins them, and a GUI step or a timeline step cannot be a link at all. A flow is a chain
+whose links can live **anywhere a part can run**, placed by **what each step touches** rather than by thread, with the
+plumbing between them **generated**. Bindings ([bindings.md](bindings.md)) already did this for state; flows do it for
+edges, without breaking the rule that an edge is a decision made on purpose: a flow *is* that decision, written down.
+
+---
+
+## 1. What an author writes today, and what they would write
+
+Today, *press Save → check the document → shake the button if it is invalid, otherwise fade it → write the file off
+the GUI thread → mark the document saved → flash a toast* is, in the shape the editor demo uses:
+
+- a `@Subscribe` on `Button.Pressed` in the view, routing by address equality among every button in the window;
+- a request record and its topic, a `Sender` for it in the view's constructor, a `@Subscribe` for it on the owner;
+- the owner's check, and a reply record and topic for each outcome, each heard back in the view;
+- a `Tween`, its address, a mailbox on `Tween.VALUE`, and a test of `settled` to know the fade finished;
+- a job class, its request and reply records and topics, a sender and a reply mailbox;
+- the owner's mutation, another reply, another view mailbox for the toast.
+
+Six to eight records, as many topics, four or five mailboxes across three classes, and the order of events exists
+only in the reader's head. The editor's view takes 31 senders and has about 50 mailboxes for this reason.
+
+Proposed (every name a draft, FQ7):
+
+```java
+@Flows                                                   // a part of its own kind, listed in a starter like any other
+final class Saving {
+
+    static Flow<SaveFailed> save(FlowOf<Button.Pressed> on) {
+        return on.press(Ids.SAVE)                              // trigger: an edge, filtered by address (generated)
+            .check(Doc.class, Docs::validate)                  // runs where Doc is owned; returns Valid | Invalid
+            .or(Invalid.class, ui -> ui.shake(Ids.SAVE))       // runs on the GUI thread; the flow ends there
+            .play(Motions.fade(Ids.SAVE, 0.4f, millis(160)))   // runs on the timeline; goes on when it settles
+            .work(WriteFile::run)                              // runs on the job lane; Written | WriteFailed
+            .then(Written.class, Doc.class, Docs::markSaved)   // the mutation, where Doc is owned
+            .tell(ui -> ui.toast("Saved"))                     // GUI thread; nothing waits for it
+            .or(WriteFailed.class, SaveFailed::new)            // the flow's outcome
+            .within(seconds(10))                               // a bound on the whole run
+            .one(Retrigger.IGNORE);                            // a second press while running is dropped (§4)
+    }
+}
+```
+
+The author never says which thread anything runs on, never declares a topic, a sender or a mailbox, and never routes
+by address. Each of those is derived from a step's **place** (§2) and written by the processor (§5).
+
+---
+
+## 2. Places, not threads
+
+A step names what it touches. Its place follows from that, by rules the runtime already has:
+
+| A step that | Is declared with | Runs | Because |
+|---|---|---|---|
+| Reads or mutates a state `S` | `S.class` and a static `(S, In) -> Out` or a ledger step | where `S` is owned: its `Owned<S>` part or its `Ledger` | One owner per state (bindings §4.1, chains rule 3). The step is sent to the state, not the state to the step |
+| Does slow work | a `@Job`'s `run` (`work`) | the job lane, or its named pool | As any job |
+| Touches the presentation | a step on the profile's view handle (`tell`, `.or(…, ui -> …)`) | wherever the profile drains views: the GUI thread in a window | T3.8, T7.1: only a view touches widgets |
+| Varies with time | a motion (`play`) | the profile's timeline | Bindings §5: time belongs to kronometer |
+| Only decides | a pure static `(In) -> Out` | the flow's own run (§3) | It touches nothing |
+
+This is the whole of *"each callback with mutations runs on the appropriate thread"*: a mutation is always a step
+on the state it mutates, so it can only run on that state's owner. Moving `Doc` to a daemon, or to another runtime
+behind a link, moves every step on `Doc` with it and changes no flow.
+
+**Steps are declared functions, never closures** (chains rule 1, unchanged). `ui -> ui.shake(Ids.SAVE)` is a
+non-capturing lambda, so a constant; one that captured a field is refused by `BodyCheck`, as a ledger step's is. A
+step's input is the previous step's output, a deeply immutable record, so nothing a step can see is shared.
+
+**State sync is not a flow's job.** A flow mutates through owners; everything derived from what it mutated reaches
+every reader by bindings (`Live`, `@Derive`, `@Changed`). A flow that wants to *read* a state it does not mutate takes
+it as a `Live<S>` snapshot input of a `check` or a pure step, which is consistent within that step and no further
+(bindings BQ3).
+
+---
+
+## 3. Where a run lives
+
+A flow's run (which link it is at, the values it carries, its bounds) needs a home on one thread. Proposed: **every
+run of a flow lives on one coordinator**, a generated part on the logic lane by default, or a daemon with
+`@Flows(daemon = true)` for a flow whose steps are all off the GUI. Each step is a message from the coordinator to
+the step's place and a reply back, both on generated `@Local` edge topics, carrying the run id in the envelope.
+
+This keeps chains rule 2: **the GUI never waits on a flow.** A GUI step is *told* (`tell`), runs in one widget tick,
+and replies at once. `play` is not a GUI wait either: the timeline runs the motion and the coordinator hears that it
+settled. Nothing on the main thread blocks, and a frame never shows a half-applied step, because each step's
+visible effects land in one tick (tree-thread.md rule 3).
+
+The coordinator is atchung's chain engine, extended (FQ2). Its waits keep their meaning: `.any(...)`, `.all(...)`,
+`.none(...).within(...)` and a flow used as a branch of another.
+
+---
+
+## 4. Concurrency of runs
+
+The bug every UI flow framework has, and kronometer's `Animator` already names: what does a second trigger do to a
+run in flight? A flow says, and it has no default (FQ4):
+
+| `Retrigger` | Means | For |
+|---|---|---|
+| `IGNORE` | Drop the new trigger while a run is open | Save, submit |
+| `RESTART` | Cancel the open run, start the new one | Search as you type |
+| `QUEUE` | Start the new run when the open one ends (bounded) | A sequence of commands |
+| `MANY` | Runs are independent, keyed by the trigger's key | Per-row actions in a list |
+
+A cancelled run's `play` steps are retargeted from where they are, never snapped (kronometer's `retarget`), and a
+cancelled `work` step's reply is dropped by run id. Steps already committed stay committed, and a flow may add one `.onCancel(...)` link (FQ5).
+
+---
+
+## 5. What the processor builds and checks
+
+On the wiring model (clean-slate §2.10), so every front end gets it, Pontif's included:
+
+- **Flow** node: its trigger, its links in order, its coordinator, its retrigger policy.
+- **Step** edges: from the coordinator to each place and back, each a synthesized topic.
+
+Checks, each a compile error at the step it is about:
+
+| Check | Fails on |
+|---|---|
+| A place exists | A step on `S` with no owner of `S` in the runtime |
+| Outcomes covered | A step whose outcome type has no `.then`/`.or`, unless it ends the flow (today's chain check) |
+| Steps are functions | A capturing step, or one known to be unsafe (`BodyCheck`, unchanged) |
+| The GUI is told | A view step that returns anything other than done, or is followed by a wait on the view |
+| Bounded | A `none` without a bound; a flow whose waits have no bound and no `within` |
+| Portable when it crosses | A step whose place is behind a link, with a payload that is not an intrabuf record |
+
+Generated, per flow: the trigger's mailbox with its address filter; a request and reply topic per step (named after
+the flow and the step, so the inspector and traces read in the author's words); the senders; and the coordinator's
+links. The editor's 31 senders become zero written by hand.
+
+---
+
+## 6. Decoupled from the GUI
+
+`vexelray-runtime-architecture` refuses any GUI, engine or framework name in the runtime, and flows keep that.
+The runtime knows four place kinds: **owner**, **job**, **pure**, and **profile places**. A profile contributes its
+places through the SPI ([profiles.md](../guide/profiles.md)):
+
+| Profile | Places it adds | Step vocabulary it ships, in its own module |
+|---|---|---|
+| Headless | none | none |
+| GUI (vexelray-framework) | `view` (the GUI thread's widget tick), `timeline` (kronometer) | `press(id)`, `submit(id)` triggers; `tell(ui -> …)`; `play(Motion)`; `Motions.fade/slide/pulse` built on `Tween` and `Animator` |
+
+So `vexelray-gui` and the framework depend on the flow module, and the flow module depends on neither. A headless
+runtime uses flows over owners, jobs and daemons with nothing GUI on its path.
+
+**Custom animations** are a `Motion`: a value the timeline plays (a curve per property, or a procedural shred), whose
+settling is the step's reply. `play` is the only way a flow touches the timeline, which is what bindings B3
+(`Timed<T>`) is the other half of: B3 brings a state *onto* the timeline, `play` brings a flow *through* it. F4 needs
+B3 first.
+
+---
+
+## 7. Milestones
+
+| | What | Needs | Done when |
+|---|---|---|---|
+| **F0** | The coordinator over owner, job and pure steps, with a hand-written wiring; retrigger policies | atchung's chain engine | A headless test drives a run through a mutation, a job and a bound, on `HandClock`, no sleeps |
+| **F1** | Flow nodes and checks on the wiring model | F0 | The §5 checks fail at the model with names |
+| **F2** | The processor reads `@Flows` and generates topics, senders, mailboxes, coordinator | F1 | The greeter gains a flow, on the JVM and natively, empty reachability config |
+| **F3** | The SPI's profile places; the GUI profile's `view` place and address triggers | F2 | The calculator's routing by address is gone |
+| **F4** | The `timeline` place, `play`, `Motion` | F3, bindings B3 | A flow waits on a fade under `Kron.virtual()`, no sleeps |
+| **F5** | The editor demo ported, one area at a time | F4 | Senders, mailboxes and records counted before and after |
+
+---
+
+## 8. Open questions
+
+All ruled by the author, 2026-12-18.
+
+- **FQ1: How a flow is declared. Closed: the processor reads the builder.** A flow is a static method whose body the
+  processor reads as a restricted language (only the builder's calls, method references, non-capturing lambdas,
+  class literals), so every place and topic is known at compile time and a misplaced step is a compile error. The
+  question was: that, or the builder runs when the wiring is built, as a chain does today, and the processor checks
+  only the step references.
+- **FQ2: Flows and chains. Closed: a flow extends atchung's `Chain`.** One engine: a chain is a flow whose links are
+  all on ledgers, and chains.md's waits and outcomes are kept word for word. The question was: extend `Chain`, sit
+  beside it, or replace it.
+- **FQ3: The coordinator's lane. Closed: the logic lane by default, a daemon on request** (`@Flows(daemon = true)`,
+  §3). The question was: that, always a daemon per `@Flows` class, or the logic lane only.
+- **FQ4: Retrigger default. Closed: none.** Every flow states `IGNORE`, `RESTART`, `QUEUE` or `MANY`, and a flow that
+  does not is a compile error. The question was: no default, or `IGNORE` or `RESTART` by default.
+- **FQ5: Cancellation. Closed: committed steps stay committed, and a flow may add one `onCancel` link.** A saga with no
+  automatic compensation; a cancelled run's motions are retargeted and its late job replies dropped by run id (§4).
+  The question was: that, a compensating step per link, or no hook at all.
+- **FQ6: Flows across a link. Closed: one runtime in v1.** Every generated step topic is `@Local`, and a step whose
+  state is owned behind a link is refused; crossing links waits for [clusters.md](clusters.md). The question was:
+  that, or a step's place may be behind a link with the portability rules applied to its payloads.
+- **FQ7: Names. Closed: kept as drafts, with `fork` renamed `work`**, since a split is `.all(...)` and `fork` suggested
+  one. The rest (`@Flows`, `Flow`, `check`, `play`, `tell`, `Retrigger`, `Motion`) are drafts until the v1 freeze.
+- **FQ8: The module. Closed: split.** The vocabulary in `-api` beside the other annotations (the processor reads it),
+  the coordinator in a new `vexelray-runtime-flow` on JDK and atchung only, nodes and checks in `-model`. The question
+  was: that, or one `-flow` module holding both, which the processor would then read.
+
+---
+
+## 9. Non-goals
+
+- Threads chosen by the author. A flow has no `on(thread)`; a step that needs a thread its place does not give it is
+  a step on the wrong place.
+- Closures. Every step is a declared function, as chains rule 1 says.
+- Binding edges, or replacing bindings. State flows through owners and bindings; flows order edges.
+- Flows created while the runtime runs. Like daemons and bindings, every flow is fixed at compile time; a run is
+  data, a flow is not.
+- A visual flow editor. The wiring model makes one possible later; this plan does not need it.

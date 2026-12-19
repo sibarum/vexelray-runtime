@@ -1,6 +1,6 @@
 # Status
 
-Where `vexelray-runtime` stands, as of 2026-12-17. The plans hold the detail and the reasons. This page is the
+Where `vexelray-runtime` stands, as of 2026-12-18. The plans hold the detail and the reasons. This page is the
 summary, and it should be updated whenever a milestone moves.
 
 ## Built
@@ -43,6 +43,10 @@ generated wirings matched before and after, and the framework's binaries build n
   everywhere, roles and a manifest, connectivity per link, a preboot gate. Built so far: link states, outboxes,
   restarts and `--runtime`. Not built: roles and the manifest, `@Link` and its per-sender policy, the link state as a
   topic, peer and role hooks, preboot and go-live, joining a live cluster.
+
+- **Flows** ([flows.md](plans/flows.md)). Proposed and ruled 2026-12-18 (FQ1–FQ8): an interaction written in one
+  place, each step run where what it touches lives, the topics, senders and mailboxes between steps generated; an
+  extension of atchung's `Chain`. Not built: F0–F5. Its timeline step (F4) needs bindings B3.
 
 ## Open questions
 
