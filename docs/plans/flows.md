@@ -2,7 +2,7 @@
 
 *The design record. Nothing here is built.*
 
-Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 not started.**
+Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 built the same day (§7.1); F1 not started.**
 
 **The ask** (the author, 2026-12-18): a module outside `vexelray-gui`, used extensively by it but decoupled from it,
 for defining flows. *"To design a vexelray app, you define all the internal components, you have to be aware of the
@@ -180,6 +180,34 @@ B3 first.
 | **F3** | The SPI's profile places; the GUI profile's `view` place and address triggers | F2 | The calculator's routing by address is gone |
 | **F4** | The `timeline` place, `play`, `Motion` | F3, bindings B3 | A flow waits on a fade under `Kron.virtual()`, no sleeps |
 | **F5** | The editor demo ported, one area at a time | F4 | Senders, mailboxes and records counted before and after |
+
+### 7.1 What F0 found (2026-12-18)
+
+F0 is `vexelray-runtime-flow`: `Flow`, its builder and `FlowTest`, with `Retrigger` in `-api` (FQ8). It depends on
+the JDK, `-api` and atchung only, and the architecture guards hold it to that (`GuardsTest.theFlowNamesNoHost`).
+Eleven tests on a `HandClock`, with a job lane the test runs by hand, so nothing sleeps.
+
+- **Everything is a chain, as FQ2 ruled.** A run is two chains on a ledger of the flow's own, the coordinator. The
+  *outer* one starts the run, waits for the first of the *inner* one (the author's steps, as a child run) or a
+  cancel, then ends it: it counts the run closed, starts a queued trigger and publishes `Ended`. The whole-run bound
+  is the outer wait's `within`, and `onCancel` is a link after it. No engine was written beside the chain's.
+- **A job needs no new plumbing in atchung.** A `work` step holds its run and sends the request with the run's id; the
+  job lane answers on a topic the coordinator hears, and its step resumes the run. A hold is bounded as every hold
+  is, so a slow job's link times out as an outcome, and a late reply is refused by the hold already being done.
+- **A restart's cancel is sent from outside any run**, by the ledger step that hears the trigger, so every open run's
+  wait hears it. The run started in the same delivery opens its wait two rounds later, and a wait hears only what
+  arrives after it is entered, so the cancel never reaches it (`restartingTwiceInARowLeavesOnlyTheLast`).
+- **atchung had a gap, now fixed there** (the author, 2026-12-18): a child run that ended at a step giving no outcome
+  never reached the wait that started it, so an ANY over nothing but chains, which no default bounds, waited forever,
+  and a flow could not count such a run closed. Such a run now arrives with `sibarum.atchung.Stopped(chain, at)`; an
+  ANY goes on with it, an ALL counts it as `Missing` (`ChainTreeTest`, three tests). A flow's run that stops ends with
+  `Ended(Stopped)`.
+- **Two names to settle with FQ7.** The plan's `.within(...)` at the end of a flow bounds the last link in a chain, as
+  it did before flows, so the whole-run bound is `runWithin(...)`; and `.one(Retrigger.IGNORE)` is
+  `retrigger(Retrigger.IGNORE)`, with `queue(n)` for a bounded `QUEUE`.
+- **Left for later.** `MANY` runs are independent but not keyed by their trigger; the builder offers no waits of its
+  own yet (`any`, `all`, `none`), though the chain under it has them; and a job that throws goes to the bus's fault
+  policy as any job's does, not to the run as an outcome.
 
 ---
 

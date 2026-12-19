@@ -1,0 +1,362 @@
+package dev.vexelray.runtime.flow;
+
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Executor;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import dev.vexelray.runtime.api.Retrigger;
+import dev.vexelray.runtime.flow.Flow.Cancelled;
+import dev.vexelray.runtime.flow.Flow.Ended;
+import sibarum.atchung.Atchung;
+import sibarum.atchung.Fatal;
+import sibarum.atchung.HandClock;
+import sibarum.atchung.Ledger;
+import sibarum.atchung.Step;
+import sibarum.atchung.Tick;
+import sibarum.atchung.TimedOut;
+import sibarum.atchung.Topic;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * F0 of {@code docs/plans/flows.md}: a flow's coordinator, written by hand, over a decision, a state's owner and a job,
+ * with each retrigger policy and the bounds. A hand clock and a job lane this test runs by hand, so nothing sleeps.
+ */
+class FlowTest {
+
+    /** The trigger: Save pressed, with what is to be written. */
+    record Pressed(String text) {
+        static final Topic<Pressed> TOPIC = Topic.of("test.pressed", Pressed.class);
+    }
+
+    record Valid(String text) {
+    }
+
+    record Invalid(String why) {
+    }
+
+    record Written(String text) {
+    }
+
+    record Saved(String text) {
+    }
+
+    /** The document, owned by its own ledger: how often a save began, what was saved, and what was said. */
+    record Doc(int attempts, String saved, String log) {
+        static final Doc EMPTY = new Doc(0, "", "");
+
+        Doc did(String what) {
+            return new Doc(attempts, saved, log + what + ";");
+        }
+    }
+
+    private static final Duration SLOW = Duration.ofSeconds(5);
+
+    private Fatal previous;
+
+    @BeforeEach
+    void substituteTheFatalPolicy() {
+        previous = Atchung.fatal();
+        Atchung.onFatal(Fatal.THROW);
+    }
+
+    @AfterEach
+    void restoreIt() {
+        Atchung.onFatal(previous);
+    }
+
+    /** A bus, a hand clock, the document's ledger and its steps, a job lane run by hand, and every run's end heard. */
+    private static final class Rig {
+        final Atchung bus = Atchung.create();
+        final HandClock clock = new HandClock(bus);
+        final Tick tick = bus.tick(null).alarm(clock).whenOverdue(Tick.Overdue.FAIL);
+        final Ledger.Builder<Doc> docs = Ledger.of(Doc.EMPTY);
+        final Step<Doc, Valid> begin = docs.step("begin", (d, v, out) -> {
+            out.result(v);
+            return new Doc(d.attempts + 1, d.saved, d.log).did("begin " + v.text());
+        });
+        final Step<Doc, Written> markSaved = docs.step("markSaved", (d, w, out) -> {
+            out.result(new Saved(w.text()));
+            return new Doc(d.attempts, w.text(), d.log).did("saved " + w.text());
+        });
+        final Step<Doc, Object> note = docs.step("note", (d, o, out) -> d.did("note " + name(o)));
+        final Ledger<Doc> doc = docs.build(tick.inbox("doc"), "test.doc", 64);
+
+        /** Requests waiting for the job lane; {@link #work()} runs them, as the job lane would. */
+        final ArrayDeque<Runnable> waiting = new ArrayDeque<>();
+        final Executor jobs = waiting::add;
+        final List<Object> ended = new ArrayList<>();
+        final List<String> wrote = new ArrayList<>();
+
+        Flow flow;
+
+        Flow build(Flow.Builder<Pressed> b) {
+            flow = b.build(tick.inbox("flow"), bus, jobs);
+            bus.subscribe(flow.ended(), e -> ended.add(e.outcome()));
+            return flow;
+        }
+
+        /** The usual save: validate, begin on the document, write on the job lane, then mark it saved. */
+        Flow.Builder<Pressed> save() {
+            return Flow.on("save", Pressed.TOPIC)
+                    .then(Pressed.class, Flow.decide(FlowTest::validate))
+                    .then(Valid.class, Flow.mutate(doc, begin))
+                    .then(Valid.class, Flow.work(this::write))
+                    .within(SLOW)
+                    .then(Written.class, Flow.mutate(doc, markSaved));
+        }
+
+        Written write(Valid v) {
+            wrote.add(v.text());
+            return new Written(v.text());
+        }
+
+        void press(String text) {
+            bus.publish(Pressed.TOPIC, new Pressed(text));
+            settle();
+        }
+
+        /** Run every job waiting, oldest first, then let the replies through. */
+        void work() {
+            while (!waiting.isEmpty()) {
+                waiting.poll().run();
+            }
+            settle();
+        }
+
+        /** Run the newest waiting job only. */
+        void workNewest() {
+            waiting.pollLast().run();
+            settle();
+        }
+
+        void settle() {
+            tick.run(System.nanoTime() + 60_000_000_000L);
+        }
+
+        void later(Duration by) {
+            clock.advance(by);
+            settle();
+        }
+
+        Doc doc() {
+            return doc.state().value();
+        }
+    }
+
+    static Object validate(Pressed p) {
+        return p.text().isBlank() ? new Invalid("nothing to save") : new Valid(p.text());
+    }
+
+    private static String name(Object o) {
+        return o instanceof TimedOut ? "TimedOut" : String.valueOf(o);
+    }
+
+    // ------------------------------------------------------------------------------------------- places
+
+    @Test
+    void aRunGoesThroughADecisionAMutationAJobAndAMutation() {
+        Rig r = new Rig();
+        r.build(r.save().retrigger(Retrigger.IGNORE));
+
+        r.press("hello");
+        assertEquals(1, r.waiting.size(), "the write waits on the job lane");
+        assertEquals("begin hello;", r.doc().log(), "the mutation before the job ran on the document's owner");
+        assertEquals(1, r.flow.open());
+
+        r.work();
+
+        assertEquals(List.of("hello"), r.wrote);
+        assertEquals(new Doc(1, "hello", "begin hello;saved hello;"), r.doc());
+        assertEquals(List.of(new Saved("hello")), r.ended, "the run ended with the last step's outcome");
+        assertEquals(0, r.flow.open());
+    }
+
+    @Test
+    void theOutcomesTypePicksTheNextStep() {
+        Rig r = new Rig();
+        r.build(Flow.on("save", Pressed.TOPIC)
+                .then(Pressed.class, Flow.decide(FlowTest::validate))
+                .then(Valid.class, Flow.work(r::write))
+                .within(SLOW)
+                .or(Invalid.class, Flow.mutate(r.doc, r.note))
+                .retrigger(Retrigger.IGNORE));
+
+        r.press("  ");
+
+        assertEquals("note Invalid[why=nothing to save];", r.doc().log());
+        assertTrue(r.waiting.isEmpty(), "an invalid save asks no job");
+        assertEquals(1, r.ended.size());
+    }
+
+    @Test
+    void aJobThatOutlivesItsLinksBoundTimesOutAndItsLateReplyIsDropped() {
+        Rig r = new Rig();
+        r.build(Flow.on("save", Pressed.TOPIC)
+                .then(Pressed.class, Flow.decide(FlowTest::validate))
+                .then(Valid.class, Flow.work(r::write))
+                .within(Duration.ofMillis(500))
+                .then(Written.class, Flow.mutate(r.doc, r.markSaved))
+                .or(TimedOut.class, Flow.mutate(r.doc, r.note))
+                .retrigger(Retrigger.IGNORE));
+
+        r.press("slow");
+        r.later(Duration.ofSeconds(1));
+
+        assertEquals("note TimedOut;", r.doc().log(), "the timeout is an outcome the next link takes");
+        assertEquals(0, r.flow.open());
+
+        r.work();
+
+        assertEquals(List.of("slow"), r.wrote, "the job still ran");
+        assertEquals("", r.doc().saved(), "and its reply reached nothing: the run was over");
+        assertEquals(1, r.ended.size());
+    }
+
+    // ------------------------------------------------------------------------------------------- retrigger
+
+    @Test
+    void aFlowThatSaysNothingOfRetriggeringDoesNotBuild() {
+        Rig r = new Rig();
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> r.build(r.save()));
+        assertTrue(e.getMessage().contains("FQ4"), e.getMessage());
+    }
+
+    @Test
+    void ignoreDropsATriggerWhileARunIsOpen() {
+        Rig r = new Rig();
+        r.build(r.save().retrigger(Retrigger.IGNORE));
+
+        r.press("a");
+        r.press("b");
+        r.work();
+
+        assertEquals(List.of("a"), r.wrote);
+        assertEquals(1, r.flow.dropped());
+        assertEquals(List.of(new Saved("a")), r.ended);
+
+        r.press("c");
+        r.work();
+
+        assertEquals(List.of("a", "c"), r.wrote, "once the run ended, a trigger starts one again");
+    }
+
+    @Test
+    void restartCutsTheOpenRunKeepsWhatItCommittedAndDropsItsLateReply() {
+        Rig r = new Rig();
+        r.build(r.save().retrigger(Retrigger.RESTART));
+
+        r.press("a");
+        r.press("b");
+
+        assertEquals(List.of(new Cancelled("save", Cancelled.Why.RESTARTED)), r.ended, "a was cut when b came");
+        assertEquals(1, r.flow.open(), "and b is the one run open");
+
+        r.work();   // a's job, then b's
+
+        assertEquals(List.of("a", "b"), r.wrote, "a's job had been asked, so it ran");
+        assertEquals(2, r.doc().attempts(), "a's begin stays committed (FQ5)");
+        assertEquals("b", r.doc().saved(), "a's reply went to no run");
+        assertEquals("begin a;begin b;saved b;", r.doc().log());
+        assertEquals(List.of(new Cancelled("save", Cancelled.Why.RESTARTED), new Saved("b")), r.ended);
+    }
+
+    @Test
+    void restartingTwiceInARowLeavesOnlyTheLast() {
+        Rig r = new Rig();
+        r.build(r.save().retrigger(Retrigger.RESTART));
+
+        r.press("a");
+        r.press("b");
+        r.press("c");
+        r.work();
+
+        assertEquals("c", r.doc().saved());
+        assertEquals(0, r.flow.open());
+        assertEquals(List.of(new Cancelled("save", Cancelled.Why.RESTARTED),
+                new Cancelled("save", Cancelled.Why.RESTARTED), new Saved("c")), r.ended);
+    }
+
+    @Test
+    void queueRunsEachTriggerInTurn() {
+        Rig r = new Rig();
+        r.build(r.save().queue(1));
+
+        r.press("a");
+        r.press("b");
+        r.press("c");   // over the queue's one
+
+        assertEquals(1, r.flow.dropped());
+        r.work();   // a's job; its run ends and b's starts, asking its own
+        assertEquals(1, r.waiting.size());
+        r.work();
+
+        assertEquals(List.of("a", "b"), r.wrote);
+        assertEquals(List.of(new Saved("a"), new Saved("b")), r.ended);
+        assertEquals(0, r.flow.open());
+    }
+
+    @Test
+    void manyRunsAreIndependentAndEachReplyFindsItsOwnRun() {
+        Rig r = new Rig();
+        r.build(r.save().retrigger(Retrigger.MANY));
+
+        r.press("a");
+        r.press("b");
+        assertEquals(2, r.flow.open());
+
+        r.workNewest();   // b's reply first
+        r.workNewest();
+
+        assertEquals(List.of("b", "a"), r.wrote);
+        assertEquals(List.of(new Saved("b"), new Saved("a")), r.ended, "each reply went on in the run that asked");
+        assertEquals("begin a;begin b;saved b;saved a;", r.doc().log());
+    }
+
+    // ------------------------------------------------------------------------------------------- the whole run
+
+    @Test
+    void aBoundOnTheWholeRunCutsItAndOnCancelHearsIt() {
+        Rig r = new Rig();
+        r.build(r.save()
+                .runWithin(Duration.ofSeconds(1))
+                .onCancel(Flow.mutate(r.doc, r.note))
+                .retrigger(Retrigger.IGNORE));
+
+        r.press("a");
+        r.later(Duration.ofSeconds(2));
+
+        Cancelled bound = new Cancelled("save", Cancelled.Why.BOUND);
+        assertEquals(List.of(bound), r.ended);
+        assertEquals("begin a;note " + bound + ";", r.doc().log());
+        assertEquals(0, r.flow.open());
+
+        r.work();
+
+        assertEquals("", r.doc().saved(), "the cut run's reply went nowhere");
+    }
+
+    @Test
+    void aRunThatEndsInTimeIsNotCancelled() {
+        Rig r = new Rig();
+        r.build(r.save()
+                .runWithin(Duration.ofSeconds(1))
+                .onCancel(Flow.mutate(r.doc, r.note))
+                .retrigger(Retrigger.IGNORE));
+
+        r.press("a");
+        r.work();
+        r.later(Duration.ofSeconds(2));
+
+        assertEquals(List.of(new Saved("a")), r.ended);
+        assertEquals("begin a;saved a;", r.doc().log(), "onCancel ran for no run");
+    }
+}

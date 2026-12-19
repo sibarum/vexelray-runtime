@@ -30,6 +30,8 @@
         <!-- What a generated wiring calls into: the generic Host, lanes, the tick, jobs, sources, destinations,
              daemons, the lifecycle and the watchdog. JDK + atchung, as vexelray-framework-core. -->
         <module>vexelray-runtime-core</module>
+        <!-- Flows (docs/plans/flows.md): the coordinator, on atchung's Chain. JDK + atchung, as -core. -->
+        <module>vexelray-runtime-flow</module>
         <!-- The profile SPI: what a kind of executable contributes to the processor. JDK only. -->
         <!-- The wiring model, its checks and its plan: what every front end builds. JDK only, processor path. -->
         <module>vexelray-runtime-model</module>
@@ -94,6 +96,11 @@
             <dependency>
                 <groupId>dev.vexelray.runtime</groupId>
                 <artifactId>vexelray-runtime-core</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.vexelray.runtime</groupId>
+                <artifactId>vexelray-runtime-flow</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

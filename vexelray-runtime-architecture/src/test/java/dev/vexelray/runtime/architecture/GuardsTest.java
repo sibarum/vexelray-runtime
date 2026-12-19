@@ -3,6 +3,7 @@ package dev.vexelray.runtime.architecture;
 import dev.vexelray.runtime.api.Daemon;
 import dev.vexelray.runtime.automation.RuntimeDriver;
 import dev.vexelray.runtime.core.Host;
+import dev.vexelray.runtime.flow.Flow;
 import dev.vexelray.runtime.host.Headless;
 import dev.vexelray.runtime.home.Settings;
 import dev.vexelray.runtime.link.Link;
@@ -37,11 +38,14 @@ final class GuardsTest {
             "dev/vexelray/runtime/host", "sibarum/atchung");
 
     static final List<Class<?>> RUNTIME_MODULES = List.of(Daemon.class, Host.class, Headless.class, Model.class,
-            Profile.class, HeadlessProfile.class, Settings.class, RuntimeDriver.class);
+            Profile.class, HeadlessProfile.class, Settings.class, RuntimeDriver.class, Flow.class);
 
     /** {@code -home} is JDK only (migration plan D14): vexelray-gui-core takes it, and must not get the runtime with it. */
     static final List<String> NOT_IN_HOME = List.of("dev/vexelray/runtime/api", "dev/vexelray/runtime/core",
             "sibarum/");
+
+    /** {@code -flow} is JDK, {@code -api} and atchung (flows plan FQ8): a flow names no host, lane or wiring of {@code -core}. */
+    static final List<String> NOT_IN_FLOW = List.of("dev/vexelray/runtime/core", "dev/vexelray/runtime/host");
 
     static final List<Class<?>> PROCESSOR_PATH = List.of(Model.class, Profile.class, HeadlessProfile.class);
 
@@ -124,6 +128,12 @@ final class GuardsTest {
         // But its @Stability marks: CLASS-retained, from an optional dependency, read by tools and never loaded (M4, D14).
         List<String> v = violations(List.of(Settings.class), NOT_IN_HOME).stream()
                 .filter(s -> !s.contains("dev/vexelray/runtime/api/Stability")).toList();
+        assertTrue(v.isEmpty(), String.join("\n", v));
+    }
+
+    @Test
+    void theFlowNamesNoHost() {
+        List<String> v = violations(List.of(Flow.class), NOT_IN_FLOW);
         assertTrue(v.isEmpty(), String.join("\n", v));
     }
 
