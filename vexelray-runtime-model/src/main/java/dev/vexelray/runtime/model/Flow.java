@@ -1,0 +1,251 @@
+package dev.vexelray.runtime.model;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * A flow (flows plan §5): what happens, in order, from one trigger, as the front end read it from a {@code @Flows}
+ * class's builder (FQ1). The checks hold it to the plan's rules ({@link Model#check()}); the coordinator that runs it
+ * is {@code vexelray-runtime-flow}'s, and writing the topics, senders and mailboxes that join its steps is the
+ * generator's (F2).
+ *
+ * <p>A flow is a line of {@link Link}s, as a chain is (FQ2): the first takes the trigger, and each after it takes what
+ * the one before gave, its alternatives matched by type in the order declared, as a {@code catch} is. An outcome no
+ * alternative takes ends the run with it.
+ *
+ * @param name      the flow's name: its steps' topics are named after it
+ * @param declaring the {@code @Flows} class it is declared in
+ * @param trigger   the payload whose edge starts a run
+ * @param ends      what a run may end with ({@code Flow<R>}'s {@code R}): an outcome no link takes must be one of
+ *                  these, or {@code java.lang.Object} takes any
+ * @param retrigger what a second trigger does to an open run, or {@code null} when the flow does not say (FQ4)
+ * @param queue     for {@link Retrigger#QUEUE}, how many triggers it holds; 0 otherwise
+ * @param links     its links in order, the first taking the trigger
+ * @param bound     the bound on the whole run ({@code runWithin}), or {@code null} for none
+ * @param onCancel  the one step a cancelled run takes (FQ5), or {@code null}
+ * @param daemon    its coordinator is a daemon ({@code @Flows(daemon = true)}, FQ3), not on the logic lane
+ * @param where     the flow's declaration
+ */
+public record Flow(String name, Type declaring, Type trigger, List<Type> ends, Retrigger retrigger, int queue,
+                   List<Link> links, Duration bound, Step onCancel, boolean daemon, Where where) {
+
+    /** {@code java.lang.Object}: as a link's type, it takes any outcome; as a flow's end, any outcome may end it. */
+    public static final Type ANY = Type.of("java.lang.Object");
+
+    /** atchung's failures, which a bound or a stopped child gives as an outcome (chains plan rule 6). */
+    public static final List<String> FAILURES = List.of("sibarum.atchung.TimedOut", "sibarum.atchung.Missing",
+            "sibarum.atchung.Broken", "sibarum.atchung.Stopped");
+
+    /** The flow module's record a cancelled run's {@link #onCancel()} step takes. */
+    public static final Type CANCELLED = Type.of("dev.vexelray.runtime.flow.Flow.Cancelled");
+
+    /** {@code dev.vexelray.runtime.api.Retrigger}, which the model names and does not link. */
+    public enum Retrigger { IGNORE, RESTART, QUEUE, MANY }
+
+    public Flow {
+        Objects.requireNonNull(name, "name");
+        Objects.requireNonNull(declaring, "declaring");
+        Objects.requireNonNull(trigger, "trigger");
+        ends = List.copyOf(ends);
+        links = List.copyOf(links);
+        Objects.requireNonNull(where, "where");
+    }
+
+    /** The topic a step's request is published on: the flow's name and the step's, so a trace reads in them. */
+    public String topic(Step step) {
+        return name + "." + step.name();
+    }
+
+    /**
+     * One link: the alternatives that may run at this point of the run, at most one of which does.
+     *
+     * @param alternatives in the order declared; the first link's take the trigger
+     */
+    public record Link(List<Step> alternatives) {
+        public Link {
+            alternatives = List.copyOf(alternatives);
+            if (alternatives.isEmpty()) {
+                throw new IllegalArgumentException("a link has at least one step");
+            }
+        }
+
+        public static Link of(Step... alternatives) {
+            return new Link(List.of(alternatives));
+        }
+    }
+
+    /**
+     * Where a step runs (flows plan §2), which follows from what it touches.
+     */
+    public enum Place {
+        /** Only decides: in the flow's own run, on its coordinator. */
+        PURE,
+        /** Reads or mutates a state: where that state is owned. */
+        OWNER,
+        /** Slow work: on its job's lane. */
+        JOB,
+        /** A place the profile contributes ({@link Environment#places()}): the GUI's view or timeline. */
+        PROFILE,
+        /** A wait, as atchung's: ANY, ALL or NONE over its branches. */
+        WAIT
+    }
+
+    /** Which wait (chains plan, ruled 2026-11-02). */
+    public enum Wait { ANY, ALL, NONE }
+
+    /**
+     * One step of a flow.
+     *
+     * @param name    the step's name, as the front end read it (its method's): its topics are named after it, so two
+     *                in one flow may not share it
+     * @param place   where it runs
+     * @param takes   what it takes: the link's type, or the trigger for a step of the first link
+     * @param on      for {@link Place#OWNER}, the state it reads or mutates; for {@link Place#JOB}, the job's class;
+     *                {@code null} otherwise
+     * @param profile for {@link Place#PROFILE}, the place's name; empty otherwise
+     * @param gives   the outcomes it may give, each a type the next link may take; empty for a step that gives none
+     * @param waits   for {@link Place#WAIT}, which; {@code null} otherwise
+     * @param bound   the bound on this link ({@code within}), or {@code null}
+     * @param endless it is said to wait forever ({@code forever()})
+     * @param where   the step's call in the builder
+     */
+    public record Step(String name, Place place, Type takes, Type on, String profile, List<Type> gives, Wait waits,
+                       Duration bound, boolean endless, Where where) {
+
+        public Step {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(place, "place");
+            Objects.requireNonNull(takes, "takes");
+            Objects.requireNonNull(profile, "profile");
+            gives = List.copyOf(gives);
+            Objects.requireNonNull(where, "where");
+            if ((place == Place.OWNER || place == Place.JOB) != (on != null)) {
+                throw new IllegalArgumentException(name + ": a step on an owner or a job, and only one, names it");
+            }
+            if ((place == Place.PROFILE) == profile.isEmpty()) {
+                throw new IllegalArgumentException(name + ": a step on a profile place, and only one, names it");
+            }
+            if ((place == Place.WAIT) != (waits != null)) {
+                throw new IllegalArgumentException(name + ": a wait, and only a wait, says which");
+            }
+        }
+
+        /** A pure decision. */
+        public static Step decide(String name, Type takes, Type... gives) {
+            return new Step(name, Place.PURE, takes, null, "", List.of(gives), null, null, false, Where.named(name));
+        }
+
+        /** A step on the state {@code state}, where it is owned. */
+        public static Step mutate(String name, Type state, Type takes, Type... gives) {
+            return new Step(name, Place.OWNER, takes, state, "", List.of(gives), null, null, false,
+                    Where.named(name));
+        }
+
+        /** The job {@code job}, run on what the step takes. */
+        public static Step work(String name, Type job, Type takes, Type... gives) {
+            return new Step(name, Place.JOB, takes, job, "", List.of(gives), null, null, false, Where.named(name));
+        }
+
+        /** A step on the profile's place {@code profile}. */
+        public static Step at(String profile, String name, Type takes, Type... gives) {
+            return new Step(name, Place.PROFILE, takes, null, profile, List.of(gives), null, null, false,
+                    Where.named(name));
+        }
+
+        /** A wait, giving what its branches arrive with. */
+        public static Step waiting(Wait wait, String name, Type takes, Type... gives) {
+            return new Step(name, Place.WAIT, takes, null, "", List.of(gives), wait, null, false, Where.named(name));
+        }
+
+        /** This step, its link bounded. */
+        public Step within(Duration bound) {
+            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where);
+        }
+
+        /** This step, said to wait forever. */
+        public Step forever() {
+            return new Step(name, place, takes, on, profile, gives, waits, bound, true, where);
+        }
+
+        /** Whether its link has a bound of its own, or is said to need none. */
+        public boolean bounded() {
+            return bound != null || endless;
+        }
+    }
+
+    /** Builds a flow a link at a time: what a front end, or a test, writes. */
+    public static Builder on(String name, Type declaring, Type trigger) {
+        return new Builder(name, declaring, trigger);
+    }
+
+    /** Builds a flow in the order the builder's calls were read. */
+    public static final class Builder {
+        private final String name;
+        private final Type declaring;
+        private final Type trigger;
+        private final java.util.ArrayList<Link> links = new java.util.ArrayList<>();
+        private List<Type> ends = List.of(ANY);
+        private Retrigger retrigger;
+        private int queue;
+        private Duration bound;
+        private Step onCancel;
+        private boolean daemon;
+        private Where where;
+
+        private Builder(String name, Type declaring, Type trigger) {
+            this.name = name;
+            this.declaring = declaring;
+            this.trigger = trigger;
+            this.where = Where.named(declaring.simple() + "." + name);
+        }
+
+        /** A link of these alternatives. */
+        public Builder then(Step... alternatives) {
+            links.add(Link.of(alternatives));
+            return this;
+        }
+
+        /** What a run may end with. */
+        public Builder ends(Type... ends) {
+            this.ends = List.of(ends);
+            return this;
+        }
+
+        public Builder retrigger(Retrigger retrigger) {
+            this.retrigger = retrigger;
+            return this;
+        }
+
+        /** {@link Retrigger#QUEUE}, holding at most {@code atMost}. */
+        public Builder queue(int atMost) {
+            this.retrigger = Retrigger.QUEUE;
+            this.queue = atMost;
+            return this;
+        }
+
+        public Builder runWithin(Duration bound) {
+            this.bound = bound;
+            return this;
+        }
+
+        public Builder onCancel(Step step) {
+            this.onCancel = step;
+            return this;
+        }
+
+        public Builder daemon() {
+            this.daemon = true;
+            return this;
+        }
+
+        public Builder at(Where where) {
+            this.where = where;
+            return this;
+        }
+
+        public Flow build() {
+            return new Flow(name, declaring, trigger, ends, retrigger, queue, links, bound, onCancel, daemon, where);
+        }
+    }
+}

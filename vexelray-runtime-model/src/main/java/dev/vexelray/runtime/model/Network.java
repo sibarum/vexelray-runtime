@@ -502,8 +502,21 @@ final class Network {
         }
     }
 
-    /** Whether any part hears {@code payload}: a mailbox, a {@code @Hears}, a bound read or a derivation's input. */
+    /**
+     * Whether any part hears {@code payload}: a mailbox, a {@code @Hears}, a bound read or a derivation's input; or
+     * whether it is the reply of a job a flow runs, which the flow's coordinator hears (flows plan §5).
+     */
     private boolean heard(Type payload) {
+        for (Flow f : model.flows()) {
+            for (Flow.Link l : f.links()) {
+                for (Flow.Step s : l.alternatives()) {
+                    if (s.place() == Flow.Place.JOB && model.partOfClass(s.on()) instanceof Part.Job j
+                            && payload.equals(j.reply())) {
+                        return true;
+                    }
+                }
+            }
+        }
         for (Part p : model.parts()) {
             for (Mailbox m : p.mailboxes()) {
                 if (m.payload().equals(payload)) {

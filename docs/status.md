@@ -47,7 +47,8 @@ generated wirings matched before and after, and the framework's binaries build n
 - **Flows** ([flows.md](plans/flows.md)). Proposed and ruled 2026-12-18 (FQ1–FQ8): an interaction written in one
   place, each step run where what it touches lives, the topics, senders and mailboxes between steps generated; an
   extension of atchung's `Chain`. F0, the coordinator over owner, job and decision steps with the retrigger policies,
-  is built in `vexelray-runtime-flow` (2026-12-18). Not built: F1–F5. Its timeline step (F4) needs bindings B3.
+  is built in `vexelray-runtime-flow`, and F1, the flow node and its checks on the wiring model, in `-model` (both
+  2026-12-18). Not built: F2–F5. Its timeline step (F4) needs bindings B3.
 
 ## Open questions
 

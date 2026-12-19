@@ -8,10 +8,10 @@
  * the source line it came from. Nothing here reads a Java body, and nothing here names {@code javax.lang.model}.
  *
  * <p><b>What runs on it</b> ({@link dev.vexelray.runtime.model.Model#check()}): who supplies a type and in which modes,
- * the colour rules, the channel rules, the portability rules of plan §2.5, the binding rules (bindings plan §4.1), a
- * profile's own {@link dev.vexelray.runtime.model.Rule}s, and the construction {@link dev.vexelray.runtime.model.Plan}:
- * each part's phase, the modes it is built in, and the order. Writing that plan as Java is the generator's, still to
- * come.
+ * the colour rules, the channel rules, the portability rules of plan §2.5, the binding rules (bindings plan §4.1), the
+ * flow rules (flows plan §5), a profile's own {@link dev.vexelray.runtime.model.Rule}s, and the construction
+ * {@link dev.vexelray.runtime.model.Plan}: each part's phase, the modes it is built in, and the order. Writing that
+ * plan as Java is the generator's, still to come.
  *
  * <p>Types are named by canonical name, never linked: the runtime's own types ({@code Inbox}, {@code Sender}, the
  * refused ones) are strings here, as vexelray-framework's processor names {@code Shell}'s.

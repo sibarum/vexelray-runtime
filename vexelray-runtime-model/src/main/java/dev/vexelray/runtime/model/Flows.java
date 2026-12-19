@@ -1,0 +1,291 @@
+package dev.vexelray.runtime.model;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+
+/**
+ * The flows plan's checks (§5), each a compile error at the flow or the step it is about.
+ *
+ * <ul>
+ *   <li><b>Stated</b>: a flow says what a second trigger does (FQ4), and a {@code QUEUE} holds at least one; its
+ *       trigger is an edge with one declared channel (T4.1); flows have names of their own, and so do the steps of
+ *       one flow, since their topics are named after them.</li>
+ *   <li><b>A place exists</b>: a step on a state has an owner of it in this runtime, and not one behind a link (FQ6);
+ *       a step on a job names a {@code @Job} that runs on what the step hands it; a step on a profile place names one
+ *       the profile contributes ({@link Environment#places()}). Whether an owner or a job exists is asked only of a
+ *       complete model, since a library's may be another module's.</li>
+ *   <li><b>Outcomes covered</b>: what a link gives is taken by the next link, or ends the run with an outcome the
+ *       flow declares it ends with; an alternative that nothing before it gives, or that one before it in the same
+ *       link already takes, never runs. Types are told apart by name: a front end lists in a step's {@code gives}
+ *       each type it may give, a sealed type's permitted ones each, and {@code java.lang.Object} where it cannot
+ *       say.</li>
+ *   <li><b>The GUI is told</b>: a step on a told place gives no outcome, so nothing waits on the view (§3); and a
+ *       flow whose coordinator is a daemon has no step on a profile place (FQ3).</li>
+ *   <li><b>Bounded</b>: a {@code NONE} has a bound; a wait with none of its own and not said to wait forever is in a
+ *       flow with a bound on the whole run; no bound is zero or less.</li>
+ * </ul>
+ *
+ * <p><b>Steps are functions</b>, the plan's other check, reads a step's body, and nothing here does: it is the
+ * annotation processor's {@code BodyCheck}, as for a ledger's steps.
+ */
+final class Flows {
+
+    private final Model model;
+    private final Consumer<Problem> report;
+
+    Flows(Model model, Consumer<Problem> report) {
+        this.model = model;
+        this.report = report;
+    }
+
+    void run() {
+        Set<String> names = new HashSet<>();
+        for (Flow f : model.flows()) {
+            if (!names.add(f.name())) {
+                error(f.where(), "two flows are named '" + f.name() + "'. A flow's steps' topics are named after it:"
+                        + " give each flow a name of its own");
+            }
+            flow(f);
+        }
+    }
+
+    private void flow(Flow f) {
+        String who = "Flow '" + f.name() + "'";
+        if (f.retrigger() == null) {
+            error(f.where(), who + " does not say what a second " + f.trigger().simple() + " does while a run is"
+                    + " open. Say it: retrigger(IGNORE), retrigger(RESTART), queue(n) or retrigger(MANY) (flows plan"
+                    + " §4, FQ4)");
+        } else if (f.retrigger() == Flow.Retrigger.QUEUE && f.queue() < 1) {
+            error(f.where(), who + " queues at most " + f.queue() + " triggers: a queue holds at least one");
+        }
+        trigger(f, who);
+        if (f.links().isEmpty()) {
+            error(f.where(), who + " has no step. A flow is at least one step on its trigger");
+            return;
+        }
+        if (f.bound() != null && (f.bound().isZero() || f.bound().isNegative())) {
+            error(f.where(), who + " bounds its run by " + f.bound() + ": a bound is more than zero");
+        }
+
+        Set<String> stepNames = new HashSet<>();
+        List<Flow.Step> all = new ArrayList<>();
+        f.links().forEach(l -> all.addAll(l.alternatives()));
+        if (f.onCancel() != null) {
+            all.add(f.onCancel());
+        }
+        for (Flow.Step s : all) {
+            if (!stepNames.add(s.name())) {
+                error(s.where(), who + " has two steps named '" + s.name() + "'. Each step's topic is "
+                        + f.topic(s) + ": give each a name of its own");
+            }
+            place(f, who, s);
+            bounded(f, who, s);
+        }
+        if (f.onCancel() != null) {
+            Flow.Step c = f.onCancel();
+            if (!c.takes().equals(Flow.CANCELLED) && !c.takes().equals(Flow.ANY)) {
+                error(c.where(), who + "'s onCancel step takes " + c.takes().simple() + ": what a cancelled run hands"
+                        + " it is a Cancelled");
+            }
+            if (c.place() == Flow.Place.WAIT) {
+                error(c.where(), who + "'s onCancel step is a wait: a cancelled run takes one step and ends");
+            }
+        }
+        outcomes(f, who);
+    }
+
+    private void trigger(Flow f, String who) {
+        List<Channel> channels = model.channelsOf(f.trigger());
+        if (channels.isEmpty()) {
+            error(f.where(), who + " starts on " + f.trigger().simple() + ", which declares no Topic. A trigger is"
+                    + " published on its own static final Topic<" + f.trigger().simple() + "> (T4.1)");
+        } else if (channels.size() > 1) {
+            error(f.where(), who + " starts on " + f.trigger().simple() + ", which declares " + channels.size()
+                    + " Topics: a payload declares one (T4.1)");
+        } else if (channels.get(0).state()) {
+            error(f.where(), who + " starts on " + f.trigger().simple() + ", a state. A flow starts on an edge, a"
+                    + " thing that happened; a change of state is heard with @Changed, which may publish one");
+        }
+    }
+
+    // --- places (§2) ------------------------------------------------------------------------------------------------
+
+    private void place(Flow f, String who, Flow.Step s) {
+        String step = who + "'s step '" + s.name() + "'";
+        switch (s.place()) {
+            case OWNER -> owner(step, s);
+            case JOB -> job(step, s);
+            case PROFILE -> {
+                Environment.Place p = model.environment().place(s.profile());
+                if (p == null) {
+                    error(s.where(), step + " runs on the place '" + s.profile() + "', which this profile does not"
+                            + " have" + (model.environment().places().isEmpty() ? " (it has none)" : ": it has "
+                            + model.environment().places().stream().map(Environment.Place::name).toList())
+                            + ". A step on the view or the timeline is for a profile that drives them");
+                } else if (p.told() && !s.gives().isEmpty()) {
+                    error(s.where(), step + " is told on '" + p.name() + "' and gives "
+                            + simple(s.gives()) + ". A step there is told and never answers, so nothing waits on"
+                            + " it (flows plan §3): let it give nothing, and decide on the coordinator instead");
+                }
+                if (f.daemon()) {
+                    error(s.where(), step + " runs on the profile's place '" + s.profile() + "', and the flow's"
+                            + " coordinator is a daemon. A flow on a daemon is one whose steps are all off the"
+                            + " profile's places (FQ3): drop daemon = true");
+                }
+            }
+            case PURE, WAIT -> {
+            }
+        }
+    }
+
+    private void owner(String step, Flow.Step s) {
+        Type state = s.on();
+        List<Part> owners = new ArrayList<>();
+        for (Part p : model.parts()) {
+            for (Bound b : p.bound()) {
+                if (b.kind() == Bound.Kind.OWNS && b.state().equals(state)) {
+                    owners.add(p);
+                }
+            }
+        }
+        if (!owners.isEmpty()) {
+            return;
+        }
+        for (Model.Spawn sp : model.spawns()) {
+            if (sp.surface().sends().contains(state)) {
+                error(s.where(), step + " is on " + state.simple() + ", which is owned in the runtime '" + sp.name()
+                        + "', behind a link. A flow's steps run in its own runtime (FQ6): ask that runtime with an"
+                        + " edge, and take its answer");
+                return;
+            }
+        }
+        if (model.complete()) {
+            error(s.where(), step + " is on " + state.simple() + ", and nothing in this runtime owns it. A step on"
+                    + " a state runs where the state is owned (flows plan §2): give a part an Owned<"
+                    + state.simple() + ">");
+        }
+    }
+
+    private void job(String step, Flow.Step s) {
+        Part found = model.partOfClass(s.on());
+        if (found instanceof Part.Job j) {
+            if (j.job() != Part.Job.Kind.JOB) {
+                error(s.where(), step + " works with " + j.name() + ", a " + j.kind() + ". A flow's work step runs a"
+                        + " @Job, which answers once");
+            } else if (!s.takes().equals(Flow.ANY) && !s.takes().equals(j.request())) {
+                error(s.where(), step + " hands " + j.name() + " a " + s.takes().simple() + ", and it runs on "
+                        + j.request().simple() + ": decide one into the other first");
+            }
+        } else if (found != null) {
+            error(s.where(), step + " works with " + found.name() + ", a " + found.kind() + ". Work is a @Job's");
+        } else if (model.complete()) {
+            error(s.where(), step + " works with " + s.on().simple() + ", which is no @Job in this runtime");
+        }
+    }
+
+    private void bounded(Flow f, String who, Flow.Step s) {
+        String step = who + "'s step '" + s.name() + "'";
+        if (s.bound() != null && (s.bound().isZero() || s.bound().isNegative())) {
+            error(s.where(), step + " is bounded by " + s.bound() + ": a bound is more than zero");
+        }
+        if (s.place() != Flow.Place.WAIT) {
+            return;
+        }
+        if (s.waits() == Flow.Wait.NONE && s.bound() == null) {
+            error(s.where(), step + " waits for nothing to arrive, and says for how long nowhere. A NONE goes on"
+                    + " when its bound runs out: give it one, within(...)");
+        } else if (!s.bounded() && f.bound() == null) {
+            error(s.where(), step + " is a wait with no bound, in a flow with none on its run. Bound it,"
+                    + " within(...), bound the run, runWithin(...), or say it may wait forever, forever()");
+        }
+    }
+
+    // --- outcomes (§5, today's chain check) ------------------------------------------------------------------------
+
+    private void outcomes(Flow f, String who) {
+        List<Flow.Link> links = f.links();
+        for (Flow.Step s : links.get(0).alternatives()) {
+            if (!s.takes().equals(f.trigger()) && !s.takes().equals(Flow.ANY)) {
+                error(s.where(), who + "'s first step '" + s.name() + "' takes " + s.takes().simple()
+                        + ", and the flow starts on " + f.trigger().simple() + ": the first link takes the trigger");
+            }
+        }
+        shadowed(who, links.get(0));
+        for (int i = 1; i < links.size(); i++) {
+            List<Flow.Step> before = links.get(i - 1).alternatives();
+            Flow.Link link = links.get(i);
+            Set<Type> given = new LinkedHashSet<>();
+            before.forEach(s -> given.addAll(s.gives()));
+            shadowed(who, link);
+            if (given.contains(Flow.ANY)) {
+                continue;
+            }
+            for (Flow.Step s : link.alternatives()) {
+                if (!s.takes().equals(Flow.ANY) && !failure(s.takes()) && !given.contains(s.takes())) {
+                    error(s.where(), who + "'s step '" + s.name() + "' takes " + s.takes().simple()
+                            + ", and no step before it gives one" + (given.isEmpty() ? "" : " (they give "
+                            + simple(List.copyOf(given)) + ")") + ", so it never runs");
+                }
+            }
+            for (Flow.Step s : before) {
+                for (Type g : s.gives()) {
+                    if (!taken(link, g)) {
+                        ends(f, who, s, g, " is taken by no step of the next link");
+                    }
+                }
+            }
+        }
+        for (Flow.Step s : links.get(links.size() - 1).alternatives()) {
+            for (Type g : s.gives()) {
+                ends(f, who, s, g, " is what the last link gives");
+            }
+        }
+    }
+
+    /** An alternative that one before it in the same link already takes never runs, as a {@code catch} would not. */
+    private void shadowed(String who, Flow.Link link) {
+        Set<Type> taken = new HashSet<>();
+        boolean any = false;
+        for (Flow.Step s : link.alternatives()) {
+            if (any || !taken.add(s.takes())) {
+                error(s.where(), who + "'s step '" + s.name() + "' takes " + s.takes().simple() + ", which a step"
+                        + " before it in the same link already takes, so it never runs");
+            }
+            any |= s.takes().equals(Flow.ANY);
+        }
+    }
+
+    private void ends(Flow f, String who, Flow.Step s, Type outcome, String why) {
+        if (f.ends().contains(Flow.ANY) || f.ends().contains(outcome) || failure(outcome)) {
+            return;
+        }
+        error(s.where(), who + "'s step '" + s.name() + "' may give " + outcome.simple() + ", which" + why
+                + ", so it ends the run, and the flow ends only with " + simple(f.ends()) + ". Take it with a step"
+                + " on " + outcome.simple() + ", or let the flow end with it");
+    }
+
+    private static boolean taken(Flow.Link link, Type outcome) {
+        for (Flow.Step s : link.alternatives()) {
+            if (s.takes().equals(outcome) || s.takes().equals(Flow.ANY)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean failure(Type t) {
+        return Flow.FAILURES.contains(t.name());
+    }
+
+    private static String simple(List<Type> types) {
+        return types.stream().map(Type::simple).toList().toString();
+    }
+
+    private void error(Where where, String message) {
+        report.accept(new Problem(true, where, message));
+    }
+}

@@ -29,9 +29,17 @@ import java.util.Objects;
  * @param build       what it was built from, as the front end read it (clean-slate plan Q6), or {@code null} when the
  *                    build did not say: the generated wiring then leaves {@code Wiring.build()} unknown
  * @param ends        its accept and connect ends ({@code @Accept}, {@code @Connect}, clean-slate plan Q23)
+ * @param flows       its flows (flows plan §5), each read from a {@code @Flows} class
  */
 public record Model(Environment environment, List<Part> parts, List<Channel> channels, List<Value> values,
-                    boolean complete, List<Spawn> spawns, boolean spawned, Build build, List<End> ends) {
+                    boolean complete, List<Spawn> spawns, boolean spawned, Build build, List<End> ends,
+                    List<Flow> flows) {
+
+    /** With no flow. */
+    public Model(Environment environment, List<Part> parts, List<Channel> channels, List<Value> values,
+                 boolean complete, List<Spawn> spawns, boolean spawned, Build build, List<End> ends) {
+        this(environment, parts, channels, values, complete, spawns, spawned, build, ends, List.of());
+    }
 
     public Model {
         Objects.requireNonNull(environment, "environment");
@@ -40,6 +48,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         values = List.copyOf(values);
         spawns = List.copyOf(spawns);
         ends = List.copyOf(ends);
+        flows = List.copyOf(flows);
     }
 
     /** With no accept or connect end. */
@@ -209,6 +218,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         List<Problem> problems = new ArrayList<>();
         new Resolution(this, problems::add).run();
         new Network(this, problems::add).run();
+        new Flows(this, problems::add).run();
         for (Rule r : rules) {
             r.check(this, problems::add);
         }
@@ -301,6 +311,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         private final List<Value> values = new ArrayList<>();
         private final List<Spawn> spawns = new ArrayList<>();
         private final List<End> ends = new ArrayList<>();
+        private final List<Flow> flows = new ArrayList<>();
         private boolean complete = true;
         private boolean spawned;
         private Build build;
@@ -336,6 +347,12 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
             return this;
         }
 
+        /** A flow. */
+        public Builder flow(Flow flow) {
+            flows.add(Objects.requireNonNull(flow, "flow"));
+            return this;
+        }
+
         /** A runtime that runs only as one another spawns. */
         public Builder spawned() {
             spawned = true;
@@ -355,7 +372,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         }
 
         public Model build() {
-            return new Model(environment, parts, channels, values, complete, spawns, spawned, build, ends);
+            return new Model(environment, parts, channels, values, complete, spawns, spawned, build, ends, flows);
         }
     }
 }

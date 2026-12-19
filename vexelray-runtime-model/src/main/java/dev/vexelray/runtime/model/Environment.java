@@ -23,10 +23,20 @@ import java.util.Set;
  * @param viewsOnMain  whether views are drained on one thread, the main one: then a view may take a provided value
  *                     that is not shareable, as a recipe does, since nothing it shares the value with runs beside it
  *                     (T2.6)
+ * @param places       the places a flow's step may run in besides the runtime's own (flows plan §6): the GUI profile's
+ *                     {@code view} and {@code timeline}; none for a headless runtime
  */
 public record Environment(List<String> phases, List<String> modes, List<Root> roots, List<HandBack> handBacks,
                           Map<String, String> refused, boolean applicationMainThread, String viewFloor,
-                          List<Stage> stages, Set<String> viewPackages, boolean viewsOnMain) {
+                          List<Stage> stages, Set<String> viewPackages, boolean viewsOnMain, List<Place> places) {
+
+    /** An environment that contributes no flow places. */
+    public Environment(List<String> phases, List<String> modes, List<Root> roots, List<HandBack> handBacks,
+                       Map<String, String> refused, boolean applicationMainThread, String viewFloor,
+                       List<Stage> stages, Set<String> viewPackages, boolean viewsOnMain) {
+        this(phases, modes, roots, handBacks, refused, applicationMainThread, viewFloor, stages, viewPackages,
+                viewsOnMain, List.of());
+    }
 
     /** An environment whose views, if any, have no packages of their own and are not drained on the main thread. */
     public Environment(List<String> phases, List<String> modes, List<Root> roots, List<HandBack> handBacks,
@@ -93,6 +103,7 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
         Objects.requireNonNull(viewFloor, "viewFloor");
         stages = List.copyOf(stages);
         viewPackages = Set.copyOf(viewPackages);
+        places = List.copyOf(places);
         if (phases.isEmpty()) {
             throw new IllegalArgumentException("an environment has at least one phase");
         }
@@ -170,6 +181,30 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
         /** Whether it carries a payload. */
         public boolean carries() {
             return !payload.isEmpty();
+        }
+    }
+
+    /** The flow place named {@code name}, or {@code null} when this profile contributes none so named. */
+    public Place place(String name) {
+        for (Place p : places) {
+            if (p.name().equals(name)) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A place a profile contributes for a flow's steps (flows plan §6): where they run, and whether a flow may wait
+     * on them.
+     *
+     * @param name the name a step gives it: {@code view}, {@code timeline}
+     * @param told whether its steps are told and never answer (the plan's {@code tell}): the GUI thread's, which never
+     *             holds a flow (flows plan §3); a timeline's steps answer when their motion settles
+     */
+    public record Place(String name, boolean told) {
+        public Place {
+            Objects.requireNonNull(name, "name");
         }
     }
 

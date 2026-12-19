@@ -1,8 +1,8 @@
 # Flows: what happens, in order, written in one place
 
-*The design record. Nothing here is built.*
+*The design record. F0 and F1 are built (§7.1, §7.2); the rest is not.*
 
-Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 built the same day (§7.1); F1 not started.**
+Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 not started.**
 
 **The ask** (the author, 2026-12-18): a module outside `vexelray-gui`, used extensively by it but decoupled from it,
 for defining flows. *"To design a vexelray app, you define all the internal components, you have to be aware of the
@@ -208,6 +208,36 @@ Eleven tests on a `HandClock`, with a job lane the test runs by hand, so nothing
 - **Left for later.** `MANY` runs are independent but not keyed by their trigger; the builder offers no waits of its
   own yet (`any`, `all`, `none`), though the chain under it has them; and a job that throws goes to the bus's fault
   policy as any job's does, not to the run as an outcome.
+
+### 7.2 What F1 found (2026-12-18)
+
+F1 is the flow on the wiring model: `Flow` (its links, steps and places as data), `Environment.places()` for a
+profile's places, and `Flows`, the checks, run by `Model.check()` after the network's. Fifteen tests in
+`FlowModelTest`, each a refusal on a hand-built model naming the flow and the step, plus the plan's §1 save flow,
+which passes.
+
+- **What is checked.** A flow states its retrigger (FQ4), and a `QUEUE` holds one or more. Its trigger is an edge with
+  one Topic. Flows have distinct names, and so do the steps of one flow, since `Flow.topic(step)` names a step's
+  topics after both. A step on a state has an owner of it here, and not one behind a link (FQ6). A work step names a
+  `@Job` that runs on what it is handed. A profile step names a place the profile has, gives nothing if that place is
+  told, and is not in a daemon's flow (FQ3). Every wait is bounded: a `NONE` by its own bound, any other by its own,
+  by the run's, or by `forever()`. The outcome check is the chain's: what a link gives is taken by the next link, or
+  ends the run with an outcome the flow declares. An alternative nothing gives, or one an earlier alternative already
+  takes, never runs.
+- **Outcomes are matched by name.** The model has no subtyping, so a front end lists in a step's `gives` every type it
+  may give, each of a sealed type's permitted subtypes included, or `Object` where it cannot say; `Object` turns the
+  check off for that link. atchung's failures (`TimedOut`, `Missing`, `Broken`, `Stopped`) may always arrive and may
+  always end a run, so a flow is never made to take them.
+- **A job a flow runs has its reply heard**, by the flow's coordinator, so the network's "a reply nobody hears" no
+  longer fires for it. Its request and reply still need Topics of their own (T4.1). Whether F2 generates those topics
+  `@Local`, as §5 says, or the job keeps its own, is F2's call.
+- **"A place exists" counts `Owned<S>` only.** F0's mutate step runs on a `Ledger<S>`, which the model does not see.
+  F2's processor must report a ledger's state as owned by the part that holds the ledger, or the model must learn
+  ledgers. Until then, a flow over a ledger checks only in a library model.
+- **Steps are functions is not here.** It reads a step's body, so it is the processor's `BodyCheck` (F2), as for a
+  ledger's steps; the model reads no body.
+- **The SPI does not yet contribute places.** `Environment.places()` is set by hand; `Profile.environment()` gives
+  none until F3.
 
 ---
 
