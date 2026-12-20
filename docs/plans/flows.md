@@ -1,8 +1,8 @@
 # Flows: what happens, in order, written in one place
 
-*The design record. F0–F4 are built (§7.1–§7.5), and flows-first P1 (§7.6); F5 is not.*
+*The design record. F0–F4 are built (§7.1–§7.5), and flows-first P1, P2 and P3 (§7.6, §7.7, §7.9); F5 is built for the views' requests (§7.8), and F6 is not.*
 
-Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 built 2026-12-19 (§7.3); F3 and F4 built 2026-12-20 (§7.4, §7.5); waits and keyed runs built the same day for flows-first P1 (§7.6).**
+Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 built 2026-12-19 (§7.3); F3 and F4 built 2026-12-20 (§7.4, §7.5); waits and keyed runs built the same day for flows-first P1 (§7.6), and a run as a cause for P2 (§7.7); F5, the editor's views' requests, built the same day (§7.8); `during`/`until` for P3 the same day (§7.9).**
 
 **The ask** (the author, 2026-12-18): a module outside `vexelray-gui`, used extensively by it but decoupled from it,
 for defining flows. *"To design a vexelray app, you define all the internal components, you have to be aware of the
@@ -184,7 +184,8 @@ B3 first.
 | **F2** | The processor reads `@Flows` and generates topics, senders, mailboxes, coordinator | F1 | The greeter gains a flow, on the JVM and natively, empty reachability config |
 | **F3** | The SPI's profile places; the GUI profile's `view` place and address triggers | F2 | The calculator's routing by address is gone, for its fixed addresses (§7.4) |
 | **F4** | The `timeline` place, `play`, `Motion` | F3, bindings B3 | A flow waits on a fade under `Kron.virtual()`, no sleeps (built, §7.5) |
-| **F5** | The editor demo ported, one area at a time | F4 | Senders, mailboxes and records counted before and after |
+| **F5** | The editor demo ported, one area at a time | F4 | Senders, mailboxes and records counted before and after (built for the views' requests, §7.8) |
+| **F6** | A ledger's state as an owner place: the editor's decisions, its close and quit chains included, as flows | F5 | `Editor`'s steps and chains counted before and after, as F5's were |
 
 ### 7.1 What F0 found (2026-12-18)
 
@@ -400,8 +401,6 @@ headless on a `HandClock`.
   branches only); the calculator's explore buttons, which would need naming under a stem to be a family; P2's run as
   a cause; P3's `during`/`until`.
 
----
-
 ### 7.7 What flows-first P2 found (2026-12-20)
 
 vexelray-framework's `docs/plans/flows-first.md` P2: **a run is a cause**, and the cause reaches through bindings, so
@@ -444,6 +443,76 @@ CSV and reads it back.
     for the runtime's boot.
   - The GUI's own path (a `tell` to a view, a widget write, the draw's causes) is carried by the same mailboxes, but
     no recorded GUI run checks it yet. P4 will need one.
+
+### 7.8 What F5 found (2026-12-20)
+
+F5 was ruled to port the text editor's **views' requests to its jobs**, one area at a time (the author, 2026-12-20).
+Its decisions (open, save, close, quit, run) are steps and chains on one `Ledger<Editor.State>`, and a flow's
+`mutate` and `check` run only where an `Owned<S>` lives. Making a ledger's state an owner place is a milestone of its
+own, F6. The flows-first plan orders the editor's port after its P5 (its P6). The author ruled to port the views'
+requests now, keyed by address as P1 built it, and to leave `-flow` alone.
+
+- **17 of the editor's 27 jobs were a view's own round trip.** One view sends the request, and only that view hears
+  the reply. Each is now a flow in `-gui`'s `Requests`: the request, `work` on the job, then `tell` to the view. Those
+  are the document's colours, format, problems and navigation; listing, picture, project check, git status, index,
+  symbols, runs and hand-off; two scratch requests; Welcome's two tool requests; and the Run dialog's check. Not
+  ported: the editor's own seven jobs (F6), and `MakeScratch`, `MoveScratch` and `WriteFile`, whose replies the
+  editor hears as well as the view.
+- **A job a flow takes hears no topic of its own.** The generator wired a job to its request topic whether or not a
+  flow also worked it. A flow that starts on the job's own request would then have the job run each request twice,
+  once answering on a reply topic nobody hears. Now, when a flow's trigger is a job's request and the flow works that
+  job, the job is worked only through the flow (`Generator.flowTakes`). A flow whose trigger is something else, such
+  as the greeter's, leaves the job wired as before.
+- **A job still declares its reply's channel** (T4.1). `-core` compiles without seeing the flows, so the 17 reply
+  topics stay declared and now have no listener.
+- **Keyed by address, the buffers needed a stem.** A document's field was named `buffer-<n>`, so its address was no
+  family. It is `buffer.<n>` now, and `Mark` and `Format` implement `Addressed` by their field. Their flows start on
+  `"main.buffer.*"` and are keyed by the address: a newer request about one document cuts only that document's run.
+- **The policy follows what the view waits for.** `RESTART` is for colours, format, navigation, git status and
+  symbols, where only the newest answer is wanted and nothing waits on an older one. `MANY` is for the rest:
+  - Some views pace themselves. A check, a picture, the project check and the index are each asked again only when
+    the last is answered. A cut run is never told, so `RESTART` there would leave the view waiting for good.
+  - Others want every answer: each folder's listing, each hand-off.
+- **Every work step says `forever()`.** An asked step with no bound is held to the run's, else the tick's 5 s. A
+  project's index or a git status can take longer, and the view would then wait for an answer the flow dropped.
+  Before, a reply came whenever the job finished. Saying so is a visible choice.
+- **The views' staleness checks stay.** A document's `version`, and the git and symbol `asked` numbers, still guard a
+  real race. The coordinator tells the view an answer before the GUI thread drains it, and a newer request can go
+  out in between. A told step whose run has since been cut still lands. `RESTART` only saves the stale job's work.
+  Dropping a cut run's tell at the view's drain would retire those checks. That is a candidate for `-flow`, not
+  built.
+- **A test that heard a reply topic lost its tap.** Five `ViewTest`s heard `INDEXED_TOPIC` and the like, or published
+  a fake reply there. They now hear the told step's topic, `Flow.asked(flow, step)`, named by string, or hand the
+  fake answer to the view's own method. A named tap for "what a flow told" is a candidate for P4.
+- **The bus graph misdescribes a taken job.** Written from the model, it still says the job hears its request and
+  sends its reply, and it lists no flow. The Inspector (P4) reads it.
+- **A told adapter per flow.** `tell` takes a static `(View, X)`, so each view's handler has a two-line adapter in
+  `Requests` (17 of its 279 lines are those methods). Accepting an unbound reference to the view's own method,
+  `View::marked`, would remove them. That is a candidate, not built.
+- **The counts**, from the source and the generated `TextEditorAppWiring`, before and after:
+
+  | | Before | After |
+  |---|---|---|
+  | `@Subscribe` in the source | 75 | 58 |
+  | View mailboxes in the wiring | 71 | 71 (17 are now a flow's told step) |
+  | Jobs answering on a topic of their own (`Jobs.reply`) | 25 | 8 |
+  | `Sender`s handed out | 44 | 44 (every request is still sent) |
+  | Records / topics declared | 129 / 93 | 129 / 93 (17 reply topics now unheard) |
+  | Flows | 0 | 17 |
+
+  The port moved routing more than it removed it. No sender, record or topic went. What changed is that each round
+  trip reads in one place and its answer has one destination nothing else can hear.
+- **Tested**:
+  - `FlowsTest`: one new test, for a flow that starts on a job's request, plus an assertion that a flow starting
+    elsewhere leaves the job's own wiring alone.
+  - The runtime's full suite, run on HEAD with only this change. The working tree also held P2's unfinished work,
+    which hangs the greeter.
+  - The editor's 217 core and 87 GUI tests.
+  - A live run under ottermate: the navigator lists a folder, and a Java file opened in `main.buffer.1` is coloured.
+- **Not here.** F6, the editor's decisions; `MakeScratch`, `MoveScratch` and `WriteFile`; the candidates above; and
+  the latency of the coordinator's two extra hops for each request, which was not measured.
+
+---
 
 ### 7.9 What flows-first P3 found (2026-12-20)
 
