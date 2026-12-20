@@ -32,6 +32,8 @@
         <module>vexelray-runtime-core</module>
         <!-- Flows (docs/plans/flows.md): the coordinator, on atchung's Chain. JDK + atchung, as -core. -->
         <module>vexelray-runtime-flow</module>
+        <!-- Bound state on a timeline (bindings plan B3): Timed<T>. JDK + atchung + kronometer; a GUI-profile root (BQ10). -->
+        <module>vexelray-runtime-kron</module>
         <!-- The profile SPI: what a kind of executable contributes to the processor. JDK only. -->
         <!-- The wiring model, its checks and its plan: what every front end builds. JDK only, processor path. -->
         <module>vexelray-runtime-model</module>
@@ -78,6 +80,7 @@
         <atchung.version>1.5-SNAPSHOT</atchung.version>
         <intrabuf.version>0.1.4-SNAPSHOT</intrabuf.version>
         <elektroq.version>1.5-SNAPSHOT</elektroq.version>
+        <kronometer.version>1.4-SNAPSHOT</kronometer.version>
         <junit.version>5.11.4</junit.version>
     </properties>
 
@@ -102,6 +105,16 @@
                 <groupId>dev.vexelray.runtime</groupId>
                 <artifactId>vexelray-runtime-flow</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.vexelray.runtime</groupId>
+                <artifactId>vexelray-runtime-kron</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>sibarum.kronometer</groupId>
+                <artifactId>kronometer-atchung</artifactId>
+                <version>${kronometer.version}</version>
             </dependency>
             <dependency>
                 <groupId>dev.vexelray.runtime</groupId>

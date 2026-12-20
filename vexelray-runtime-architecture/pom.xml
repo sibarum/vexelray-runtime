@@ -44,6 +44,11 @@
         </dependency>
         <dependency>
             <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-kron</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
             <artifactId>vexelray-runtime-model</artifactId>
             <scope>test</scope>
         </dependency>

@@ -15,6 +15,7 @@ summary, and it should be updated whenever a milestone moves.
 | **R5** | Runtimes spawning runtimes: in-JVM or child process, over in-VM, `uds` or `tcp`, link states, restarts, outboxes, one binary holding every runtime, `Runtimes` | 2026-11-30 |
 | **R6a** | The knowledge engine on the runtime (its slice R): the shard's steps on daemons, a server spawning shard replicas, one native binary through kills and restarts, the engine's suites on daemons | 2026-12-06 |
 | **Bindings B0–B2** | `@Bindable`, `Owned`, `Live`, `@Derive`, `@Changed`: checked, generated, and run natively ([bindings.md](plans/bindings.md)) | 2026-11-29 |
+| **Bindings B3** | `Timed<T>`: a view reads a bound state on the GUI's frame clock, as a kronometer cell ([bindings.md](plans/bindings.md) §7.5) | 2026-12-20 |
 | **Counted spawns** (Q22) | `@Spawn(count)` and `spawn.<name>.count` | 2026-11-30 |
 | **Accepted links** (Q23) | `@Accept`, `@Connect`, `Peer`, `PeerSender`, `Overflow` | 2026-12-06 |
 | **`Background`** | A runtime on its own thread inside another program (the engine's G5) | 2026-12-17 |
@@ -33,7 +34,6 @@ generated wirings matched before and after, and the framework's binaries build n
 | Item | Waits on | Notes |
 |---|---|---|
 | **R6b**: three replica runtimes and a gateway on loopback pass the engine's first replication test | The knowledge engine's **M8** (replication) | M8 comes after the engine's MVP (M0–M7). Its slice 5 (M7's first half) was finished on 2026-12-17; slice 6 and M6 (auth) are not planned yet. The gateway runtime moved to the engine's M9. |
-| **Bindings B3**: `Timed<T>`, the kronometer adapter | Was the GUI profile, which now exists | Unblocked since 2026-12-08, not started |
 | **The diagnostics link** across a spawned child | The `vexelray-gui-automation` split | |
 | **Pontif as a front end** | Pontif's own work | The model and generator are ready for it ([profiles.md](guide/profiles.md#one-model-several-front-ends)) |
 
@@ -50,7 +50,7 @@ generated wirings matched before and after, and the framework's binaries build n
   is built in `vexelray-runtime-flow`, and F1, the flow node and its checks on the wiring model, in `-model` (both
   2026-12-18). F2, `@Flows` read by the processor and written into the wiring, is built (2026-12-19); the greeter has
   a flow. F3, a profile's view place and address triggers through the SPI, is built (2026-12-20); the calculator's
-  explorer tools are flows. Not built: F4–F5. Its timeline step (F4) needs bindings B3.
+  explorer tools are flows. Not built: F4–F5. Bindings B3, which F4 needs, is built (2026-12-20).
 
 ## Open questions
 

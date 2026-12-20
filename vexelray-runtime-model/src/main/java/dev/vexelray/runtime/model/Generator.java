@@ -882,10 +882,23 @@ public final class Generator {
     /**
      * A part's bound state, before its constructor: its {@code Bindings}, then each {@code Owned} and {@code Live},
      * then each derivation once its inputs are made, as locals the constructor and the {@code @Changed} hooks use.
-     * The name of the bindings local, or null when the part binds nothing.
+     * The name of the bindings local, or null when the part binds nothing a batch flushes. A view's {@code Timed} is
+     * no batch's: it is a cell on the profile's timeline, made from its {@code KronBridge} root (B3).
      */
     private String bindings(Part p, String field, String daemon, String indent, StringBuilder src) {
-        if (p.bound().isEmpty() || field == null) {
+        if (field == null) {
+            return null;
+        }
+        Environment.Root timeline = env.root(Type.of(Environment.TIMELINE));
+        for (Bound b : p.bound()) {
+            if (b.kind() == Bound.Kind.TIMED && timeline != null) {
+                src.append(indent).append("var ").append(handle(field, b.state())).append(" = ")
+                        .append(Environment.TIMED).append(".of(").append(timeline.expression()).append(", ")
+                        .append(model.channel(b.state()).expression()).append(", ").append(b.state().name())
+                        .append(".INITIAL);\n");
+            }
+        }
+        if (p.bound().stream().allMatch(b -> b.kind() == Bound.Kind.TIMED)) {
             return null;
         }
         String bindings = field + "Bindings";
@@ -894,7 +907,7 @@ public final class Generator {
                 : "daemon(host, " + daemon + ")";
         src.append(indent).append("var ").append(bindings).append(" = ").append(CORE).append("Bindings.")
                 .append(from).append(";\n");
-        List<Bound> left = new ArrayList<>(p.bound());
+        List<Bound> left = new ArrayList<>(p.bound().stream().filter(b -> b.kind() != Bound.Kind.TIMED).toList());
         java.util.Set<Type> made = new java.util.HashSet<>();
         while (!left.isEmpty()) {
             Bound next = null;
@@ -917,6 +930,7 @@ public final class Generator {
             switch (next.kind()) {
                 case OWNS -> src.append(".owned(").append(topic).append(", ").append(initial).append(");\n");
                 case READS -> src.append(".live(").append(topic).append(", ").append(initial).append(");\n");
+                case TIMED -> throw new IllegalStateException("a Timed is made above, from the timeline");
                 case DERIVES -> {
                     StringBuilder call = new StringBuilder();
                     StringBuilder inputs = new StringBuilder();

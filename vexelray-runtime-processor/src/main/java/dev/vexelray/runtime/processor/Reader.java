@@ -80,6 +80,7 @@ final class Reader {
     static final String IDEMPOTENCY_KEY = API + "IdempotencyKey";
     static final String OWNED = API + "Owned";
     static final String LIVE = API + "Live";
+    static final String TIMED = Environment.TIMED;
     static final String CLOSER = API + "Closer";
     static final String SUPERSEDED = API + "Superseded";
     static final String DERIVE = API + "Derive";
@@ -295,7 +296,7 @@ final class Reader {
             }
         }
         return new Part.Component(t, lane.isEmpty() ? Part.Component.DEFAULT_LANE : lane, view, hears, params,
-                mailboxes(type), view ? List.of() : bound(type, constructor), hooks(type), modes, where,
+                mailboxes(type), view ? timed(constructor) : bound(type, constructor), hooks(type), modes, where,
                 List.copyOf(publishes));
     }
 
@@ -450,6 +451,21 @@ final class Reader {
     }
 
     /** The {@code T} of an {@code Owned<T>} or {@code Live<T>} ({@code holder}), or null for anything else. */
+    /**
+     * A view's bound state: each {@code Timed<T>} it takes, read on the profile's timeline (bindings plan B3). A view
+     * takes no {@code Owned} or {@code Live}, and has no {@code @Derive} or {@code @Changed}: those are a batch's.
+     */
+    private List<Bound> timed(ExecutableElement constructor) {
+        List<Bound> out = new ArrayList<>();
+        for (VariableElement p : constructor.getParameters()) {
+            TypeMirror state = boundArgument(p.asType(), TIMED);
+            if (state != null && initial(state, p)) {
+                out.add(new Bound(Bound.Kind.TIMED, payload(state), List.of(), where(p, p.getSimpleName().toString())));
+            }
+        }
+        return out;
+    }
+
     private TypeMirror boundArgument(TypeMirror mirror, String holder) {
         if (mirror instanceof DeclaredType d && isType(d, holder) && d.getTypeArguments().size() == 1) {
             return d.getTypeArguments().get(0);

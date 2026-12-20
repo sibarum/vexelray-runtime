@@ -17,7 +17,8 @@ import java.util.Objects;
  */
 public record Bound(Kind kind, Type state, List<Type> inputs, Where where, String method, List<OnChanged> changed) {
 
-    public enum Kind { OWNS, READS, DERIVES }
+    /** {@code TIMED} is a view's {@code Timed<T>}: it reads, as {@code READS} does, but on a timeline (B3). */
+    public enum Kind { OWNS, READS, DERIVES, TIMED }
 
     /**
      * A {@code @Changed} hook (bindings plan §2.5).
@@ -62,6 +63,10 @@ public record Bound(Kind kind, Type state, List<Type> inputs, Where where, Strin
         return new Bound(Kind.READS, state, List.of(), Where.named("Live<" + state.simple() + ">"));
     }
 
+    public static Bound timed(Type state) {
+        return new Bound(Kind.TIMED, state, List.of(), Where.named("Timed<" + state.simple() + ">"));
+    }
+
     public static Bound derives(Type state, Type... inputs) {
         return new Bound(Kind.DERIVES, state, List.of(inputs), Where.named("@Derive " + state.simple()));
     }
@@ -80,6 +85,11 @@ public record Bound(Kind kind, Type state, List<Type> inputs, Where where, Strin
 
     /** Whether this part publishes the state: it owns it or derives it. */
     public boolean writes() {
-        return kind != Kind.READS;
+        return kind == Kind.OWNS || kind == Kind.DERIVES;
+    }
+
+    /** Whether this part reads the state its owner publishes, on its thread or on a timeline. */
+    public boolean reads() {
+        return kind == Kind.READS || kind == Kind.TIMED;
     }
 }

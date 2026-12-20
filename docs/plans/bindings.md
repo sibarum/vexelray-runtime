@@ -2,8 +2,7 @@
 
 *The design record. How to use bound state is in [concepts.md](../guide/concepts.md#bound-state).*
 
-Status: **B0, B1 and B2 built; BQ1–BQ10 ruled (2026-11-29, §8); B3 waited on the GUI profile, which exists since
-2026-12-08 (the framework's runtime migration), so B3 is unblocked and not started.** B0 and B1's model
+Status: **B0–B3 built; BQ1–BQ10 ruled (2026-11-29, §8). B3, `Timed<T>`, on 2026-12-20 (§7.5).** B0 and B1's model
 half on 2026-11-21: `Owned`, `Live`, `@Bindable`, `@Derive` and `@Changed` in `-api` as drafts, `Bindings` and
 `BindingGraph` in `-core`, flushed by daemons and the logic lane (§7.1 has what B0 found), and §4.1's checks on the
 clean-slate plan's wiring model (§7.2). B2 on 2026-11-29: the processor reads bound state and surfaces those checks at
@@ -359,7 +358,7 @@ Each after the clean-slate milestone it needs. None changes `vexelray-framework`
 | **B0** | `Owned`, `Live`, `Bindings` in `-core`; `-api` annotations as drafts for ruling | R4 (daemons batch) | Hand-written wirings: one publish per batch, once-per-batch derivation, topological order, `@Changed` after derivations, flush in `stopping`; a tick-consistent diamond on components; the daemon diamond glitch reproduced in a test (so BQ3 is decided against a real case) |
 | **B1** | State/derivation nodes on `-model` and the checks of §4.1 | R3 (`-model`) | Each refusal shown on a hand-built model, then surfaced at the right Java element by the processor |
 | **B2** | Generation and the `@Derive` purity check (both built 2026-11-29, §7.3); BQ6, BQ3's note and the native run (§7.4) | R3 (generator) | A headless sample with three parts and a derivation chain: golden wiring, JVM and native with empty reachability config |
-| **B3** | `Timed<T>`, the kronometer adapter | the GUI profile (clean-slate §4.2) | A view animating a bound value on a timeline; `Kron.virtual()` test, no sleeps |
+| **B3** | `Timed<T>`, the kronometer adapter | the GUI profile (clean-slate §4.2) | A view animating a bound value on a timeline; `Kron.virtual()` test, no sleeps (built, §7.5) |
 | **B4** | Field-level dependencies | Q21's body reader | A derivation untouched by a change to a field it does not read, asserted in a test |
 
 ### 7.1 What B0 found (2026-11-21)
@@ -473,6 +472,33 @@ check next**, with R1's copy of `StepCheck`'s body reader, which it needs.
   run, which the JVM and the native binary both pass, awaits `progress [2 lines] on vexel-daemon-printer` after two
   lines on the socket, and checks that no initial value was shown (BQ9). The native binary is built with empty
   reachability config, as before.
+
+### 7.5 B3: `Timed<T>` (2026-12-20)
+
+B3 is §5 as proposed, built first so that flows F4 can put a step on a timeline. Its decisions:
+
+- **Its own module.** `vexelray-runtime-kron` holds `Timed<T>`, over `-api`, atchung and kronometer-atchung, so `-core`
+  stays JDK and atchung. The processor and the model name it only as a string (`Environment.TIMED`).
+- **The timeline is a root.** A profile with a timeline hands out a `KronBridge` (`Environment.TIMELINE`), and the
+  wiring builds each `Timed` from it: `Timed.of(host.timeline(), Lift.TOPIC, Lift.INITIAL)`. No SPI method was added.
+  The GUI profile's root is `Shell.timeline()`, a bridge over the runtime's bus that the framework drains once a frame
+  on `KronoGui.frames()`. A profile without the root refuses a `Timed`, which is BQ10's "kronometer stays the GUI
+  profile's".
+- **It is not a `Live<T>`.** §5 called it one, but a cell belongs to the timeline, and a `get()` callable from any
+  thread would be a race. `Timed<T>` has only `cell()`, read in a computed signal, an effect or a shred.
+- **It is a view's, and a view's only bound state.** A `@View` may take a `Timed<T>`, and a component or a daemon may
+  not (it takes a `Live`). A view still takes no `Owned`, `Live`, `@Derive` or `@Changed`, since those are a batch's,
+  and the refusal now says a view reads bound state as a `Timed`. On the model a `Timed` is a fourth kind of bound
+  state, `TIMED`, that reads (`Bound.reads()`), so the checks a `Live` meets meet it too. One owned by nothing is the
+  same error, for instance.
+- **Tested** by `TimedTest` (`-kron`, under `Kron.virtual()`, no sleeps): an owner's publish reaches the cell at the
+  next frame's drain, and a view easing halfway each frame shows 4, 6, 7, then 3.5 once a later publish lands. Also by
+  `TimedViewTest` (processor, on the kiosk profile, which gained a `timeline` root) and the framework's `GuiProfileTest`,
+  which compiles a view taking `Timed<Lift>` under the real GUI profile.
+- **Not here.** The bus keeps no last value, so a `Timed` built after its owner has published holds `INITIAL` until the
+  next publish. A `Live` meets the same, but a view is built later than a component, at `tree`, which makes it likelier.
+  The GUI profile's views are built before the first frame, and its owners publish in batches that run once the loop
+  runs, so no view has met it yet.
 
 ---
 

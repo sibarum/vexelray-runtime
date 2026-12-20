@@ -527,7 +527,7 @@ final class Network {
                 return true;
             }
             for (Bound b : p.bound()) {
-                if (b.kind() == Bound.Kind.READS && b.state().equals(payload) || b.inputs().contains(payload)) {
+                if (b.reads() && b.state().equals(payload) || b.inputs().contains(payload)) {
                     return true;
                 }
             }
@@ -866,7 +866,7 @@ final class Network {
         }
         for (Part p : model.parts()) {
             for (Bound b : p.bound()) {
-                if (b.kind() == Bound.Kind.READS && !writers.containsKey(b.state())
+                if (b.reads() && !writers.containsKey(b.state())
                         && !across(b.state(), true)) {
                     String said = p.name() + " reads " + b.state().simple() + ", and nothing in this runtime owns it";
                     if (model.spawned()) {

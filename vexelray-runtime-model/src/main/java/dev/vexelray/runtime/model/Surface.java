@@ -95,7 +95,7 @@ public record Surface(String runtime, List<Type> sends, List<Type> hears, List<S
             }
             for (Part p : model.parts()) {
                 for (Bound b : p.bound()) {
-                    if (b.kind() == Bound.Kind.READS && !sends.contains(b.state()) && !below.contains(b.state())
+                    if (b.reads() && !sends.contains(b.state()) && !below.contains(b.state())
                             && !local(model, b.state()) && !fromParent.contains(b.state())) {
                         fromParent.add(b.state());
                     }

@@ -79,6 +79,14 @@ public class KioskProfile implements Profile {
                 public Screen screen() {
                     return screen;
                 }
+                private sibarum.kronometer.atchung.KronBridge timeline;
+                /** The kiosk's timeline, a virtual clock on its bus: what a view's Timed is read on (bindings B3). */
+                public synchronized sibarum.kronometer.atchung.KronBridge timeline() {
+                    if (timeline == null) {
+                        timeline = new sibarum.kronometer.atchung.KronBridge(sibarum.kronometer.Kron.virtual(), bus());
+                    }
+                    return timeline;
+                }
             }
             """,
             """
@@ -186,7 +194,8 @@ public class KioskProfile implements Profile {
         return List.of(
                 new Root(PACKAGE + ".KioskHost", "", "run", false, true),
                 new Root(CORE + "Launch", "launch", "config", false, false),
-                new Root(PACKAGE + ".Screen", "screen", "screen", true, true));
+                new Root(PACKAGE + ".Screen", "screen", "screen", true, true),
+                new Root("sibarum.kronometer.atchung.KronBridge", "timeline", "screen", true, true));
     }
 
     @Override

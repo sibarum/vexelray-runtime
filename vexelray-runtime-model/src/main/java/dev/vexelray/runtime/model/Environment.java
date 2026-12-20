@@ -90,6 +90,13 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
     public static final String OWNED = "dev.vexelray.runtime.api.Owned";
     /** A reader of a bound state (bindings plan §2.3). */
     public static final String LIVE = "dev.vexelray.runtime.api.Live";
+    /** A view's reader of a bound state, on a timeline (bindings plan §5, B3). */
+    public static final String TIMED = "dev.vexelray.runtime.kron.Timed";
+    /**
+     * The root a {@code Timed<T>} is built from: a profile with a timeline hands out a {@code KronBridge} (BQ10), and
+     * one without has none, so a view there takes no {@code Timed}.
+     */
+    public static final String TIMELINE = "sibarum.kronometer.atchung.KronBridge";
 
     /**
      * What no application part takes under any profile, each with its reason (clean-slate plan §2.2): a profile can add

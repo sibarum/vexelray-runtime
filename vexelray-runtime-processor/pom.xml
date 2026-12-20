@@ -43,5 +43,11 @@
             <artifactId>vexelray-runtime-flow</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- A view's Timed, and the kronometer it is read on, so a test's wiring compiles (bindings plan B3). -->
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-kron</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

@@ -76,38 +76,55 @@ final class Resolution {
     }
 
     /**
-     * An {@code Owned<T>} or {@code Live<T>} is a logic component's or a daemon's, whose batch flushes it, typed by a
-     * declared state, and it matches the part's bound state (bindings plan §2.2, §2.3, B2).
+     * An {@code Owned<T>} or {@code Live<T>} is a logic component's or a daemon's, whose batch flushes it; a
+     * {@code Timed<T>} is a view's, read on the profile's timeline (B3). Each is typed by a declared state, and it
+     * matches the part's bound state (bindings plan §2.2, §2.3, §5, B2).
      */
     private void bindsWhereItMay(Part p) {
-        boolean may = p instanceof Part.Daemon || p instanceof Part.Component c && !c.view();
+        boolean view = p instanceof Part.Component c && c.view();
+        boolean batched = p instanceof Part.Daemon || p instanceof Part.Component && !view;
         for (Param parameter : p.params()) {
             Type state = parameter.binds();
             if (state == null) {
                 continue;
             }
-            String what = (parameter.owns() ? "Owned<" : "Live<") + state.simple() + ">";
-            if (!may) {
+            String raw = parameter.owns() ? "Owned" : parameter.timed() ? "Timed" : "Live";
+            String what = raw + "<" + state.simple() + ">";
+            if (parameter.timed() && !view) {
+                error(parameter.where(), p.name() + " takes " + parameter.name() + ", a " + what + ". A Timed is a"
+                        + " @View's: it is read on the timeline that draws the view. A part read on its own thread"
+                        + " takes a Live<" + state.simple() + ">");
+                continue;
+            }
+            if (parameter.timed() && env.root(Type.of(Environment.TIMELINE)) == null) {
+                error(parameter.where(), p.name() + " takes " + parameter.name() + ", a " + what + ", and this"
+                        + " profile has no timeline to read it on: a Timed is built from the KronBridge a host hands"
+                        + " out, as the GUI's does (bindings plan §5, BQ10)");
+                continue;
+            }
+            if (!parameter.timed() && !batched) {
                 error(parameter.where(), p.name() + " takes " + parameter.name() + ", an " + what + ". Bound state is"
                         + " a @Component's or a @Daemon's, whose batch publishes it"
-                        + (p instanceof Part.Component ? "; a view's bindings are its driver's, not built yet" : ""));
+                        + (view ? "; a view reads one on its timeline, as a Timed<" + state.simple() + ">, where its"
+                        + " profile has one (B3)" : ""));
                 continue;
             }
             if (state.equals(Type.UNKNOWN)) {
-                error(parameter.where(), parameter.name() + " is " + (parameter.owns() ? "an Owned" : "a Live")
-                        + " with no declared type argument. Bound state is declared by its type: "
-                        + (parameter.owns() ? "Owned" : "Live") + "<State>");
+                error(parameter.where(), parameter.name() + " is " + (parameter.owns() ? "an " : "a ") + raw
+                        + " with no declared type argument. Bound state is declared by its type: " + raw + "<State>");
                 continue;
             }
-            Bound.Kind kind = parameter.owns() ? Bound.Kind.OWNS : Bound.Kind.READS;
+            Bound.Kind kind = parameter.owns() ? Bound.Kind.OWNS
+                    : parameter.timed() ? Bound.Kind.TIMED : Bound.Kind.READS;
             boolean matched = false;
             for (Bound b : p.bound()) {
-                matched |= b.state().equals(state) && (b.kind() == kind || !parameter.owns()
+                matched |= b.state().equals(state) && (b.kind() == kind || kind == Bound.Kind.READS
                         && b.kind() == Bound.Kind.DERIVES);
             }
             if (!matched) {
-                error(parameter.where(), p.name() + " takes " + parameter.name() + ", an " + what + ", that its"
-                        + " bound state does not list. The front end that read it left it out");
+                error(parameter.where(), p.name() + " takes " + parameter.name() + ", " + (parameter.owns() ? "an "
+                        : "a ") + what + ", that its bound state does not list. The front end that read it left it"
+                        + " out");
             }
         }
     }

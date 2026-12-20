@@ -61,14 +61,19 @@ public record Param(String name, Type type, Setting setting, boolean local, Wher
     }
 
     /**
-     * The state an {@code Owned<T>} or {@code Live<T>} binds, {@link Type#UNKNOWN} for a raw one, or {@code null} when
+     * The state an {@code Owned<T>}, a {@code Live<T>} or a {@code Timed<T>} binds, {@link Type#UNKNOWN} for a raw one, or {@code null} when
      * it is neither (bindings plan §2.2, §2.3).
      */
     public Type binds() {
-        if (!type.name().equals(Environment.OWNED) && !type.name().equals(Environment.LIVE)) {
+        if (!type.name().equals(Environment.OWNED) && !type.name().equals(Environment.LIVE) && !timed()) {
             return null;
         }
         return type.args().size() == 1 && type.args().get(0).declared() ? type.args().get(0) : Type.UNKNOWN;
+    }
+
+    /** Whether it is a {@code Timed<T>}: a view reads the state on a timeline (bindings plan B3). */
+    public boolean timed() {
+        return type.name().equals(Environment.TIMED);
     }
 
     /** Whether it is an {@code Owned<T>}: the part writes the state. */
