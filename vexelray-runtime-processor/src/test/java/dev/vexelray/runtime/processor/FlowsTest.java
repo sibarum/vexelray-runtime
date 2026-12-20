@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -85,6 +86,30 @@ final class FlowsTest {
         assertTrue(wiring.contains(".within(java.time.Duration.ofMillis(2000L))"), wiring);
         assertTrue(wiring.contains(".retrigger(dev.vexelray.runtime.api.Retrigger.RESTART)"), wiring);
         assertTrue(wiring.contains(".build(dev.vexelray.runtime.core.Inboxes.coordinator(host, \"app.Saving\","), wiring);
+        assertTrue(wiring.contains("dev.vexelray.runtime.core.Jobs.reply(host, \"app.Writer\", app.Save.TOPIC,"),
+                "the flow starts on a press, so whoever sends a Save is still answered by the job itself: " + wiring);
+    }
+
+    /** Sends the job's request itself: a view asking a job, as the text editor's do. */
+    static final String SAVER = IMPORTS + "@Component\npublic final class Saver {\n"
+            + "    private final Sender<Save> save;\n"
+            + "    public Saver(Sender<Save> save) { this.save = save; }\n}\n";
+
+    /**
+     * A flow that starts on a job's request and works that job (flows plan F5): the flow hands the job each request,
+     * so the job hears no topic of its own, or it would run each twice and answer on a topic nobody hears.
+     */
+    @Test
+    void aJobWhoseRequestStartsAFlowThatWorksItIsWorkedOnlyByTheFlow() {
+        Compiled c = compile(ENTRY, PRESS, SAVE, SAVED, COUNT, SAVER, TALLY, WRITER, flows("return Flow.on(Save.class)\n"
+                + "            .then(Save.class, Flow.work(Writer.class)).forever()\n"
+                + "            .then(Saved.class, Flow.mutate(Count.class, Saving::count))\n"
+                + "            .retrigger(Retrigger.MANY);"));
+        assertTrue(c.ok(), c.toString());
+        String wiring = c.generated("app/AppWiring.java");
+        assertTrue(wiring.contains("dev.vexelray.runtime.core.Jobs.effect(host, \"app.Writer\", FLOW_0,"), wiring);
+        assertTrue(wiring.contains("dev.vexelray.runtime.flow.Flow.on(\"app.Saving.save\", app.Save.TOPIC)"), wiring);
+        assertFalse(wiring.contains("Jobs.reply(host, \"app.Writer\""), wiring);
     }
 
     @Test

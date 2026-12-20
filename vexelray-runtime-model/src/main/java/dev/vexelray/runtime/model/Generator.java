@@ -754,6 +754,9 @@ public final class Generator {
                 String run = j.closer() ? field + "::run" : "(request, closer) -> " + field + ".run(request)";
                 after.add(SOURCES + ".run(host, " + literal(name) + ", " + literal(threadName(j)) + ", " + request
                         + ", " + run + ", " + reply + ", " + stop + ");");
+            } else if (flowTakes(j)) {
+                // A flow starts on this job's request and works the job: the flow hands it each one, so the job
+                // hearing the topic as well would run it twice (flows plan F5).
             } else {
                 String lane = j.lane().equals(Part.Job.SHARED_LANE) ? "" : literal(j.lane()) + ", ";
                 after.add(reply == null
@@ -948,6 +951,29 @@ public final class Generator {
     }
 
     /** The local holding a part's handle on a bound state: {@code editorDoc}. */
+    /**
+     * Whether a flow starts on {@code j}'s request and works {@code j}: the request is then the flow's trigger, and the
+     * flow is what hands it to the job (flows plan F5, a view's request worked and told back).
+     */
+    private boolean flowTakes(Part.Job j) {
+        if (j.request() == null) {
+            return false;
+        }
+        for (Flow f : model.flows()) {
+            if (!f.trigger().equals(j.request())) {
+                continue;
+            }
+            for (Flow.Link l : f.links()) {
+                for (Flow.Step s : l.alternatives()) {
+                    if (s.place() == Flow.Place.JOB && j.type().equals(s.on())) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     private static String handle(String field, Type state) {
         return field + state.simple();
     }
