@@ -205,6 +205,52 @@ final class FlowReader {
                         List<Flow.Step> last = links.get(links.size() - 1);
                         last.set(last.size() - 1, last.get(last.size() - 1).within(duration(only(call))));
                     }
+                    case "any", "none", "all" -> {
+                        Flow.Wait kind = Flow.Wait.valueOf(c.toUpperCase(java.util.Locale.ROOT));
+                        List<ExpressionTree> heard = new ArrayList<>(args);
+                        String join = "";
+                        Type joined = null;
+                        if (kind == Flow.Wait.ALL) {
+                            if (args.size() < 3 || args.size() > 4) {
+                                throw new Unread("all(...) takes two or three Flow.heard(...) and the record's"
+                                        + " constructor that joins them, Type::new");
+                            }
+                            ExpressionTree last = heard.remove(heard.size() - 1);
+                            TypeElement record = constructor(last, heard.size(), "all");
+                            join = record.getQualifiedName() + "::new";
+                            joined = Type.of(record.getQualifiedName().toString());
+                        }
+                        if (heard.isEmpty()) {
+                            throw new Unread(c + "(...) waits for at least one Flow.heard(...)");
+                        }
+                        List<Flow.Branch> branches = new ArrayList<>();
+                        for (ExpressionTree h : heard) {
+                            branches.add(branch(h));
+                        }
+                        String stepName = c + "#" + (links.size() + 1);
+                        links.add(new ArrayList<>(List.of(Flow.Step.waiting(kind, stepName,
+                                new Flow.Waiting(branches, join, null), joined).at(Reader.where(method, name)))));
+                    }
+                    case "before" -> {
+                        Flow.Step w = lastWait(links, "before(...)");
+                        TypeElement message = classLiteral(only(call));
+                        links.get(links.size() - 1).set(0,
+                                w.closedBy(reader.flowPayload(message.asType())));
+                    }
+                    case "forever" -> {
+                        if (links.isEmpty() || !args.isEmpty()) {
+                            throw new Unread("forever() is said of the link before it, and takes nothing");
+                        }
+                        List<Flow.Step> last = links.get(links.size() - 1);
+                        last.set(last.size() - 1, last.get(last.size() - 1).forever());
+                    }
+                    case "keyedByAddress" -> {
+                        if (!args.isEmpty() || on.size() != 2) {
+                            throw new Unread("keyedByAddress() takes nothing, and keys a flow that starts on an"
+                                    + " address, Flow.on(Trigger.class, \"<tree>.<stem>.*\")");
+                        }
+                        flow.keyedByAddress();
+                    }
                     case "runWithin" -> flow.runWithin(duration(only(call)));
                     case "retrigger" -> flow.retrigger(retrigger(only(call)));
                     case "queue" -> flow.queue(whole(only(call)));
@@ -293,6 +339,62 @@ final class FlowReader {
                             gives.toArray(Type[]::new)).at(at);
                 }
             }
+        }
+
+        /** The wait the last link is, refused when it is a step's. */
+        private Flow.Step lastWait(List<List<Flow.Step>> links, String what) {
+            if (links.isEmpty() || links.get(links.size() - 1).get(0).place() != Flow.Place.WAIT) {
+                throw new Unread(what + " closes the wait before it, none(...), and follows none");
+            }
+            return links.get(links.size() - 1).get(0);
+        }
+
+        /**
+         * {@code Flow.heard(M.class)}, {@code heard(M.class, address)}, {@code heard(M.class, address, R::new)} or
+         * {@code heard(M.class, R::new)}: what a wait waits for (flows-first P1).
+         */
+        private Flow.Branch branch(ExpressionTree expression) {
+            if (!(expression instanceof MethodInvocationTree call) || !called(call).equals("heard")
+                    || !vocabulary(receiver(call), call, Reader.FLOW)) {
+                throw new Unread("a wait waits for Flow.heard(Message.class, ...), and it met " + expression);
+            }
+            List<? extends ExpressionTree> args = call.getArguments();
+            if (args.isEmpty() || args.size() > 3) {
+                throw new Unread("Flow.heard(...) takes the message's class, the address it is at if any, and the"
+                        + " record it arrives as if any, Type::new");
+            }
+            TypeElement message = classLiteral(args.get(0));
+            Type m = reader.flowPayload(message.asType());
+            Flow.Address address = null;
+            TypeElement as = null;
+            for (ExpressionTree a : args.subList(1, args.size())) {
+                if (a instanceof MemberReferenceTree) {
+                    as = constructor(a, 1, "heard");
+                } else if (address == null && as == null) {
+                    address = new Flow.Address(constant(a), accessor(message));
+                } else {
+                    throw new Unread("Flow.heard(...) names its address before the record it arrives as, and met " + a);
+                }
+            }
+            return as == null
+                    ? new Flow.Branch(m, address, null, "")
+                    : new Flow.Branch(m, address, Type.of(as.getQualifiedName().toString()),
+                            as.getQualifiedName() + "::new");
+        }
+
+        /** The record {@code R::new} names, which has a constructor of {@code arity} parameters. */
+        private TypeElement constructor(ExpressionTree t, int arity, String kind) {
+            if (!(t instanceof MemberReferenceTree ref) || ref.getMode() != MemberReferenceTree.ReferenceMode.NEW) {
+                throw new Unread(kind + "(...) takes a record's constructor, Type::new, and met " + t);
+            }
+            TypeElement owner = resolveType(ref.getQualifierExpression());
+            boolean found = ElementFilter.constructorsIn(owner.getEnclosedElements()).stream()
+                    .anyMatch(c -> c.getParameters().size() == arity);
+            if (!found) {
+                throw new Unread(ref + " has no constructor of " + arity + " parameter" + (arity == 1 ? "" : "s")
+                        + ", and " + kind + "(...) hands it " + arity);
+            }
+            return owner;
         }
 
         /** The one static method {@code X::m} names, taking {@code arity} parameters. */

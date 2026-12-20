@@ -76,6 +76,19 @@ final class Flows {
                     + " GUI's)");
         } else if (f.address() != null && f.address().value().isBlank()) {
             error(f.where(), who + " starts on a blank address: name the one address its runs start on");
+        } else if (f.address() != null && f.address().family() && f.address().stem().indexOf('.') < 1) {
+            error(f.where(), who + " starts on the family '" + f.address().value() + "', which names no tree: a"
+                    + " family is \"<tree>.<stem>.*\", every address under \"<tree>.<stem>.\"");
+        }
+        if (f.address() != null && f.address().keyed()) {
+            if (!f.address().family()) {
+                error(f.where(), who + " is keyed by its address, and starts on one address, '" + f.address().value()
+                        + "', so it has one key. Key a flow that starts on a family of addresses, \"<tree>.<stem>.*\"");
+            }
+            if (f.retrigger() == Flow.Retrigger.MANY) {
+                error(f.where(), who + " is keyed by its address and MANY: a key says which runs the policy compares,"
+                        + " and MANY compares none. Say IGNORE, RESTART or queue(n) for each address");
+            }
         }
 
         Set<String> stepNames = new HashSet<>();
@@ -225,12 +238,57 @@ final class Flows {
         if (s.place() != Flow.Place.WAIT) {
             return;
         }
-        if (s.waits() == Flow.Wait.NONE && s.bound() == null) {
+        if (s.waiting() != null) {
+            branches(step, s);
+        }
+        boolean closed = s.waiting() != null && s.waiting().before() != null;
+        if (closed && s.waits() != Flow.Wait.NONE) {
+            error(s.where(), step + " is closed by a message, before(...), and only a NONE's window is");
+        }
+        if (s.waits() == Flow.Wait.NONE && s.bound() == null && !closed) {
             error(s.where(), step + " waits for nothing to arrive, and says for how long nowhere. A NONE goes on"
-                    + " when its bound runs out: give it one, within(...)");
+                    + " when its bound runs out: give it one, within(...), or close it with a message, before(...)");
         } else if (!s.bounded() && f.bound() == null) {
             error(s.where(), step + " is a wait with no bound, in a flow with none on its run. Bound it,"
                     + " within(...), bound the run, runWithin(...), or say it may wait forever, forever()");
+        }
+    }
+
+    /**
+     * A wait's branches (flows-first P1): each heard on an edge of its own, as a trigger is; an address only on a
+     * payload that carries one; an ALL over two or three, joined by a record; two branches on one edge told apart.
+     */
+    private void branches(String step, Flow.Step s) {
+        Flow.Waiting w = s.waiting();
+        if (w.branches().isEmpty()) {
+            error(s.where(), step + " waits for nothing: name what it waits for");
+            return;
+        }
+        if (s.waits() == Flow.Wait.ALL && (w.branches().size() < 2 || w.branches().size() > 3)) {
+            error(s.where(), step + " waits for all of " + w.branches().size() + " branches: an ALL joins two or three"
+                    + " into a record");
+        }
+        if (s.waits() == Flow.Wait.ALL && w.join().isEmpty()) {
+            error(s.where(), step + " waits for all of its branches and names no record to join them into");
+        }
+        Set<String> plain = new HashSet<>();
+        for (Flow.Branch b : w.branches()) {
+            List<Channel> channels = model.channelsOf(b.message());
+            if (channels.isEmpty()) {
+                error(s.where(), step + " waits for " + b.message().simple() + ", which declares no Topic. What a"
+                        + " wait hears is published on its own static final Topic<" + b.message().simple() + "> (T4.1)");
+            } else if (channels.size() > 1) {
+                error(s.where(), step + " waits for " + b.message().simple() + ", which declares " + channels.size()
+                        + " Topics: a payload declares one (T4.1)");
+            }
+            if (b.address() != null && model.environment().addressed().isEmpty()) {
+                error(s.where(), step + " waits for " + b.message().simple() + " at '" + b.address().value()
+                        + "', and this profile names no address on any payload");
+            }
+            if (b.address() == null && !plain.add(b.message().name())) {
+                error(s.where(), step + " waits for every " + b.message().simple() + " twice: tell its branches"
+                        + " apart by address, or wait for it once");
+            }
         }
     }
 

@@ -47,7 +47,9 @@ public final class Flow {
      * A flow whose runs start on the {@code trigger}s for one address only (flows plan F3): a press of one button among
      * every press. {@code address} is the full address the trigger carries, as the profile defines it (the GUI's
      * {@code "<tree>.<widget>"}), a string literal or a {@code static final String} constant; a trigger type the
-     * profile gives no address is a compile error.
+     * profile gives no address is a compile error. An address ending in {@code ".*"} names a family (flows-first P1):
+     * {@code "tape.explore.*"} is every address under {@code "tape.explore."}, one button per row, each named at run
+     * time; {@link #keyedByAddress} keys the runs by which one.
      */
     public static Flow on(Class<?> trigger, String address) {
         return READ;
@@ -89,6 +91,114 @@ public final class Flow {
     /** What a run may end with, besides atchung's failures: an outcome no link takes must be one of these. */
     public Flow ends(Class<?>... outcomes) {
         return this;
+    }
+
+    // ------------------------------------------------------------------------------- waits (flows-first P1)
+
+    /**
+     * A new link that waits for the first of {@code branches} to arrive, and goes on with it; the next link takes
+     * what it arrived as. A dialog's confirm-or-cancel:
+     *
+     * <pre>{@code
+     * .any(Flow.heard(Button.Pressed.class, "dialog.ok", Confirmed::new),
+     *      Flow.heard(Button.Pressed.class, "dialog.cancel", Declined::new))
+     * .within(Duration.ofMinutes(5))
+     * .then(Confirmed.class, Flow.mutate(Doc.class, Docs::delete))
+     * .or(Declined.class, ...)
+     * }</pre>
+     *
+     * <p>Bounded as every wait is: by its {@link #within}, else the run's {@link #runWithin}, unless said to wait
+     * {@link #forever}; a wait with none of these is a compile error. When the bound runs out, it goes on with
+     * atchung's {@code TimedOut}.
+     */
+    public Flow any(Heard<?>... branches) {
+        return this;
+    }
+
+    /**
+     * A new link that waits for none of {@code branches} to arrive before its window closes, which {@link #within}
+     * or {@link #before} says. It goes on with atchung's {@code Quiet}, or the message that closed it; one of
+     * {@code branches} arriving first breaks it, and the run ends with atchung's {@code Broken} unless a link takes it.
+     */
+    public Flow none(Heard<?>... branches) {
+        return this;
+    }
+
+    /** Close the last link's window, a {@link #none}, with the first {@code message} rather than a time. */
+    public Flow before(Class<?> message) {
+        return this;
+    }
+
+    /** A new link that waits for both branches, then goes on with {@code as}, a record's constructor, of them. */
+    public <X, Y> Flow all(Heard<X> x, Heard<Y> y, BiFunction<? super X, ? super Y, ?> as) {
+        return this;
+    }
+
+    /** A new link that waits for all three branches, then goes on with {@code as}, a record's constructor, of them. */
+    public <X, Y, Z> Flow all(Heard<X> x, Heard<Y> y, Heard<Z> z, Join3<? super X, ? super Y, ? super Z> as) {
+        return this;
+    }
+
+    /** Let the last link wait forever: no bound at all. Visible as a choice, which is the point. */
+    public Flow forever() {
+        return this;
+    }
+
+    /**
+     * Apply the {@link #retrigger} policy to each address of the trigger's family apart (flows-first P1): for a flow
+     * that starts on {@code "<tree>.<stem>.*"}, one button per row, {@code IGNORE} drops a second press of one row's
+     * button while that row's run is open and leaves every other row free, {@code RESTART} cuts only that row's run,
+     * and {@code queue(n)} holds {@code n} for each row. The key is the address the trigger carries, never one the
+     * application writes into its messages. Keying a flow on one address, or a {@code MANY} one, is a compile error.
+     */
+    public Flow keyedByAddress() {
+        return this;
+    }
+
+    /** A message a wait waits for: every {@code message} on its edge, arriving as itself. */
+    public static <X> Heard<X> heard(Class<X> message) {
+        return Heard.read();
+    }
+
+    /**
+     * A {@code message} at one {@code address}, or under a family of them ({@code "<tree>.<stem>.*"}), as the profile
+     * names addresses; a string literal or a {@code static final String}. It arrives as itself.
+     */
+    public static <X> Heard<X> heard(Class<X> message, String address) {
+        return Heard.read();
+    }
+
+    /**
+     * A {@code message} at {@code address}, arriving as {@code as} of it: a record's constructor reference, so two
+     * branches of one type (two presses) arrive as two types the next link tells apart.
+     */
+    public static <X, Y> Heard<Y> heard(Class<X> message, String address, Function<? super X, ? extends Y> as) {
+        return Heard.read();
+    }
+
+    /** Every {@code message} on its edge, arriving as {@code as} of it, a record's constructor reference. */
+    public static <X, Y> Heard<Y> heard(Class<X> message, Function<? super X, ? extends Y> as) {
+        return Heard.read();
+    }
+
+    /** What a wait waits for, arriving as an {@code X}: made by {@link #heard}. */
+    public static final class Heard<X> {
+
+        private static final Heard<Object> READ = new Heard<>();
+
+        private Heard() {
+        }
+
+        @SuppressWarnings("unchecked")
+        static <X> Heard<X> read() {
+            return (Heard<X>) READ;
+        }
+    }
+
+    /** A record's constructor of three arrivals, for {@link #all(Heard, Heard, Heard, Join3)}. */
+    @FunctionalInterface
+    public interface Join3<X, Y, Z> {
+        Object join(X x, Y y, Z z);
     }
 
     /** A step that only decides, on the flow's own coordinator: a static method, never a lambda. */

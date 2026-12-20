@@ -1,8 +1,8 @@
 # Flows: what happens, in order, written in one place
 
-*The design record. F0–F4 are built (§7.1–§7.5); F5 is not.*
+*The design record. F0–F4 are built (§7.1–§7.5), and flows-first P1 (§7.6); F5 is not.*
 
-Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 built 2026-12-19 (§7.3); F3 and F4 built 2026-12-20 (§7.4, §7.5).**
+Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 built 2026-12-19 (§7.3); F3 and F4 built 2026-12-20 (§7.4, §7.5); waits and keyed runs built the same day for flows-first P1 (§7.6).**
 
 **The ask** (the author, 2026-12-18): a module outside `vexelray-gui`, used extensively by it but decoupled from it,
 for defining flows. *"To design a vexelray app, you define all the internal components, you have to be aware of the
@@ -118,7 +118,12 @@ run in flight? A flow says, and it has no default (FQ4):
 | `IGNORE` | Drop the new trigger while a run is open | Save, submit |
 | `RESTART` | Cancel the open run, start the new one | Search as you type |
 | `QUEUE` | Start the new run when the open one ends (bounded) | A sequence of commands |
-| `MANY` | Runs are independent, keyed by the trigger's key | Per-row actions in a list |
+| `MANY` | Runs are independent: the policy compares none | Presses that each stand alone (a zoom button) |
+
+Per-row actions in a list are a **keyed** `IGNORE`, `RESTART` or `QUEUE`: the policy applied to the runs of each
+row's address apart (`keyedByAddress()`). *Corrected 2026-12-20 by flows-first P1 (§7.6):* this table said `MANY`
+was "keyed by the trigger's key", for per-row actions; but a key only matters to a policy that compares runs, and
+`MANY` compares none, so a keyed `MANY` is refused.
 
 A cancelled run's `play` steps are retargeted from where they are, never snapped (kronometer's `retarget`), and a
 cancelled `work` step's reply is dropped by run id. Steps already committed stay committed, and a flow may add one `.onCancel(...)` link (FQ5).
@@ -350,6 +355,50 @@ What was built:
   read live; `PlaysTest` is what pins those down.
 - **Not here.** Waits in the builder (`any`, `all`, `none`), and a motion keyed so that a second one on the same
   target stops the first (`Animator.play(key, motion)` does that; a step names no key yet).
+
+### 7.6 What flows-first P1 found (2026-12-20)
+
+vexelray-framework's `docs/plans/flows-first.md` makes flows the way an application does interaction (FFQ1), so a
+common interaction a flow cannot hold is a gap, not a nicety. Its P1 is the two F0 left: **waits in the builder** and
+**runs keyed by their trigger**. Done when a dialog's confirm-or-cancel and a per-row action are flows, tested
+headless on a `HandClock`.
+
+- **A wait is a link of its own**: `.any(...)`, `.all(x, y, Both::new)`, `.none(...)` with `.within(...)` or
+  `.before(Message.class)`, and `.forever()`, in `-api`, `-flow` and the model. What a wait waits for is
+  `Flow.heard(Message.class)`, at an address (`Flow.heard(Pressed.class, "dialog.ok")`) or a family of them, and it
+  may arrive as a record (`Flow.heard(Pressed.class, "dialog.ok", Confirmed::new)`). A confirm and a cancel are both
+  presses, and a chain picks its next step by type, so without `as` the link after the wait could not tell them apart
+  and the flow would route by address in a step again.
+- **atchung gained a filtered branch, additively**: `Branch.of(topic, (entered, m) -> ...)`, whose filter is given
+  what the wait was entered with, `Branch.of(topic, takes, as)`, and `none(Branch...)`. A message the filter refuses
+  is not the branch's: the wait goes on, and a NONE is not broken. Filtered branches on one topic are not held to
+  "a wait's branches are distinct", since their filters tell them apart. Nothing existing changed meaning;
+  `ChainTreeTest` gained five tests, and tactroller's suite passes against it.
+- **A key is the trigger's address, never the application's** (chains ruling 9: a key written into an
+  application's messages is invented per application and wrong with no error). `Flow.on(Pressed.class,
+  "tape.explore.*")` starts on every address under `tape.explore.`, which closes F3's leftover of buttons named at run
+  time, for a view that names them under a stem. `.keyedByAddress()` then applies the retrigger policy to each
+  address apart: `IGNORE` drops a second press of one row while its run is open, `RESTART` cuts only that row's run,
+  `queue(n)` holds `n` per row. In `-flow` it is `keyed(Function)`; the book counts open runs and queues per key.
+- **`MANY` is not keyed.** §4's table said "MANY: runs are independent, keyed by the trigger's key". A key only
+  matters to a policy that compares runs, and `MANY` compares none, so keying it is refused (in `-flow` and the
+  model). What the table wanted, one run per row with the policy per row, is a keyed `IGNORE`, `RESTART` or `QUEUE`.
+- **A restart's cancel reaches only its key's run** through the same filtered branch: the outer run's wait is entered
+  with the trigger, so its cancel branch takes a `Cancel(key)` only when the key matches. No run-id bookkeeping, and
+  `Cancel`'s key is a string for an unkeyed flow so a replay's hashes match.
+- **A wait with no bound of its own is held to the run's.** F1's model check already accepted "bounded by the run's",
+  but `-flow` left such a wait (and a held work step) to the tick's default, which fails under the `FAIL` policy.
+  `-flow` now makes `runWithin` the run's chain's default (`boundedBy`), so the check's promise holds. A work step with
+  no `within` in a flow with `runWithin` is now bounded by the run rather than by the tick: a change, and the one the
+  check had promised.
+- **A NONE closed by a message still needs a bound**: atchung caps it as any wait, so `before(...)` with neither
+  `within` nor a run bound is refused, as the model already did for a bare `NONE`.
+- **Tested** by `FlowTest` (seven new: the dialog, its bound, a wait held to the run's bound, keyed `IGNORE`,
+  `RESTART` and `QUEUE`, and keyed `MANY` refused), `WaitFlowsTest` (processor, eight, on the kiosk profile: the
+  written `any`, `all` and `none ... before`, a keyed family, and four refusals), and `ChainTreeTest` in atchung.
+- **Not here.** A flow used as a branch of another's wait (atchung's chains can be; the builder takes message
+  branches only); the calculator's explore buttons, which would need naming under a stem to be a family; P2's run as
+  a cause; P3's `during`/`until`.
 
 ---
 

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -56,18 +57,20 @@ import sibarum.atchung.Topic;
  *   <li><b>Its end, said.</b> Every run ends by publishing {@link Ended} on {@link #ended()}, whatever it ended with.</li>
  * </ul>
  *
- * <p>Not yet: the processor reading a flow (F1, F2), the GUI's places (F3), the timeline (F4), runs keyed by their
- * trigger under {@link Retrigger#MANY}, and waits other than a job's (a flow's chain has them, but this builder does
- * not offer them yet).
+ * <p>Waits are atchung's, as links of their own ({@link Builder#any}, {@link Builder#all}, {@link Builder#none}): a
+ * dialog's confirm-or-cancel is a flow that waits for the first of two presses, each told apart by its address with a
+ * filtered branch. A flow may be {@link Builder#keyed keyed}, so its retrigger policy compares only the runs of one key:
+ * a list's rows, one run per row (vexelray-framework's {@code docs/plans/flows-first.md}, P1).
  *
  * <h2>How a run is laid out</h2>
  *
  * <p>Each run is two chains on the coordinator's ledger. The <b>outer</b> one starts the run, waits for the first of
  * the <b>inner</b> one (the author's steps, as a child run) or a cancel, then ends it: it counts the run closed, starts
  * a queued trigger, and says how it ended. The trigger itself is heard by a ledger step outside any run, which applies
- * the retrigger policy, so the cancel it sends belongs to no run and every open run's wait hears it. A run started in
- * the same delivery opens its wait two rounds later, and a wait hears only what arrives after it is entered, so a
- * restart's cancel never reaches the run it makes room for.
+ * the retrigger policy, so the cancel it sends belongs to no run and every open run's wait hears it; the cancel names
+ * the trigger's key, and only the run started for that key takes it. A run started in the same delivery opens its wait
+ * two rounds later, and a wait hears only what arrives after it is entered, so a restart's cancel never reaches the
+ * run it makes room for.
  */
 @Stability(Stability.Level.EXPERIMENTAL)
 public final class Flow {
@@ -221,6 +224,11 @@ public final class Flow {
         return ledger.state().value().open;
     }
 
+    /** How many runs are open now for {@code key}, in a {@link Builder#keyed keyed} flow: for tests and the inspector. */
+    public int open(Object key) {
+        return ledger.state().value().open(key);
+    }
+
     /** How many triggers the retrigger policy has dropped so far. */
     public int dropped() {
         return ledger.state().value().dropped;
@@ -233,47 +241,82 @@ public final class Flow {
 
     // ------------------------------------------------------------------------------------------- the coordinator
 
-    /** The coordinator's state: the runs open, the triggers queued, the runs held for a job's reply. Immutable. */
-    record Book(int open, List<Object> queued, Map<Long, Chain.Resume> held, int dropped) {
-        static final Book EMPTY = new Book(0, List.of(), Map.of(), 0);
+    /**
+     * The key every trigger of a flow that is not {@link Builder#keyed keyed} has: one, so its policy compares every
+     * run. A string, so it hashes by value and a replay matches the cancels that carry it.
+     */
+    static final Object ONE_KEY = "";
 
-        Book opened() {
-            return new Book(open + 1, queued, held, dropped);
+    /**
+     * The coordinator's state, immutable: the runs open in all and for each key, the triggers queued, the runs held for
+     * an answer, the key each open run was started for, and how many triggers were dropped.
+     */
+    record Book(int open, Map<Object, Integer> openBy, List<Object> queued, Map<Long, Chain.Resume> held,
+                Map<Long, Object> keyOf, int dropped) {
+        static final Book EMPTY = new Book(0, Map.of(), List.of(), Map.of(), Map.of(), 0);
+
+        int open(Object key) {
+            return openBy.getOrDefault(key, 0);
         }
 
-        Book closed() {
-            return new Book(open - 1, queued, held, dropped);
+        Book opened(Object key) {
+            Map<Object, Integer> o = new HashMap<>(openBy);
+            o.merge(key, 1, Integer::sum);
+            return new Book(open + 1, Map.copyOf(o), queued, held, keyOf, dropped);
+        }
+
+        /** The run {@code run}, started for {@code key}, has begun: keep its key, for when it ends. */
+        Book began(long run, Object key) {
+            Map<Long, Object> k = new HashMap<>(keyOf);
+            k.put(run, key);
+            return new Book(open, openBy, queued, held, Map.copyOf(k), dropped);
+        }
+
+        Book closed(long run, Object key) {
+            Map<Object, Integer> o = new HashMap<>(openBy);
+            if (o.merge(key, -1, Integer::sum) <= 0) {
+                o.remove(key);
+            }
+            Map<Long, Object> k = new HashMap<>(keyOf);
+            k.remove(run);
+            return new Book(open - 1, Map.copyOf(o), queued, held, Map.copyOf(k), dropped);
         }
 
         Book drop() {
-            return new Book(open, queued, held, dropped + 1);
+            return new Book(open, openBy, queued, held, keyOf, dropped + 1);
         }
 
         Book enqueue(Object trigger) {
             List<Object> q = new ArrayList<>(queued);
             q.add(trigger);
-            return new Book(open, List.copyOf(q), held, dropped);
+            return new Book(open, openBy, List.copyOf(q), held, keyOf, dropped);
         }
 
-        Book dequeue() {
-            return new Book(open, List.copyOf(queued.subList(1, queued.size())), held, dropped);
+        Book dequeue(int at) {
+            List<Object> q = new ArrayList<>(queued);
+            q.remove(at);
+            return new Book(open, openBy, List.copyOf(q), held, keyOf, dropped);
         }
 
         Book hold(long run, Chain.Resume resume) {
             Map<Long, Chain.Resume> h = new HashMap<>(held);
             h.put(run, resume);
-            return new Book(open, queued, Map.copyOf(h), dropped);
+            return new Book(open, openBy, queued, Map.copyOf(h), keyOf, dropped);
         }
 
         Book release(long run) {
             Map<Long, Chain.Resume> h = new HashMap<>(held);
             h.remove(run);
-            return new Book(open, queued, Map.copyOf(h), dropped);
+            return new Book(open, openBy, queued, Map.copyOf(h), keyOf, dropped);
         }
     }
 
-    /** A cancel, sent from outside any run, so every open run's wait hears it. */
-    record Cancel() {
+    /**
+     * A cancel for the open run of {@code key}, sent from outside any run. Every open run's wait listens for it, and
+     * only the one started for {@code key} takes it (atchung's filtered branch), so a restart on one key leaves the
+     * runs of every other running.
+     */
+    record Cancel(Object key) {
     }
 
     /**
@@ -295,31 +338,47 @@ public final class Flow {
         }
     }
 
-    /** The trigger heard, outside any run: the retrigger policy decides whether a run starts. */
-    private Book admit(Book book, Object trigger, Out out, Retrigger policy, int queueAtMost, Topic<Cancel> cancel) {
-        if (book.open > 0) {
+    /**
+     * The trigger heard, outside any run: the retrigger policy decides whether a run starts, comparing only the runs
+     * open for the trigger's key. A {@link Retrigger#QUEUE} holds at most {@code queueAtMost} for each key.
+     */
+    private Book admit(Book book, Object trigger, Object key, Function<Object, Object> keys, Out out, Retrigger policy,
+                       int queueAtMost, Topic<Cancel> cancel) {
+        if (book.open(key) > 0) {
             switch (policy) {
                 case IGNORE -> {
                     return book.drop();
                 }
                 case QUEUE -> {
-                    return book.queued.size() < queueAtMost ? book.enqueue(trigger) : book.drop();
+                    int waiting = 0;
+                    for (Object queued : book.queued) {
+                        if (keys.apply(queued).equals(key)) {
+                            waiting++;
+                        }
+                    }
+                    return waiting < queueAtMost ? book.enqueue(trigger) : book.drop();
                 }
-                case RESTART -> out.send(cancel, new Cancel());
+                case RESTART -> out.send(cancel, new Cancel(key));
                 case MANY -> {
                 }
             }
         }
         out.send(outer.topic(), outer.with(trigger));
-        return book.opened();
+        return book.opened(key);
     }
 
-    /** A run ended: count it closed, start a queued trigger, and say how it ended. */
-    private Book finish(Book book, Object outcome, Out out, boolean onCancel) {
-        Book b = book.closed();
-        if (!b.queued.isEmpty()) {
-            out.send(outer.topic(), outer.with(b.queued.get(0)));
-            b = b.dequeue().opened();
+    /** A run ended: count it closed, start the next trigger queued for its key, and say how it ended. */
+    private Book finish(Book book, Object outcome, Function<Object, Object> keys, Out out, boolean onCancel) {
+        long run = out.run();
+        Object key = book.keyOf.getOrDefault(run, ONE_KEY);
+        Book b = book.closed(run, key);
+        for (int i = 0; i < b.queued.size(); i++) {
+            Object next = b.queued.get(i);
+            if (keys.apply(next).equals(key)) {
+                out.send(outer.topic(), outer.with(next));
+                b = b.dequeue(i).opened(key);
+                break;
+            }
         }
         Object end = outcome;
         if (outcome instanceof Cancel) {
@@ -336,10 +395,34 @@ public final class Flow {
 
     // ------------------------------------------------------------------------------------------- Builder
 
-    /** One link: a step with its place, taking the outcomes of type {@code on}, as a {@code then} or an {@code or}. */
-    private record Spec(boolean alternative, Class<?> on, Place<?> place, Duration within) {
+    /**
+     * One link: a step with its place, taking the outcomes of type {@code on}, as a {@code then} or an {@code or}; or a
+     * wait, which {@code waits} adds to the run's chain, taking whatever came before.
+     */
+    private record Spec(boolean alternative, Class<?> on, Place<?> place, Duration within, boolean endless,
+                        Consumer<Chain.Builder<Book, Object>> waits) {
+        static Spec step(boolean alternative, Class<?> on, Place<?> place) {
+            return new Spec(alternative, on, place, null, false, null);
+        }
+
+        static Spec waiting(Consumer<Chain.Builder<Book, Object>> waits) {
+            return new Spec(false, null, null, null, false, waits);
+        }
+
         Spec bounded(Duration d) {
-            return new Spec(alternative, on, place, d);
+            return new Spec(alternative, on, place, d, endless, waits);
+        }
+
+        Spec forever() {
+            return new Spec(alternative, on, place, within, true, waits);
+        }
+
+        Spec then(Consumer<Chain.Builder<Book, Object>> more) {
+            Consumer<Chain.Builder<Book, Object>> first = waits;
+            return new Spec(alternative, on, place, within, endless, c -> {
+                first.accept(c);
+                more.accept(c);
+            });
         }
     }
 
@@ -353,6 +436,7 @@ public final class Flow {
         private Duration runWithin;
         private Place<? super Cancelled> onCancel;
         private Predicate<? super E> only = e -> true;
+        private Function<? super E, ?> key;
 
         private Builder(String name, Topic<E> trigger) {
             this.name = name;
@@ -361,27 +445,96 @@ public final class Flow {
 
         /** Then, when the outcome before is an {@code on}, run {@code place}'s step with it: a new link. */
         public <X> Builder<E> then(Class<X> on, Place<? super X> place) {
-            links.add(new Spec(false, Objects.requireNonNull(on, "on"), Objects.requireNonNull(place, "place"), null));
+            links.add(Spec.step(false, Objects.requireNonNull(on, "on"), Objects.requireNonNull(place, "place")));
             return this;
         }
 
         /** Or, when it is an {@code on} instead, run {@code place}'s step: an alternative in the last link. */
         public <X> Builder<E> or(Class<X> on, Place<? super X> place) {
-            if (links.isEmpty()) {
+            if (links.isEmpty() || last().waits != null) {
                 throw new IllegalStateException("flow '" + name + "': or(...) adds to a link made by then(...)");
             }
-            links.add(new Spec(true, Objects.requireNonNull(on, "on"), Objects.requireNonNull(place, "place"), null));
+            links.add(Spec.step(true, Objects.requireNonNull(on, "on"), Objects.requireNonNull(place, "place")));
             return this;
         }
 
-        /** Bound the last link: how long its step may hold the run, which a {@link #work} step does. */
+        // ------------------------------------------------------------------------------- waits (flows-first P1)
+
+        /**
+         * Wait for the first of {@code branches} to arrive, and go on with it: atchung's ANY. A branch is a message
+         * ({@link Branch#of(Topic)}), one among many ({@link Branch#of(Topic, java.util.function.BiPredicate)}: a
+         * dialog's OK by its address), or a chain. Bounded as every wait is: by its {@link #within}, else the run's
+         * {@link #runWithin}, else the tick's default, unless it is said to wait {@link #forever}.
+         */
+        public Builder<E> any(Branch<?>... branches) {
+            Branch<?>[] b = branches.clone();
+            links.add(Spec.waiting(c -> c.any(b)));
+            return this;
+        }
+
+        /**
+         * Wait for none of {@code branches} to arrive before the window closes, which {@link #within} or
+         * {@link #before} must say: atchung's NONE. It goes on with {@link sibarum.atchung.Quiet}, or the message that
+         * closed it; one that arrives first breaks it, and the run ends with {@link sibarum.atchung.Broken} unless a
+         * link takes it.
+         */
+        public Builder<E> none(Branch<?>... branches) {
+            Branch<?>[] b = branches.clone();
+            links.add(Spec.waiting(c -> c.none(b)));
+            return this;
+        }
+
+        /** Close the last link's window, a {@link #none}, with a message on {@code topic} rather than a time. */
+        public Builder<E> before(Topic<?> topic) {
+            Objects.requireNonNull(topic, "topic");
+            if (links.isEmpty() || last().waits == null) {
+                throw new IllegalStateException("flow '" + name + "': before(...) closes a none(...)");
+            }
+            links.set(links.size() - 1, last().then(c -> c.before(topic)));
+            return this;
+        }
+
+        /** Wait for both branches, then go on with {@code as} of their arrivals, a record's constructor: atchung's ALL. */
+        public <X, Y> Builder<E> all(Branch<X> x, Branch<Y> y, Chain.Join2<? super X, ? super Y, ?> as) {
+            Objects.requireNonNull(as, "as");
+            links.add(Spec.waiting(c -> c.all(x, y).as(as)));
+            return this;
+        }
+
+        /** Wait for all three branches, then go on with {@code as} of their arrivals: atchung's ALL. */
+        public <X, Y, Z> Builder<E> all(Branch<X> x, Branch<Y> y, Branch<Z> z,
+                                        Chain.Join3<? super X, ? super Y, ? super Z, ?> as) {
+            Objects.requireNonNull(as, "as");
+            links.add(Spec.waiting(c -> c.all(x, y, z).as(as)));
+            return this;
+        }
+
+        /**
+         * Bound the last link: how long its wait may wait, or how long its step may hold the run, which a {@link #work}
+         * step does.
+         */
         public Builder<E> within(Duration bound) {
             if (links.isEmpty()) {
                 throw new IllegalStateException("flow '" + name + "': within(...) bounds a link made by then(...)");
             }
-            links.set(links.size() - 1, links.get(links.size() - 1).bounded(Objects.requireNonNull(bound, "bound")));
+            links.set(links.size() - 1, last().bounded(Objects.requireNonNull(bound, "bound")));
             return this;
         }
+
+        /** Let the last link wait forever: no default bounds it. Visible as a choice, which is the point. */
+        public Builder<E> forever() {
+            if (links.isEmpty()) {
+                throw new IllegalStateException("flow '" + name + "': forever() is said of a link");
+            }
+            links.set(links.size() - 1, last().forever());
+            return this;
+        }
+
+        private Spec last() {
+            return links.get(links.size() - 1);
+        }
+
+        // ------------------------------------------------------------------------------- triggers and runs
 
         /**
          * Start runs only on the triggers {@code only} passes (flows plan F3): what an address trigger is, a press of
@@ -389,6 +542,19 @@ public final class Flow {
          */
         public Builder<E> where(Predicate<? super E> only) {
             this.only = Objects.requireNonNull(only, "only");
+            return this;
+        }
+
+        /**
+         * Apply the retrigger policy to the runs of one {@code key} at a time (flows-first P1): a second trigger meets
+         * only a run started for the same key, so {@code IGNORE} on a list's rows drops a second press of one row while
+         * its run is open and leaves every other row free, {@code RESTART} cuts only that row's run, and {@code QUEUE}
+         * holds up to its bound for each key. {@code key} is read from the trigger, never written into it by the
+         * application (chains ruling 9): the generated wiring keys by the trigger's address. It must give a value that
+         * is never null and hashes by value, so a replay matches the cancels that carry it.
+         */
+        public Builder<E> keyed(Function<? super E, ?> key) {
+            this.key = Objects.requireNonNull(key, "key");
             return this;
         }
 
@@ -404,7 +570,7 @@ public final class Flow {
             return this;
         }
 
-        /** {@link Retrigger#QUEUE}, holding at most {@code atMost} triggers; more are dropped. */
+        /** {@link Retrigger#QUEUE}, holding at most {@code atMost} triggers (for each key, when keyed); more are dropped. */
         public Builder<E> queue(int atMost) {
             if (atMost < 1) {
                 throw new IllegalArgumentException("flow '" + name + "': a queue holds at least one trigger");
@@ -424,7 +590,8 @@ public final class Flow {
          * Build the flow: its coordinator's ledger on {@code coordinator}'s inbox (the logic lane's, or a daemon's),
          * its jobs on {@code jobs}, and its trigger heard from now on. Before the tick runs, as any ledger is built.
          *
-         * @throws IllegalStateException    if the flow states no retrigger policy, or has no step
+         * @throws IllegalStateException    if the flow states no retrigger policy, or has no step, or is keyed and
+         *                                  {@link Retrigger#MANY}
          * @throws IllegalArgumentException as {@link Chain.Builder} refuses a link
          */
         public Flow build(Inbox coordinator, Atchung bus, Executor jobs) {
@@ -433,8 +600,8 @@ public final class Flow {
         }
 
         /**
-         * Build a flow whose steps are decisions, ledger steps and {@link #ask}s only, as a generated wiring writes
-         * it: it runs nothing on a job lane of its own.
+         * Build a flow whose steps are decisions, ledger steps, {@link #ask}s and waits only, as a generated wiring
+         * writes it: it runs nothing on a job lane of its own.
          *
          * @throws IllegalStateException if a step is a {@link #work}, or as {@link #build(Inbox, Atchung, Executor)}
          */
@@ -453,6 +620,10 @@ public final class Flow {
                 throw new IllegalStateException("flow '" + name + "' says nothing of what a second trigger does to a "
                         + "run still open: say retrigger(IGNORE, RESTART, QUEUE or MANY); there is no default (FQ4)");
             }
+            if (key != null && retrigger == Retrigger.MANY) {
+                throw new IllegalStateException("flow '" + name + "' is keyed and MANY: a key says which runs the "
+                        + "policy compares, and MANY compares none; say IGNORE, RESTART or QUEUE for each key");
+            }
             if (links.isEmpty()) {
                 throw new IllegalStateException("flow '" + name + "' has no step: a flow is its steps");
             }
@@ -467,13 +638,18 @@ public final class Flow {
             int atMost = queueAtMost;
             @SuppressWarnings("unchecked")
             Predicate<Object> passes = (Predicate<Object>) only;   // the trigger topic carries only E
+            Function<Object, Object> keys = keys(name, key);
             boolean takesCancel = onCancel != null;
 
             Step<Book, Object> admit = lb.step("admit", (b, t, out) -> passes.test(t)
-                    ? flow.admit(b, t, out, policy, atMost, cancel) : b);
-            Step<Book, Object> begin = lb.step("begin", Builder::pass);
+                    ? flow.admit(b, t, keys.apply(t), keys, out, policy, atMost, cancel) : b);
+            Step<Book, Object> begin = lb.step("begin", (b, t, out) -> {
+                out.result(t);
+                return b.began(out.run(), keys.apply(t));
+            });
             Step<Book, Object> steps = lb.step("steps", Builder::pass);
-            Step<Book, Object> finished = lb.step("finished", (b, o, out) -> flow.finish(b, o, out, takesCancel));
+            Step<Book, Object> finished = lb.step("finished",
+                    (b, o, out) -> flow.finish(b, o, keys, out, takesCancel));
             Step<Book, Answered> resumed = lb.step("answered", (b, a, out) -> {
                 // The run the answer carried back, as the bus numbers it (a replay maps it), and the one it names only
                 // when it came back outside any run.
@@ -488,16 +664,17 @@ public final class Flow {
             lb.on(trigger, admit);
             lb.on(answered, resumed);
 
-            // Each place's step, declared on the coordinator before its ledger is built, as a ledger requires.
+            // Each place's step, declared on the coordinator before its ledger is built, as a ledger requires. A wait
+            // has none: its chain's wait is the link.
             List<Step<?, ?>> placed = new ArrayList<>();
             int n = 0;
             List<Spec> all = new ArrayList<>(links);
             if (takesCancel) {
-                all.add(new Spec(false, Cancelled.class, onCancel, null));
+                all.add(Spec.step(false, Cancelled.class, onCancel));
             }
             for (Spec spec : all) {
                 n++;
-                placed.add(switch (spec.place) {
+                placed.add(spec.waits != null ? null : switch (spec.place) {
                     case Decide<?> d -> lb.step("decide#" + n, decider(d));
                     case Work<?> w -> lb.step("work#" + n, asker(work(prefix + ".work#" + n, w, bus, jobs, answered)));
                     case Mutate<?> m -> m.step;
@@ -512,15 +689,27 @@ public final class Flow {
             Chain.Builder<Book, Object> inner = Chain.start(name + " steps", ledger, steps);
             for (int i = 0; i < links.size(); i++) {
                 Spec spec = links.get(i);
-                link(inner, spec.alternative, spec.on, ledgerOf(spec.place, ledger), placed.get(i));
+                if (spec.waits != null) {
+                    spec.waits.accept(inner);
+                } else {
+                    link(inner, spec.alternative, spec.on, ledgerOf(spec.place, ledger), placed.get(i));
+                }
                 if (spec.within != null) {
                     inner.within(spec.within);
                 }
+                if (spec.endless) {
+                    inner.forever();
+                }
+            }
+            if (runWithin != null) {
+                inner.boundedBy(runWithin);   // a wait that states no bound of its own is held to the run's
             }
             Chain<Book, Object, Object> run = inner.build();
 
+            // The outer run's wait is entered with the trigger (begin gives it on), so a cancel is taken by the run
+            // whose trigger has the cancel's key, and by no other.
             Chain.Builder<Book, Object> outer = Chain.start(name, ledger, begin)
-                    .any(run.asBranch(), Branch.of(cancel));
+                    .any(run.asBranch(), Branch.of(cancel, (trigger, c) -> keys.apply(trigger).equals(c.key())));
             if (runWithin != null) {
                 outer.within(runWithin);
             } else {
@@ -532,6 +721,22 @@ public final class Flow {
             }
             flow.outer = outer.build();
             return flow;
+        }
+
+        /** Each trigger's key: {@code key} of it, refused when null, or {@link #ONE_KEY} when the flow is not keyed. */
+        @SuppressWarnings("unchecked")
+        private static Function<Object, Object> keys(String name, Function<?, ?> key) {
+            if (key == null) {
+                return t -> ONE_KEY;
+            }
+            Function<Object, Object> k = (Function<Object, Object>) key;
+            return t -> {
+                Object v = k.apply(t);
+                if (v == null) {
+                    throw new IllegalStateException("flow '" + name + "' keyed a trigger with null: " + t);
+                }
+                return v;
+            };
         }
 
         private static Book pass(Book b, Object args, Out out) {

@@ -30,6 +30,7 @@ final class FlowWriter {
 
     static final String FLOW = "dev.vexelray.runtime.flow.Flow";
     static final String RETRIGGER = "dev.vexelray.runtime.api.Retrigger";
+    static final String BRANCH = "sibarum.atchung.Branch";
     private static final String ASKED = "sibarum.atchung.Topic<" + FLOW + ".Asked>";
 
     private final Model model;
@@ -70,11 +71,14 @@ final class FlowWriter {
                 }
                 boolean view = told(s) && !drainer.isEmpty();
                 boolean played = played(s) && timeline() != null;
-                if (s.place() == Flow.Place.WAIT || s.place() == Flow.Place.PROFILE && !view && !played) {
+                if (s.place() == Flow.Place.WAIT && s.waiting() == null
+                        || s.place() == Flow.Place.PROFILE && !view && !played) {
                     report.accept(new Problem(true, s.where(), "Flow '" + f.name() + "'s step '" + s.name()
-                            + "' is a " + (s.place() == Flow.Place.WAIT ? "wait" : "step on '" + s.profile() + "'")
-                            + ", which the wiring does not write yet: a step told on a view is (flows plan F3), and"
-                            + " one played on the timeline (F4); waits are not"));
+                            + "' is a " + (s.place() == Flow.Place.WAIT ? "wait that names no branches"
+                                    : "step on '" + s.profile() + "'")
+                            + ", which the wiring does not write: a step told on a view is (flows plan F3), one"
+                            + " played on the timeline (F4), and a wait over the branches the processor read"
+                            + " (flows-first P1)"));
                 }
             }
         }
@@ -165,18 +169,29 @@ final class FlowWriter {
             src.append(i).append(FLOW).append(".on(").append(literal(f.name())).append(", ")
                     .append(model.channel(f.trigger()).expression()).append(')');
             if (f.address() != null) {
-                src.append("\n").append(i).append("        .where(t -> java.util.Objects.equals(t.")
-                        .append(f.address().accessor()).append("(), ").append(literal(f.address().value()))
-                        .append("))");
+                src.append("\n").append(i).append("        .where(t -> ").append(matches("t", f.address()))
+                        .append(')');
+                if (f.address().keyed()) {
+                    src.append("\n").append(i).append("        .keyed(t -> t.").append(f.address().accessor())
+                            .append("())");
+                }
             }
             for (Flow.Link l : f.links()) {
                 boolean first = true;
                 for (Flow.Step s : l.alternatives()) {
-                    src.append("\n").append(i).append("        .").append(first ? "then" : "or").append('(')
-                            .append(s.takes()).append(".class, ").append(place(f, s)).append(')');
+                    src.append("\n").append(i).append("        .");
+                    if (s.place() == Flow.Place.WAIT) {
+                        src.append(waits(s));
+                    } else {
+                        src.append(first ? "then" : "or").append('(').append(s.takes()).append(".class, ")
+                                .append(place(f, s)).append(')');
+                    }
                     if (s.bound() != null) {
                         src.append("\n").append(i).append("        .within(java.time.Duration.ofMillis(")
                                 .append(s.bound().toMillis()).append("L))");
+                    }
+                    if (s.endless()) {
+                        src.append("\n").append(i).append("        .forever()");
                     }
                     first = false;
                 }
@@ -196,6 +211,41 @@ final class FlowWriter {
     /** Whether a coordinator is written in {@code phase}, which then has a method even if it builds no part. */
     boolean writesIn(String phase) {
         return model.flows().stream().anyMatch(f -> home(f).equals(phase));
+    }
+
+    /** A wait, as the coordinator's builder takes it: {@code any(...)}, {@code all(..., Join::new)} or {@code none(...)}. */
+    private String waits(Flow.Step s) {
+        Flow.Waiting w = s.waiting();
+        StringBuilder b = new StringBuilder(s.waits().name().toLowerCase(java.util.Locale.ROOT)).append('(');
+        for (int n = 0; n < w.branches().size(); n++) {
+            b.append(n == 0 ? "" : ", ").append(branch(w.branches().get(n)));
+        }
+        if (s.waits() == Flow.Wait.ALL) {
+            b.append(", ").append(w.join());
+        }
+        b.append(')');
+        if (w.before() != null) {
+            b.append(".before(").append(model.channel(w.before()).expression()).append(')');
+        }
+        return b.toString();
+    }
+
+    /** One branch: atchung's message branch on the payload's edge, filtered by address, arriving as its record. */
+    private String branch(Flow.Branch b) {
+        String topic = model.channel(b.message()).expression();
+        if (b.address() == null && b.as() == null) {
+            return BRANCH + ".of(" + topic + ")";
+        }
+        String filter = b.address() == null ? "(in, m) -> true" : "(in, m) -> " + matches("m", b.address());
+        return BRANCH + ".of(" + topic + ", " + filter + (b.as() == null ? "" : ", " + b.asCall()) + ")";
+    }
+
+    /** Whether {@code v}'s address is {@code a}: equal to it, or, for a family, under its stem. */
+    private static String matches(String v, Flow.Address a) {
+        String read = v + "." + a.accessor() + "()";
+        return a.family()
+                ? "String.valueOf(" + read + ").startsWith(" + literal(a.stem()) + ")"
+                : "java.util.Objects.equals(" + read + ", " + literal(a.value()) + ")";
     }
 
     private String place(Flow f, Flow.Step s) {

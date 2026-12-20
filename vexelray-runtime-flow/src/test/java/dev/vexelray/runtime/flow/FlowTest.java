@@ -14,6 +14,7 @@ import dev.vexelray.runtime.api.Retrigger;
 import dev.vexelray.runtime.flow.Flow.Cancelled;
 import dev.vexelray.runtime.flow.Flow.Ended;
 import sibarum.atchung.Atchung;
+import sibarum.atchung.Branch;
 import sibarum.atchung.Fatal;
 import sibarum.atchung.HandClock;
 import sibarum.atchung.Inbox;
@@ -441,5 +442,147 @@ class FlowTest {
 
         assertEquals(List.of(new Saved("save")), r.ended, "only the press it is for ran, and IGNORE dropped none");
         assertEquals(0, r.flow.dropped());
+    }
+
+    // ------------------------------------------------------------------------------------------- waits (flows-first P1)
+
+    /** A press of a widget by its address, as the GUI's {@code Button.Pressed} is. */
+    record Tap(String address) {
+        static final Topic<Tap> TOPIC = Topic.of("test.tap", Tap.class);
+    }
+
+    record Confirmed(Tap by) {
+    }
+
+    record Declined(Tap by) {
+    }
+
+    /** Delete, then wait for the dialog's OK or Cancel: two presses of one type, told apart by address. */
+    private static Flow.Builder<Pressed> confirmDelete(Rig r) {
+        return Flow.on("delete", Pressed.TOPIC)
+                .any(Branch.of(Tap.TOPIC, (in, t) -> t.address().equals("dialog.ok"), Confirmed::new),
+                        Branch.of(Tap.TOPIC, (in, t) -> t.address().equals("dialog.cancel"), Declined::new))
+                .within(SLOW)
+                .then(Confirmed.class, Flow.mutate(r.doc, r.note))
+                .or(Declined.class, Flow.mutate(r.doc, r.note))
+                .or(TimedOut.class, Flow.mutate(r.doc, r.note))
+                .retrigger(Retrigger.IGNORE);
+    }
+
+    private static void tap(Rig r, String address) {
+        r.bus.publish(Tap.TOPIC, new Tap(address));
+        r.settle();
+    }
+
+    @Test
+    void aDialogsConfirmOrCancelIsAWaitForTheFirstOfTwoPressesToldApartByAddress() {
+        Rig r = new Rig();
+        r.build(confirmDelete(r));
+
+        r.press("row 3");
+        tap(r, "toolbar.zoom");    // another press: not this wait's
+        tap(r, "dialog.cancel");
+        r.press("row 4");
+        tap(r, "dialog.ok");
+
+        assertEquals("note Declined[by=Tap[address=dialog.cancel]];note Confirmed[by=Tap[address=dialog.ok]];",
+                r.doc().log());
+        assertEquals(0, r.flow.open());
+    }
+
+    @Test
+    void aDialogNobodyAnswersEndsAtItsBound() {
+        Rig r = new Rig();
+        r.build(confirmDelete(r));
+
+        r.press("row 3");
+        r.later(SLOW);
+        tap(r, "dialog.ok");
+
+        assertEquals("note TimedOut;", r.doc().log(), "and the late OK reached no run");
+        assertEquals(0, r.flow.open());
+    }
+
+    @Test
+    void aWaitThatStatesNoBoundIsHeldToTheRuns() {
+        Rig r = new Rig();
+        r.build(Flow.on("delete", Pressed.TOPIC)
+                .any(Branch.of(Tap.TOPIC))
+                .then(Tap.class, Flow.mutate(r.doc, r.note))
+                .runWithin(Duration.ofSeconds(1))
+                .retrigger(Retrigger.IGNORE));
+
+        r.press("row 3");
+        r.later(Duration.ofSeconds(2));
+
+        assertEquals(List.of(new Cancelled("delete", Cancelled.Why.BOUND)), r.ended,
+                "the run's bound cut it; the tick's default, which fails, was never reached");
+    }
+
+    // ------------------------------------------------------------------------------------------- keyed (flows-first P1)
+
+    @Test
+    void keyedIgnoreDropsASecondTriggerOfOneKeyAndLeavesEveryOtherKeyFree() {
+        Rig r = new Rig();
+        r.build(r.save().keyed(Pressed::text).retrigger(Retrigger.IGNORE));
+
+        r.press("a");
+        r.press("b");
+        r.press("a");
+
+        assertEquals(1, r.flow.dropped(), "the second a, while a's run was open");
+        assertEquals(1, r.flow.open("a"));
+        assertEquals(1, r.flow.open("b"));
+        r.work();
+
+        assertEquals(List.of("a", "b"), r.wrote);
+        assertEquals(List.of(new Saved("a"), new Saved("b")), r.ended);
+        assertEquals(0, r.flow.open());
+    }
+
+    @Test
+    void keyedRestartCutsOnlyTheRunOfTheTriggersKey() {
+        Rig r = new Rig();
+        r.build(r.save().keyed(Pressed::text).retrigger(Retrigger.RESTART));
+
+        r.press("a");
+        r.press("b");
+        r.press("a");
+
+        assertEquals(List.of(new Cancelled("save", Cancelled.Why.RESTARTED)), r.ended, "only the first a was cut");
+        assertEquals(2, r.flow.open());
+        r.work();
+
+        assertEquals(List.of("a", "b", "a"), r.wrote, "every job asked ran");
+        assertEquals(3, r.ended.size(), r.ended.toString());
+        assertTrue(r.ended.containsAll(List.of(new Saved("a"), new Saved("b"))), r.ended.toString());
+        assertEquals(0, r.flow.open());
+    }
+
+    @Test
+    void keyedQueueHoldsItsBoundForEachKey() {
+        Rig r = new Rig();
+        r.build(r.save().keyed(Pressed::text).queue(1));
+
+        r.press("a");
+        r.press("a");   // queued behind a
+        r.press("a");   // over a's one
+        r.press("b");   // its own key: runs at once
+
+        assertEquals(1, r.flow.dropped());
+        assertEquals(2, r.flow.open());
+        r.work();       // a's and b's jobs; a's run ends and the queued a starts
+        r.work();
+
+        assertEquals(List.of("a", "b", "a"), r.wrote);
+        assertEquals(0, r.flow.open());
+    }
+
+    @Test
+    void aKeyedManyFlowDoesNotBuild() {
+        Rig r = new Rig();
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> r.build(r.save().keyed(Pressed::text).retrigger(Retrigger.MANY)));
+        assertTrue(e.getMessage().contains("keyed and MANY"), e.getMessage());
     }
 }

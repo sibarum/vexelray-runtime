@@ -46,10 +46,81 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
      * @param value    the address, as written: a string literal or a constant's value
      * @param accessor the trigger's method that gives its address
      */
-    public record Address(String value, String accessor) {
+    public record Address(String value, String accessor, boolean keyed) {
+        /** What ends an address that names a family: {@code "tape.explore.*"}. */
+        public static final String FAMILY = ".*";
+
         public Address {
             Objects.requireNonNull(value, "value");
             Objects.requireNonNull(accessor, "accessor");
+        }
+
+        /** An address its runs start on, not keyed. */
+        public Address(String value, String accessor) {
+            this(value, accessor, false);
+        }
+
+        /**
+         * Whether it names a family of addresses rather than one (flows-first P1): {@code "<tree>.<stem>.*"} is every
+         * address under {@code "<tree>.<stem>."}, such as one button per row, each named at run time.
+         */
+        public boolean family() {
+            return value.endsWith(FAMILY);
+        }
+
+        /** For a {@link #family()}, what each of its addresses starts with: {@code "tape.explore."}. */
+        public String stem() {
+            return value.substring(0, value.length() - 1);
+        }
+
+        /** This address, its flow's retrigger policy applied to the runs of each address apart. */
+        public Address keyedByIt() {
+            return new Address(value, accessor, true);
+        }
+    }
+
+    /**
+     * What a wait waits for (flows-first P1): a message, by its payload's edge, perhaps at one address or a family of
+     * them, perhaps arriving as a record the flow names, so two presses are told apart by the links after the wait.
+     *
+     * @param message the payload whose edge it hears
+     * @param address the address it must carry, or {@code null} for any
+     * @param as      what it arrives as, a record whose constructor takes the message, or {@code null} for itself
+     * @param asCall  that constructor, as {@code app.Confirmed::new}; empty when {@code as} is {@code null}
+     */
+    public record Branch(Type message, Address address, Type as, String asCall) {
+        public Branch {
+            Objects.requireNonNull(message, "message");
+            Objects.requireNonNull(asCall, "asCall");
+            if ((as == null) != asCall.isEmpty()) {
+                throw new IllegalArgumentException("a branch that arrives as a record names its constructor");
+            }
+        }
+
+        /** Any message on {@code message}'s edge, arriving as itself. */
+        public static Branch of(Type message) {
+            return new Branch(message, null, null, "");
+        }
+
+        /** What it arrives at its wait as. */
+        public Type arrives() {
+            return as == null ? message : as;
+        }
+    }
+
+    /**
+     * What a wait waits for, and how it goes on.
+     *
+     * @param branches what it waits for, in order
+     * @param join     for {@link Wait#ALL}, the record's constructor its arrivals are joined by, as
+     *                 {@code app.Both::new}; empty otherwise
+     * @param before   for {@link Wait#NONE}, the payload whose message closes the window instead of a time, or
+     *                 {@code null}
+     */
+    public record Waiting(List<Branch> branches, String join, Type before) {
+        public Waiting {
+            branches = List.copyOf(branches);
+            Objects.requireNonNull(join, "join");
         }
     }
 
@@ -136,9 +207,11 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
      *                empty for a job (its {@code run}), or where a front end does not write the wiring
      * @param writes  for {@link Place#OWNER}, whether it writes the state ({@code mutate}, giving the state after) or
      *                only reads it ({@code check})
+     * @param waiting for {@link Place#WAIT}, what it waits for, when the front end read it (flows-first P1); a wait
+     *                without one is checked and never written
      */
     public record Step(String name, Place place, Type takes, Type on, String profile, List<Type> gives, Wait waits,
-                       Duration bound, boolean endless, Where where, String call, boolean writes) {
+                       Duration bound, boolean endless, Where where, String call, boolean writes, Waiting waiting) {
 
         public Step {
             Objects.requireNonNull(name, "name");
@@ -163,12 +236,15 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             if (writes && place != Place.OWNER) {
                 throw new IllegalArgumentException(name + ": only a step on an owner writes");
             }
+            if (waiting != null && place != Place.WAIT) {
+                throw new IllegalArgumentException(name + ": only a wait waits for branches");
+            }
         }
 
         /** Calling nothing named, writing nothing. */
         public Step(String name, Place place, Type takes, Type on, String profile, List<Type> gives, Wait waits,
                     Duration bound, boolean endless, Where where) {
-            this(name, place, takes, on, profile, gives, waits, bound, endless, where, "", false);
+            this(name, place, takes, on, profile, gives, waits, bound, endless, where, "", false, null);
         }
 
         /** A pure decision. */
@@ -179,7 +255,7 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
         /** A step that writes the state {@code state}, where it is owned. */
         public static Step mutate(String name, Type state, Type takes, Type... gives) {
             return new Step(name, Place.OWNER, takes, state, "", List.of(gives), null, null, false,
-                    Where.named(name), "", true);
+                    Where.named(name), "", true, null);
         }
 
         /** A step that reads the state {@code state}, where it is owned, and decides. */
@@ -222,24 +298,60 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             return new Step(name, Place.WAIT, takes, null, "", List.of(gives), wait, null, false, Where.named(name));
         }
 
+        /**
+         * A wait over {@code waiting}'s branches (flows-first P1), taking any outcome before it, giving what each branch
+         * arrives as, or for an ALL, the record its join makes.
+         *
+         * @param joined for an ALL, the record its arrivals are joined into; ignored otherwise
+         */
+        public static Step waiting(Wait wait, String name, Waiting waiting, Type joined) {
+            List<Type> gives = new java.util.ArrayList<>();
+            if (wait == Wait.ALL) {
+                gives.add(joined);
+            } else if (wait == Wait.NONE) {
+                gives.add(waiting.before() != null ? waiting.before() : Type.of("sibarum.atchung.Quiet"));
+            } else {
+                for (Branch b : waiting.branches()) {
+                    if (!gives.contains(b.arrives())) {
+                        gives.add(b.arrives());
+                    }
+                }
+            }
+            return new Step(name, Place.WAIT, ANY, null, "", gives, wait, null, false, Where.named(name), "", false,
+                    waiting);
+        }
+
         /** This step, its link bounded. */
         public Step within(Duration bound) {
-            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where, call, writes);
+            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where, call, writes, waiting);
+        }
+
+        /**
+         * This wait, its window closed by a message on {@code before}'s edge rather than a time ({@code before(...)}):
+         * for a NONE, it then gives that message rather than {@code Quiet}.
+         */
+        public Step closedBy(Type before) {
+            if (waiting == null) {
+                throw new IllegalStateException(name + ": only a wait that names its branches is closed by a message");
+            }
+            List<Type> g = waits == Wait.NONE ? List.of(before) : gives;
+            return new Step(name, place, takes, on, profile, g, waits, bound, endless, where, call, writes,
+                    new Waiting(waiting.branches(), waiting.join(), before));
         }
 
         /** This step, said to wait forever. */
         public Step forever() {
-            return new Step(name, place, takes, on, profile, gives, waits, bound, true, where, call, writes);
+            return new Step(name, place, takes, on, profile, gives, waits, bound, true, where, call, writes, waiting);
         }
 
         /** This step, running {@code call}. */
         public Step calling(String call) {
-            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where, call, writes);
+            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where, call, writes, waiting);
         }
 
         /** This step, said to come from {@code where}. */
         public Step at(Where where) {
-            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where, call, writes);
+            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where, call, writes, waiting);
         }
 
         /** Whether its link has a bound of its own, or is said to need none. */
@@ -312,6 +424,16 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
         /** Start runs only on the trigger that names {@code value}, read by its {@code accessor}. */
         public Builder address(String value, String accessor) {
             this.address = new Address(value, accessor);
+            return this;
+        }
+
+        /** Apply the retrigger policy to each of the trigger's addresses apart (flows-first P1). */
+        public Builder keyedByAddress() {
+            if (address == null) {
+                throw new IllegalStateException(name + ": a flow is keyed by the address its trigger starts on, and"
+                        + " names none");
+            }
+            this.address = address.keyedByIt();
             return this;
         }
 
