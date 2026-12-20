@@ -15,6 +15,7 @@ import java.util.function.Consumer;
  *       trigger is an edge with one declared channel (T4.1); flows have names of their own, and so do the steps of
  *       one flow, since their topics are named after them.</li>
  *   <li><b>A place exists</b>: a step on a state has an owner of it in this runtime, and not one behind a link (FQ6);
+ *       a ledger's step has one component that takes the builder of that ledger (F6);
  *       a step on a job names a {@code @Job} that runs on what the step hands it; a step on a profile place names one
  *       the profile contributes ({@link Environment#places()}). Whether an owner or a job exists is asked only of a
  *       complete model, since a library's may be another module's.</li>
@@ -149,6 +150,7 @@ final class Flows {
         String step = who + "'s step '" + s.name() + "'";
         switch (s.place()) {
             case OWNER -> owner(step, s);
+            case LEDGER -> ledger(step, s);
             case JOB -> job(step, s);
             case PROFILE -> {
                 Environment.Place p = model.environment().place(s.profile());
@@ -222,6 +224,34 @@ final class Flows {
                     + " a state runs where the state is owned (flows plan §2): give a part an Owned<"
                     + state.simple() + ">");
         }
+    }
+
+    /**
+     * A ledger's step (flows plan F6): one component in this runtime takes the builder of the ledger of its state, so
+     * the wiring knows which ledger to declare it on. Two would leave it two ledgers to choose from.
+     */
+    private void ledger(String step, Flow.Step s) {
+        List<Part> owners = ledgerOwners(model, s.on());
+        if (owners.size() > 1) {
+            error(s.where(), step + " is a step of the ledger of " + s.on().simple() + ", and "
+                    + owners.stream().map(Part::name).toList() + " each take a Ledger.Builder<" + s.on().simple()
+                    + ">: a flow's ledger step runs on one ledger. Let one component own it");
+        } else if (owners.isEmpty() && model.complete()) {
+            error(s.where(), step + " is a step of the ledger of " + s.on().simple() + ", and no component in this"
+                    + " runtime takes a Ledger.Builder<" + s.on().simple() + ">. A ledger's step runs on the ledger"
+                    + " its owner builds (flows plan F6): let the component whose state it is take the builder");
+        }
+    }
+
+    /** The components that take the builder of the ledger of {@code state}: each owns one such ledger. */
+    static List<Part> ledgerOwners(Model model, Type state) {
+        List<Part> owners = new ArrayList<>();
+        for (Part p : model.parts()) {
+            if (p instanceof Part.Component c && c.params().stream().anyMatch(q -> state.equals(q.ledger()))) {
+                owners.add(p);
+            }
+        }
+        return owners;
     }
 
     private void job(String step, Flow.Step s) {
@@ -346,6 +376,7 @@ final class Flows {
         return switch (s.place()) {
             case PURE -> "a decision";
             case OWNER -> "a check";
+            case LEDGER -> "a ledger's step";
             case JOB -> "work";
             case PROFILE -> "a step on '" + s.profile() + "'";
             case WAIT -> "a wait";

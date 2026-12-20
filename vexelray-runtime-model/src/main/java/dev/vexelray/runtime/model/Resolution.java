@@ -295,6 +295,17 @@ final class Resolution {
                 }
                 continue;
             }
+            if (parameter.ledger() != null) {
+                if (c.view()) {
+                    error(parameter.where(), "@View " + name + " takes a ledger's builder, a logic component's: a"
+                            + " ledger runs its steps on its owner's lane, and a view is drained where the profile"
+                            + " drives views");
+                } else if (!inbox) {
+                    error(parameter.where(), name + " takes a ledger's builder and no Inbox to build it on. A"
+                            + " ledger runs on its owner's inbox: take the Inbox too, and build the ledger on it");
+                }
+                continue;
+            }
             if (parameter.sends() != null || parameter.binds() != null) {
                 continue;
             }

@@ -89,6 +89,11 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
     public static final String PEER = "dev.vexelray.runtime.link.Peer";
     /** atchung's inbox: the logic lane's, and only a component's to take. */
     public static final String INBOX = "sibarum.atchung.Inbox";
+    /**
+     * A ledger's builder (flows plan F6): a component that takes one owns the ledger of its state, which the wiring makes
+     * from the state's {@code INITIAL}, declaring on it the flows' steps of that ledger before handing it over.
+     */
+    public static final String LEDGER_BUILDER = "sibarum.atchung.Ledger.Builder";
     public static final String ALL = "dev.vexelray.runtime.api.All";
     public static final String OPTIONAL = "java.util.Optional";
     /** The writer of a bound state (bindings plan §2.2). */

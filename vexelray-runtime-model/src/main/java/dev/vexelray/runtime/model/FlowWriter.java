@@ -19,6 +19,10 @@ import static dev.vexelray.runtime.model.Generator.literal;
  *       component that owns the state, it runs the step through the part's {@code Owned} handle and answers with the
  *       state after ({@code mutate}) or with what the step gives ({@code check}); on a job, it runs {@code run} on the
  *       job's lane and answers with the reply.</li>
+ *   <li><b>A ledger's steps</b> (F6): no topic and no mailbox. The builder of the ledger a component owns is made from
+ *       its state's {@code INITIAL} just before the component, each flow's step of that ledger is declared on it, and
+ *       the component is handed it, so it declares its own and builds it. The coordinator runs each step on the ledger
+ *       built ({@code Ledger.Builder.built()}), as a chain's step on another ledger.</li>
  *   <li><b>The coordinator</b>, built at the end of the phase its last place is built in, on its {@code @Flows}
  *       class's inbox on the logic lane, every decision a method reference and every other step an
  *       {@code ask}.</li>
@@ -42,6 +46,10 @@ final class FlowWriter {
     private final String drainer;
     /** Each step that is asked, by flow and step, to the static field holding its topic. */
     private final Map<String, String> topics = new LinkedHashMap<>();
+    /** Each ledger's step (F6), by flow and step, to the field holding its handle on the ledger. */
+    private final Map<String, String> ledgerSteps = new LinkedHashMap<>();
+    /** Each ledger a component owns (F6), by the component and the state, to the field holding its builder. */
+    private final Map<String, String> ledgers = new LinkedHashMap<>();
 
     FlowWriter(Model model, Plan plan, String drainer) {
         this.model = model;
@@ -49,10 +57,21 @@ final class FlowWriter {
         this.plan = plan;
         this.env = model.environment();
         int n = 0;
+        int l = 0;
         for (Flow f : model.flows()) {
             for (Flow.Step s : steps(f)) {
                 if (asked(s)) {
                     topics.put(key(f, s), "FLOW_" + n++);
+                } else if (s.place() == Flow.Place.LEDGER) {
+                    ledgerSteps.put(key(f, s), "FLOW_STEP_" + l++);
+                }
+            }
+        }
+        int b = 0;
+        for (Plan.Step s : plan.steps()) {
+            for (Plan.Arg a : s.args()) {
+                if (a instanceof Plan.Arg.Ledger ledger) {
+                    ledgers.put(ledgerKey(s.part(), ledger.state()), "FLOW_LEDGER_" + b++);
                 }
             }
         }
@@ -63,7 +82,8 @@ final class FlowWriter {
         for (Flow f : model.flows()) {
             for (Flow.Step s : steps(f)) {
                 Part p = place(s);
-                if (asked(s) && p != null && !modesOf(p).containsAll(env.modes())) {
+                if ((asked(s) || s.place() == Flow.Place.LEDGER) && p != null
+                        && !modesOf(p).containsAll(env.modes())) {
                     report.accept(new Problem(true, s.where(), "Flow '" + f.name() + "'s step '" + s.name()
                             + "' runs on " + p.name() + ", which is built only in " + modesOf(p) + ". A flow over a"
                             + " part some modes leave out is not written yet: its run would wait on a step nobody"
@@ -101,6 +121,49 @@ final class FlowWriter {
         if (!topics.isEmpty()) {
             src.append('\n');
         }
+        for (Map.Entry<String, String> l : ledgers.entrySet()) {
+            String state = l.getKey().substring(l.getKey().indexOf('\n') + 1);
+            src.append("    /** The builder of a component's ledger of {@code ").append(state).append("}, the flows'")
+                    .append(" steps on it declared. */\n")
+                    .append("    private sibarum.atchung.Ledger.Builder<").append(state).append("> ")
+                    .append(l.getValue()).append(";\n");
+        }
+        for (Flow f : model.flows()) {
+            for (Flow.Step s : steps(f)) {
+                String field = ledgerSteps.get(key(f, s));
+                if (field != null) {
+                    src.append("    /** Flow {@code ").append(f.name()).append("}'s step {@code ").append(s.name())
+                            .append("}, on the ledger of {@code ").append(s.on()).append("}. */\n")
+                            .append("    private sibarum.atchung.Step<").append(s.on()).append(", ")
+                            .append(s.takes()).append("> ").append(field).append(";\n");
+                }
+            }
+        }
+        if (!ledgers.isEmpty()) {
+            src.append('\n');
+        }
+    }
+
+    /**
+     * Make the builder of {@code p}'s ledger of {@code state} from the state's {@code INITIAL}, and declare on it each
+     * flow's step of that ledger (F6), before {@code p} is built with it: a ledger takes its steps before it is built,
+     * and the component builds it.
+     *
+     * @return the field holding the builder, which {@code p} is handed
+     */
+    String ledger(Part p, Type state, String indent, StringBuilder src) {
+        String field = ledgers.get(ledgerKey(p, state));
+        src.append(indent).append(field).append(" = sibarum.atchung.Ledger.of(").append(state).append(".INITIAL);\n");
+        for (Flow f : model.flows()) {
+            for (Flow.Step s : steps(f)) {
+                String step = ledgerSteps.get(key(f, s));
+                if (step != null && place(s) == p && s.on().equals(state)) {
+                    src.append(indent).append(step).append(" = ").append(field).append(".step(")
+                            .append(literal(f.topic(s))).append(", ").append(s.call()).append(");\n");
+                }
+            }
+        }
+        return field;
     }
 
     /**
@@ -297,6 +360,10 @@ final class FlowWriter {
         if (told(s)) {
             return FLOW + ".tell(" + topics.get(key(f, s)) + ")";
         }
+        if (s.place() == Flow.Place.LEDGER) {   // on the ledger its owner built, which a chain's step runs on (F6)
+            return FLOW + ".mutate(" + ledgers.get(ledgerKey(place(s), s.on())) + ".built(), "
+                    + ledgerSteps.get(key(f, s)) + ")";
+        }
         return FLOW + ".ask(" + topics.get(key(f, s)) + ")";
     }
 
@@ -325,6 +392,10 @@ final class FlowWriter {
         }
         if (s.place() == Flow.Place.JOB) {
             return model.partOfClass(s.on());
+        }
+        if (s.place() == Flow.Place.LEDGER) {
+            List<Part> owners = Flows.ledgerOwners(model, s.on());
+            return owners.isEmpty() ? null : owners.get(0);
         }
         if (s.place() == Flow.Place.OWNER) {
             for (Part p : model.parts()) {
@@ -386,5 +457,9 @@ final class FlowWriter {
 
     private static String key(Flow f, Flow.Step s) {
         return f.name() + "\n" + s.name();
+    }
+
+    private static String ledgerKey(Part p, Type state) {
+        return p.type().name() + "\n" + state;
     }
 }

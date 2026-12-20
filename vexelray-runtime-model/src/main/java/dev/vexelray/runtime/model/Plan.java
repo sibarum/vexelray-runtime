@@ -71,6 +71,12 @@ public record Plan(List<Step> steps) {
         /** A part's own {@code Owned<T>} or {@code Live<T>} of {@code state}, made by its bindings (bindings plan B2). */
         record Binds(Type state, boolean owns) implements Arg { }
 
+        /**
+         * A component's own ledger of {@code state} (flows plan F6): a builder the wiring makes from the state's
+         * {@code INITIAL}, the flows' steps on it declared, for the component to declare its own on and build.
+         */
+        record Ledger(Type state) implements Arg { }
+
         /** A component's own inbox on its lane, subscribed to what {@code @Hears} lists. */
         record OwnInbox(String lane, List<Channel> hears) implements Arg {
             public OwnInbox {

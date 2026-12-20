@@ -221,6 +221,12 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
         PURE,
         /** Reads or mutates a state: where that state is owned. */
         OWNER,
+        /**
+         * A ledger's step (flows plan F6): on the ledger of its state, where the component that takes the ledger's
+         * builder builds it, one step at a time with the component's own. What it gives is said through its
+         * {@code Out}, which no front end reads, so it may give anything.
+         */
+        LEDGER,
         /** Slow work: on its job's lane. */
         JOB,
         /** A place the profile contributes ({@link Environment#places()}): the GUI's view or timeline. */
@@ -243,7 +249,8 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
      *                in one flow may not share it
      * @param place   where it runs
      * @param takes   what it takes: the link's type, or the trigger for a step of the first link
-     * @param on      for {@link Place#OWNER}, the state it reads or mutates; for {@link Place#JOB}, the job's class;
+     * @param on      for {@link Place#OWNER}, the state it reads or mutates; for {@link Place#LEDGER}, the state of the
+     *                ledger it is a step of; for {@link Place#JOB}, the job's class;
      *                for {@link Place#PROFILE}, what it is told on, if anything; {@code null} otherwise
      * @param profile for {@link Place#PROFILE}, the place's name; empty otherwise
      * @param gives   the outcomes it may give, each a type the next link may take; empty for a step that gives none
@@ -269,8 +276,8 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             gives = List.copyOf(gives);
             Objects.requireNonNull(where, "where");
             Objects.requireNonNull(call, "call");
-            if ((place == Place.OWNER || place == Place.JOB) && on == null) {
-                throw new IllegalArgumentException(name + ": a step on an owner or a job names it");
+            if ((place == Place.OWNER || place == Place.LEDGER || place == Place.JOB) && on == null) {
+                throw new IllegalArgumentException(name + ": a step on an owner, a ledger or a job names it");
             }
             if ((place == Place.PURE || place == Place.WAIT) && on != null) {
                 throw new IllegalArgumentException(name + ": a decision or a wait runs on nothing");
@@ -310,6 +317,14 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
         public static Step check(String name, Type state, Type takes, Type... gives) {
             return new Step(name, Place.OWNER, takes, state, "", List.of(gives), null, null, false,
                     Where.named(name));
+        }
+
+        /**
+         * A step of the ledger of {@code state} (flows plan F6), run where the ledger is: it may give anything, said
+         * through its {@code Out}.
+         */
+        public static Step ledger(String name, Type state, Type takes) {
+            return new Step(name, Place.LEDGER, takes, state, "", List.of(ANY), null, null, false, Where.named(name));
         }
 
         /** The job {@code job}, run on what the step takes. */

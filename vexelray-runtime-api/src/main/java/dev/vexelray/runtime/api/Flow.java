@@ -19,6 +19,8 @@ import java.util.function.Function;
  *       is owned ({@link Owned}); the next link takes the new state;</li>
  *   <li>{@link #check}: a static method of a state and what came before, giving an outcome, run where the state is
  *       owned, writing nothing;</li>
+ *   <li>{@link #step}: a ledger's step, {@code (state, what came before, out) -> state}, run on the ledger's owner;
+ *       the next link takes what it gives through {@code out};</li>
  *   <li>{@link #work}: a {@link Job}, run on its lane with what came before as its request; the next link takes its
  *       reply.</li>
  *   <li>{@link #tell}: a static method of a value the profile's view takes and what came before, run where the profile
@@ -248,6 +250,29 @@ public final class Flow {
         return Step.read();
     }
 
+    /**
+     * A step of the ledger of {@code state}, run where the ledger is (flows plan F6): a static method of the shape a
+     * ledger's step has, {@code (state, what came before, out) -> state after}, with atchung's {@code Out} as
+     * {@code out}. It runs on the ledger's owner, one step at a time with the owner's own, and the next link takes what
+     * it gives through {@code out.result(...)}. It may hold the run ({@code out.hold()}, {@code out.holdForPerson()})
+     * for a later step of the owner's to resume. The ledger is a component's that takes an atchung
+     * {@code Ledger.Builder<S>}: the wiring declares the flows' steps on it before handing it over, and the component
+     * declares its own and builds it.
+     *
+     * <p>The processor cannot read what the step gives, so the next link may take anything.
+     */
+    public static <S, X, O> Step<X> step(Class<S> state, LedgerStep<S, X, O> step) {
+        return Step.read();
+    }
+
+    /**
+     * A ledger's step, for {@link #step}: {@code O} is atchung's {@code Out}, which this module does not name.
+     */
+    @FunctionalInterface
+    public interface LedgerStep<S, X, O> {
+        S run(S state, X in, O out);
+    }
+
     /** A step that reads {@code state} where it is owned and decides: a static method. */
     public static <S, X> Step<X> check(Class<S> state, BiFunction<S, ? super X, ?> check) {
         return Step.read();
@@ -278,8 +303,8 @@ public final class Flow {
     }
 
     /**
-     * A step of a flow, taking an {@code X}: made by {@link #decide}, {@link #mutate}, {@link #check}, {@link #work}
-     * {@link #tell} or {@link #play}.
+     * A step of a flow, taking an {@code X}: made by {@link #decide}, {@link #mutate}, {@link #check}, {@link #step},
+     * {@link #work}, {@link #tell} or {@link #play}.
      */
     public static final class Step<X> {
 

@@ -365,6 +365,10 @@ final class Reader {
     private List<Bound> bound(TypeElement type, ExecutableElement constructor) {
         List<Bound> out = new ArrayList<>();
         for (VariableElement p : constructor.getParameters()) {
+            TypeMirror ledger = boundArgument(p.asType(), Environment.LEDGER_BUILDER);
+            if (ledger != null) {
+                ledgerInitial(ledger, p);
+            }
             TypeMirror state = boundArgument(p.asType(), OWNED);
             if (state != null && initial(state, p)) {
                 Type s = payload(state);
@@ -493,6 +497,27 @@ final class Reader {
                 + " public static final " + e.getSimpleName() + " INITIAL, so a bound value is never null and never"
                 + " pending (bindings plan §2.1)");
         return false;
+    }
+
+    /**
+     * A ledger's builder that a component takes (flows plan F6) is made by the wiring, from its state's
+     * {@code public static final INITIAL}, as a bound state's first value is: said at {@code at} when it has none.
+     */
+    private void ledgerInitial(TypeMirror state, Element at) {
+        TypeElement e = element(state);
+        if (e == null) {
+            return;
+        }
+        for (VariableElement f : ElementFilter.fieldsIn(e.getEnclosedElements())) {
+            if (f.getSimpleName().contentEquals("INITIAL")
+                    && f.getModifiers().containsAll(Set.of(Modifier.PUBLIC, Modifier.STATIC, Modifier.FINAL))
+                    && types.isSameType(f.asType(), state)) {
+                return;
+            }
+        }
+        error(at, "the ledger of " + e.getSimpleName() + " is made by the wiring, which starts it at "
+                + e.getSimpleName() + ".INITIAL, and it has none: declare public static final " + e.getSimpleName()
+                + " INITIAL (flows plan F6)");
     }
 
     /** {@code @Derive} and {@code @Changed} are a logic component's or a daemon's: anywhere else, said at the method. */

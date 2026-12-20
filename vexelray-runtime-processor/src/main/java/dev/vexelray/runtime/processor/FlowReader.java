@@ -52,7 +52,9 @@ final class FlowReader {
     private static final String COORDINATOR = "dev.vexelray.runtime.flow.Flow";
     /** What a played step gives: kronometer's motion, played in a shred on the timeline (flows plan F4). */
     static final String MOTION = "sibarum.kronometer.anim.Motion";
-    private static final Set<String> STEPS = Set.of("decide", "mutate", "check", "work", "tell", "play");
+    /** What a ledger's step says its outcome through (flows plan F6). */
+    private static final String OUT = "sibarum.atchung.Out";
+    private static final Set<String> STEPS = Set.of("decide", "mutate", "check", "step", "work", "tell", "play");
 
     private final Reader reader;
     private final Elements elements;
@@ -193,6 +195,9 @@ final class FlowReader {
                             throw new Unread("or(...) adds to a link a then(...) began");
                         }
                         Flow.Step s = step(classLiteral(args.get(0)), args.get(1));
+                        if (s.place() == Flow.Place.LEDGER) {
+                            s = again(links, s);
+                        }
                         if (c.equals("then")) {
                             links.add(new ArrayList<>());
                         }
@@ -309,7 +314,8 @@ final class FlowReader {
         private Flow.Step step(Type in, ExpressionTree expression) {
             if (!(expression instanceof MethodInvocationTree call) || !STEPS.contains(called(call))
                     || !vocabulary(receiver(call), call, Reader.FLOW)) {
-                throw new Unread("a step is Flow.decide, mutate, check, work, tell or play, and it met " + expression);
+                throw new Unread("a step is Flow.decide, mutate, check, step, work, tell or play, and it met "
+                        + expression);
             }
             String kind = called(call);
             List<? extends ExpressionTree> args = call.getArguments();
@@ -336,6 +342,26 @@ final class FlowReader {
                         return Flow.Step.mutate(stepName(m), s, in, s).calling(call(m)).at(at);
                     }
                     return Flow.Step.check(stepName(m), s, in, gives(m.getReturnType()).toArray(Type[]::new))
+                            .calling(call(m)).at(at);
+                }
+                case "step" -> {   // flows plan F6: a ledger's step, (state, in, out) -> state
+                    if (args.size() != 2) {
+                        throw new Unread("step(...) takes the ledger's state's class and a static method");
+                    }
+                    TypeElement state = classLiteral(args.get(0));
+                    ExecutableElement m = reference(args.get(1), 3, kind);
+                    if (!sameType(m.getReturnType(), state) || !sameType(m.getParameters().get(0).asType(), state)) {
+                        throw new Unread("step(" + state.getSimpleName() + ".class, ...) runs " + m.getSimpleName()
+                                + ", which is not a step of that ledger: a ledger's step takes its state, what came"
+                                + " before and atchung's Out, and gives the state after");
+                    }
+                    TypeMirror out = m.getParameters().get(2).asType();
+                    if (!(out instanceof DeclaredType d
+                            && ((TypeElement) d.asElement()).getQualifiedName().contentEquals(OUT))) {
+                        throw new Unread("step(...) runs " + m.getSimpleName() + ", whose third parameter is " + out
+                                + ": a ledger's step takes atchung's " + OUT);
+                    }
+                    return Flow.Step.ledger(stepName(m), Type.of(state.getQualifiedName().toString()), in)
                             .calling(call(m)).at(at);
                 }
                 case "tell" -> {
@@ -370,6 +396,24 @@ final class FlowReader {
                             gives.toArray(Type[]::new)).at(at);
                 }
             }
+        }
+
+        /**
+         * A ledger's step the flow already runs, run again (F6): a chain's step taken by two outcomes is one step of the
+         * ledger in two links, as a close's {@code stop} takes a cancel and a failed save. Each is declared apart,
+         * typed by what it takes there, so the second is named {@code stop#2}.
+         */
+        private Flow.Step again(List<List<Flow.Step>> links, Flow.Step s) {
+            int seen = 0;
+            for (List<Flow.Step> link : links) {
+                for (Flow.Step t : link) {
+                    if (t.place() == Flow.Place.LEDGER && t.call().equals(s.call())) {
+                        seen++;
+                    }
+                }
+            }
+            return seen == 0 ? s : Flow.Step.ledger(s.name() + "#" + (seen + 1), s.on(), s.takes()).calling(s.call())
+                    .at(s.where());
         }
 
         /** The wait the last link is, refused when it is a step's. */

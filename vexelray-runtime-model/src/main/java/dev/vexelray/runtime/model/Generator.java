@@ -667,7 +667,9 @@ public final class Generator {
         StringBuilder args = new StringBuilder();
         String sep = "";
         for (Plan.Arg a : s.args()) {
-            args.append(sep).append(expression(a, p, daemon));
+            // A ledger's builder is made, and the flows' steps declared on it, before its owner is built (F6).
+            args.append(sep).append(a instanceof Plan.Arg.Ledger l ? flows.ledger(p, l.state(), indent, src)
+                    : expression(a, p, daemon));
             sep = ", ";
         }
         if (p instanceof Part.Provider provider) {
@@ -983,6 +985,8 @@ public final class Generator {
     private String expression(Plan.Arg a, Part p, String daemon) {
         return switch (a) {
             case Plan.Arg.Binds b -> handle(fields.get(p), b.state());
+            case Plan.Arg.Ledger l -> throw new IllegalStateException("a ledger's builder is made where its owner"
+                    + " is built");
             case Plan.Arg.FromHost h -> h.root().expression();
             case Plan.Arg.FromSetting s -> setting(s.setting(), s.type());
             case Plan.Arg.OwnInbox inbox -> {

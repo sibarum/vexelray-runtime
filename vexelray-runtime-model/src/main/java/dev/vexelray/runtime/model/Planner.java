@@ -148,6 +148,16 @@ final class Planner {
             }
             return new Plan.Arg.PeerSends(model.channel(down), ends);
         }
+        Type ledger = parameter.ledger();
+        if (ledger != null && n.part instanceof Part.Component c && !c.view()) {
+            return new Plan.Arg.Ledger(ledger);
+        }
+        if (ledger != null) {
+            failed = true;
+            error(parameter.where(), n.part.name() + " takes " + parameter.name() + ", a ledger's builder, which"
+                    + " only a @Component that takes its Inbox owns (flows plan F6): the ledger runs on that inbox");
+            return null;
+        }
         Type bound = parameter.binds();
         if (bound != null) {
             return new Plan.Arg.Binds(bound, parameter.owns());

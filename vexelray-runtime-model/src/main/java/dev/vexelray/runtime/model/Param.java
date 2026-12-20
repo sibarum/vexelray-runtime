@@ -61,6 +61,17 @@ public record Param(String name, Type type, Setting setting, boolean local, Wher
     }
 
     /**
+     * The state of the ledger a {@code Ledger.Builder<S>} is of (flows plan F6), {@link Type#UNKNOWN} for a raw one, or
+     * {@code null} when it is no ledger's builder.
+     */
+    public Type ledger() {
+        if (!type.name().equals(Environment.LEDGER_BUILDER)) {
+            return null;
+        }
+        return type.args().size() == 1 && type.args().get(0).declared() ? type.args().get(0) : Type.UNKNOWN;
+    }
+
+    /**
      * The state an {@code Owned<T>}, a {@code Live<T>} or a {@code Timed<T>} binds, {@link Type#UNKNOWN} for a raw one, or {@code null} when
      * it is neither (bindings plan §2.2, §2.3).
      */
