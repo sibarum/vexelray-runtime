@@ -260,11 +260,12 @@ public final class Daemons implements AutoCloseable {
     }
 
     /**
-     * A sender on {@code topic} for {@code daemon}: what it sends arrives from outside, as a source's does, each send a
-     * cause of its own naming the daemon (section 14).
+     * A sender on {@code topic} for {@code daemon}: what it sends on its own arrives from outside, as a source's does, each
+     * such send a cause of its own naming the daemon (section 14); what it sends while handling a message, or as its
+     * bindings publish what a message changed, carries that message's cause (flows-first P2), so a run reaches through it.
      */
     public <T> Sender<T> sender(Daemon daemon, Topic<T> topic) {
-        return Sender.outside(bus, topic, daemon.cause);
+        return Sender.daemon(bus, topic, daemon.cause);
     }
 
     /**

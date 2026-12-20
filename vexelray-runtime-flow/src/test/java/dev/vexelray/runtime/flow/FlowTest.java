@@ -23,6 +23,7 @@ import sibarum.atchung.Step;
 import sibarum.atchung.Tick;
 import sibarum.atchung.TimedOut;
 import sibarum.atchung.Topic;
+import sibarum.probe.Cause;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -97,6 +98,8 @@ class FlowTest {
         final Executor jobs = waiting::add;
         final List<Object> ended = new ArrayList<>();
         final List<String> wrote = new ArrayList<>();
+        /** The cause each job and each commit of the document worked in, in order. */
+        final List<Long> causes = new ArrayList<>();
 
         Flow flow;
 
@@ -118,6 +121,7 @@ class FlowTest {
 
         Written write(Valid v) {
             wrote.add(v.text());
+            causes.add(Cause.current());
             return new Written(v.text());
         }
 
@@ -304,6 +308,54 @@ class FlowTest {
         assertEquals(List.of("a", "b"), r.wrote);
         assertEquals(List.of(new Saved("a"), new Saved("b")), r.ended);
         assertEquals(0, r.flow.open());
+    }
+
+    // ------------------------------------------------------------------------------- a run is a cause (flows-first P2)
+
+    private static final Cause.Source CLICKS = Cause.source("flow test clicks", Cause.Kind.INPUT);
+
+    /** A press, as a click would make it: inside a cause of its own, which is returned. */
+    private static long click(Rig r, String text) {
+        long click = CLICKS.next();
+        Cause.within(click, () -> r.bus.publish(Pressed.TOPIC, new Pressed(text)));
+        r.settle();
+        return click;
+    }
+
+    @Test
+    void aRunIsACauseOfItsOwnAndItsJobAndItsCommitsWorkInIt() {
+        Rig r = new Rig();
+        r.build(r.save().retrigger(Retrigger.IGNORE));
+        r.doc.state().onCommit(v -> r.causes.add(Cause.current()));
+        List<Long> ended = new ArrayList<>();
+        r.bus.subscribe(r.flow.ended(), e -> ended.add(Cause.current()));
+
+        long click = click(r, "a");
+        r.work();
+
+        assertEquals(3, r.causes.size(), "the begin commit, the job, the saved commit: " + r.causes);
+        long run = r.causes.get(0);
+        assertEquals(Cause.Kind.RUN, Cause.kindOf(run));
+        assertTrue(run != click, "the run is a cause of its own, not the click's");
+        assertEquals(List.of(run, run, run), r.causes, "the job and both commits are the run's, though the second"
+                + " step was delivered in the click and the last in the job's reply");
+        assertEquals(List.of(run), ended, "and its end is said in it");
+    }
+
+    @Test
+    void eachQueuedRunIsACauseOfItsOwn() {
+        Rig r = new Rig();
+        r.build(r.save().queue(1));
+
+        click(r, "a");
+        click(r, "b");
+        r.work();
+        r.work();
+
+        assertEquals(2, r.causes.size(), r.causes.toString());
+        assertTrue(!r.causes.get(0).equals(r.causes.get(1)), "b's run is not a's, though a's end began it: "
+                + r.causes);
+        assertEquals(Cause.sourceOf(r.causes.get(0)), Cause.sourceOf(r.causes.get(1)), "both the flow's");
     }
 
     @Test

@@ -52,7 +52,7 @@ generated wirings matched before and after, and the framework's binaries build n
   a flow. F3, a profile's view place and address triggers through the SPI, is built (2026-12-20); the calculator's
   explorer tools are flows. F4, the timeline place and `play`, is built (2026-12-20) on bindings B3; the calculator's
   Reset glides home. Waits (`any`, `all`, `none`) and runs keyed by address, flows-first P1, are built the same day
-  (flows plan §7.6). Not built: F5.
+  (flows plan §7.6), and so is a run as a cause, carried through bindings and daemons (§7.7). Not built: F5.
 
 ## Open questions
 

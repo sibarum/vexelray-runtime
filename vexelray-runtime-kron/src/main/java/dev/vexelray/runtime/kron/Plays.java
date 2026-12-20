@@ -9,6 +9,7 @@ import sibarum.atchung.Topic;
 import sibarum.kronometer.Time;
 import sibarum.kronometer.anim.Motion;
 import sibarum.kronometer.atchung.KronBridge;
+import sibarum.probe.Cause;
 
 /**
  * A flow's played step, on a timeline (flows plan F4): where {@code Flow.play(T.class, Type::m)} runs. The coordinator
@@ -48,10 +49,13 @@ public final class Plays {
         timeline.hear(asked, a -> {
             Motion m = Objects.requireNonNull(motion.apply(a), () -> "a played step of flow '" + flow
                     + "' gave no motion, and its run waits for one to settle");
-            Time.spork(flow + "#" + a.run(), () -> {
+            // The ask was delivered in the run's cause (flows-first P2), and a shred is a thread of its own that
+            // begins in none: the motion's frames and its answer are the run's, so it plays in that cause.
+            long cause = Cause.current();
+            Time.spork(flow + "#" + a.run(), () -> Cause.within(cause, () -> {
                 m.play();
                 Flow.answer(timeline.bus(), flow, a, a.request());
-            });
+            }));
         }, capacity, Backpressure.FAIL);
     }
 }

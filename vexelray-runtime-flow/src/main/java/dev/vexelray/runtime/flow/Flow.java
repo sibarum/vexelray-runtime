@@ -22,6 +22,7 @@ import sibarum.atchung.Out;
 import sibarum.atchung.Step;
 import sibarum.atchung.TimedOut;
 import sibarum.atchung.Topic;
+import sibarum.probe.Cause;
 
 /**
  * An interaction written in one place: a trigger, then steps in order, each run where what it touches lives
@@ -71,6 +72,13 @@ import sibarum.atchung.Topic;
  * the trigger's key, and only the run started for that key takes it. A run started in the same delivery opens its wait
  * two rounds later, and a wait hears only what arrives after it is entered, so a restart's cancel never reaches the
  * run it makes room for.
+ *
+ * <p><b>A run is a cause</b> (flows-first P2): the outer chain's runs are atchung causes of their own
+ * ({@code Chain.Builder.runsAreCauses}), one source per flow, {@code "chain <name>"}. Every step works in its run's
+ * cause, whatever delivered it (the trigger, a job's reply, a press a wait took), so the job it asks, the state it
+ * commits and the bindings and views that state reaches all carry the run. The probe's {@code begins} row, written in
+ * the trigger's cause, names the run's, and so does a {@code heard} row for each message from outside a wait takes. A
+ * queued trigger's run begins in the cause the trigger was heard in.
  */
 @Stability(Stability.Level.EXPERIMENTAL)
 public final class Flow {
@@ -251,7 +259,23 @@ public final class Flow {
      * The coordinator's state, immutable: the runs open in all and for each key, the triggers queued, the runs held for
      * an answer, the key each open run was started for, and how many triggers were dropped.
      */
-    record Book(int open, Map<Object, Integer> openBy, List<Object> queued, Map<Long, Chain.Resume> held,
+    /**
+     * A trigger queued behind an open run, with the cause it was heard in, which its run begins under. Equal by the
+     * trigger alone: a cause is this process's count, so a replay that compares states would see every one differ.
+     */
+    record Queued(Object trigger, long cause) {
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Queued q && Objects.equals(trigger, q.trigger);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hashCode(trigger);
+        }
+    }
+
+    record Book(int open,Map<Object, Integer> openBy, List<Queued> queued, Map<Long, Chain.Resume> held,
                 Map<Long, Object> keyOf, int dropped) {
         static final Book EMPTY = new Book(0, Map.of(), List.of(), Map.of(), Map.of(), 0);
 
@@ -287,13 +311,13 @@ public final class Flow {
         }
 
         Book enqueue(Object trigger) {
-            List<Object> q = new ArrayList<>(queued);
-            q.add(trigger);
+            List<Queued> q = new ArrayList<>(queued);
+            q.add(new Queued(trigger, Cause.current()));   // the cause it was heard in, which its run begins under
             return new Book(open, openBy, List.copyOf(q), held, keyOf, dropped);
         }
 
         Book dequeue(int at) {
-            List<Object> q = new ArrayList<>(queued);
+            List<Queued> q = new ArrayList<>(queued);
             q.remove(at);
             return new Book(open, openBy, List.copyOf(q), held, keyOf, dropped);
         }
@@ -351,8 +375,8 @@ public final class Flow {
                 }
                 case QUEUE -> {
                     int waiting = 0;
-                    for (Object queued : book.queued) {
-                        if (keys.apply(queued).equals(key)) {
+                    for (Queued queued : book.queued) {
+                        if (keys.apply(queued.trigger()).equals(key)) {
                             waiting++;
                         }
                     }
@@ -373,9 +397,16 @@ public final class Flow {
         Object key = book.keyOf.getOrDefault(run, ONE_KEY);
         Book b = book.closed(run, key);
         for (int i = 0; i < b.queued.size(); i++) {
-            Object next = b.queued.get(i);
-            if (keys.apply(next).equals(key)) {
-                out.send(outer.topic(), outer.with(next));
+            Queued next = b.queued.get(i);
+            if (keys.apply(next.trigger()).equals(key)) {
+                // Begun in the cause the trigger was heard in, not this run's: the next run is the click's, and its
+                // begins row says so.
+                long previous = Cause.enter(next.cause());
+                try {
+                    out.send(outer.topic(), outer.with(next.trigger()));
+                } finally {
+                    Cause.exit(previous);
+                }
                 b = b.dequeue(i).opened(key);
                 break;
             }
@@ -716,6 +747,7 @@ public final class Flow {
                 outer.forever();   // each of the inner run's own waits is bounded, so it ends
             }
             outer.then(Object.class, ledger, finished);
+            outer.runsAreCauses();   // a run is a cause (flows-first P2): every step, and what it makes others do, carries it
             if (takesCancel) {
                 link(outer, false, Cancelled.class, ledgerOf(onCancel, ledger), placed.get(placed.size() - 1));
             }

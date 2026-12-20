@@ -5,6 +5,7 @@ import dev.vexelray.runtime.api.Live;
 import dev.vexelray.runtime.api.Owned;
 import org.junit.jupiter.api.Test;
 import sibarum.atchung.Topic;
+import sibarum.probe.Cause;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -190,6 +191,68 @@ final class BindingsTest {
         assertEquals(2, twices.get());
         assertEquals(List.of("a=3 sum=7 twice=14"), hooks);
         assertEquals(List.of(new Twice(14)), published);
+    }
+
+    // ---- the cause (flows-first P2: a mutation's bindings carry its cause, a flow run's included) ---------------
+
+    private static final Cause.Source WRITERS = Cause.source("bindings test writers", Cause.Kind.INPUT);
+
+    /** Each value published on {@code topic}, as the cause it was published in, heard inline. */
+    private static <T> List<Long> causesOf(Host host, Topic<T> topic, CountDownLatch each) {
+        List<Long> causes = Collections.synchronizedList(new ArrayList<>());
+        host.bus().subscribe(topic, m -> {
+            causes.add(Cause.current());
+            each.countDown();
+        });
+        return causes;
+    }
+
+    @Test
+    void anOwnedValueIsPublishedInTheCauseOfTheWriteThatChangedIt() throws Exception {
+        long typing = WRITERS.next();
+        CountDownLatch published = new CountDownLatch(1);
+        List<Long> causes;
+        try (Host host = host()) {
+            causes = causesOf(host, Doc.TOPIC, published);
+            Daemons.Daemon editor = host.daemons().daemon("editor");
+            Owned<Doc> doc = Bindings.daemon(host, editor).owned(Doc.TOPIC, Doc.INITIAL);
+            host.daemons().mailbox(editor, "Editor#typed", Typed.TOPIC,
+                    (t, s) -> doc.update(d -> new Doc(d.text() + t.text())), Daemons.CAPACITY);
+            Cause.within(typing, () -> host.bus().publish(Typed.TOPIC, new Typed("a")));
+            host.start();
+            await(published);
+        }
+        assertEquals(List.of(typing), causes, "published at the flush, in the typing's cause, not the flush's");
+    }
+
+    @Test
+    void aDerivedValueIsPublishedInTheCauseOfItsInputWrittenLastAndAHookInItsValues() throws Exception {
+        long first = WRITERS.next();
+        long second = WRITERS.next();
+        CountDownLatch done = new CountDownLatch(1);
+        CountDownLatch twicePublished = new CountDownLatch(1);
+        List<Long> hooks = Collections.synchronizedList(new ArrayList<>());
+        List<Long> twices;
+        try (Host host = host()) {
+            twices = causesOf(host, Twice.TOPIC, twicePublished);
+            Daemons.Daemon view = host.daemons().daemon("view");
+            Bindings b = Bindings.daemon(host, view);
+            Live<A> a = b.live(A.TOPIC, A.INITIAL);
+            Live<B> bb = b.live(B.TOPIC, B.INITIAL);
+            Live<Sum> sum = b.derive(Sum.TOPIC, Sum.INITIAL, () -> new Sum(a.get().v() + bb.get().v()), a, bb);
+            b.derive(Twice.TOPIC, Twice.INITIAL, () -> new Twice(2 * sum.get().v()), sum);
+            b.onChanged(a, (A now) -> {
+                hooks.add(Cause.current());
+                done.countDown();
+            });
+            Cause.within(first, () -> host.bus().publish(A.TOPIC, new A(3)));
+            Cause.within(second, () -> host.bus().publish(B.TOPIC, new B(4)));
+            host.start();
+            await(done);
+            await(twicePublished);
+        }
+        assertEquals(List.of(second), twices, "Twice derives from Sum, whose input written last was B");
+        assertEquals(List.of(first), hooks, "a's hook runs in the cause that changed a");
     }
 
     @Test

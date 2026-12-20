@@ -6,6 +6,7 @@ import dev.vexelray.runtime.api.Stability;
 import sibarum.atchung.Sender;
 import sibarum.atchung.Subscriber;
 import sibarum.atchung.Topic;
+import sibarum.probe.Cause;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -80,6 +81,8 @@ public final class Bindings {
     private Local local;
     private boolean flushing;
     private boolean writtenWhileFlushing;
+    /** Counts writes, so a derivation knows which of its changed inputs was written last, and takes its cause. */
+    private long writes;
 
     /**
      * The bindings of the part named {@code part}: {@code wires} for its mailboxes and senders, {@code again} to ask its
@@ -289,10 +292,20 @@ public final class Bindings {
                 }
             }
             for (Node<?> n : nodes) {
-                n.publish();
+                long previous = Cause.enter(n.cause == Cause.NONE ? Cause.current() : n.cause);
+                try {
+                    n.publish();
+                } finally {
+                    Cause.exit(previous);
+                }
             }
             for (Node<?> n : changed) {
-                n.fire();
+                long previous = Cause.enter(n.cause == Cause.NONE ? Cause.current() : n.cause);
+                try {
+                    n.fire();
+                } finally {
+                    Cause.exit(previous);
+                }
             }
         } finally {
             changed.clear();
@@ -329,6 +342,19 @@ public final class Bindings {
         /** The value when the last flush ended, for change detection and a hook's {@code before}. */
         T seen;
         T before;
+        /**
+         * The cause of the write that last changed it: a delivery's, an owner's {@code set}, or, for a derivation, its
+         * input written last. Its publish and its hooks are done in it, so what a mutation's bindings set off carries
+         * the mutation's cause, a flow run's included (flows-first P2), rather than the flush's.
+         */
+        long cause = Cause.NONE;
+        /** When, by the bindings' count of writes, so a derivation can tell which input was written last. */
+        long at;
+
+        void wrote(long cause, long at) {
+            this.cause = cause;
+            this.at = at;
+        }
 
         Node(Topic<T> topic, T initial, Change change) {
             this.topic = topic;
@@ -378,8 +404,10 @@ public final class Bindings {
     }
 
     /** A {@link Live}: fed by its mailbox, taken at the flush. */
-    private static final class Input<T> extends Node<T> implements Subscriber<T> {
+    private final class Input<T> extends Node<T> implements Subscriber<T> {
         private T delivered;
+        private long deliveredCause;
+        private long deliveredAt;
 
         Input(Topic<T> topic, T initial, Change change) {
             super(topic, initial, change);
@@ -388,6 +416,8 @@ public final class Bindings {
         @Override
         public void on(T event) {
             delivered = Objects.requireNonNull(event, "event");
+            deliveredCause = Cause.current();   // the delivery's: the cause of the commit that published it
+            deliveredAt = ++writes;
         }
 
         @Override
@@ -395,6 +425,7 @@ public final class Bindings {
             if (delivered != null) {
                 value = delivered;
                 delivered = null;
+                wrote(deliveredCause, deliveredAt);
             }
             return changedSinceSeen();
         }
@@ -415,6 +446,7 @@ public final class Bindings {
         public void set(T value) {
             this.value = Objects.requireNonNull(value, () -> part + " wrote null to " + topic.name()
                     + ": a bound value is never null");
+            wrote(Cause.current(), ++writes);
             written();
         }
 
@@ -460,11 +492,17 @@ public final class Bindings {
 
         @Override
         boolean settle() {
+            Node<?> last = null;
             for (Node<?> in : inputs) {
-                if (in.changedThisFlush(changed)) {
-                    value = compute(topic, body);
-                    break;
+                if (in.changedThisFlush(changed) && (last == null || in.at > last.at)) {
+                    last = in;
                 }
+            }
+            if (last != null) {
+                value = compute(topic, body);
+                // Its cause is the one of the input written last: one number, as every row carries, so a value two
+                // causes changed in one batch is entered under the later one.
+                wrote(last.cause, last.at);
             }
             return changedSinceSeen();
         }

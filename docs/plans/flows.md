@@ -402,6 +402,49 @@ headless on a `HandClock`.
 
 ---
 
+### 7.7 What flows-first P2 found (2026-12-20)
+
+vexelray-framework's `docs/plans/flows-first.md` P2: **a run is a cause**, and the cause reaches through bindings, so
+the Inspector can gather one run's rows into one interaction (P4). Done when every row a step causes carries its run,
+asserted on a recorded run of the greeter. `RunCausesTest` records the greeter with the probe writing its correlation
+CSV and reads it back.
+
+- **The mechanism is atchung's, opt-in**: `Chain.Builder.runsAreCauses()`. Each run is a cause of a new kind, `r`,
+  one source per chain, and the ledger enters it around each of the run's steps and their commit. A flow's outer chain
+  turns it on. The inner chain is a child run, so it shares the outer run's cause. Steps, jobs, commits and what
+  those commits reach all carry it. Before this, a step worked in whatever delivered it: the click for the first
+  link, the job's reply for the next, a press for the link after a wait. One run was three causes, and a click that
+  started two flows was one cause for both.
+- **The links are rows**: `begins <run id> <cause>` in the trigger's cause, and `heard <run id> <cause>` in each
+  outside message a wait takes. So the Inspector can still answer "which click started this?". A queued trigger
+  keeps the cause it was heard in, and its run begins under that cause, not under the run whose end started it.
+- **Bindings lost the cause**, as §3 of the flows-first plan suspected. A flush runs at the end of a batch, outside
+  every delivery, so a derived or owned value was published in the flush's cause, usually none. Now each value
+  remembers the cause of the write that changed it. A delivery, an owner's `set`, or for a derivation the input
+  written last: it is published, and its `@Changed` hooks run, in that cause. A value two causes changed in one batch
+  goes under the later one, because a row carries one number.
+- **A daemon began a new cause for every send**, even one it made while handling a message. A run's cause would
+  stop at the first daemon. atchung gained `Sender.daemon`, which begins a cause only when the thread is in none,
+  and `Daemons.sender` uses it. A daemon's own reads still begin causes of their own, as input does.
+- **A played step's motion ran in no cause**: a kronometer shred is a virtual thread of its own, and it starts in
+  none. `Plays` now enters the ask's cause (the run's) around the motion and its answer.
+- **Two existing atchung probe bugs**, found reading the recording, both fixed. They change only rows:
+  - An ordered pump wrote its `deliver` row before entering the message's cause, so the row named the previous
+    message's cause.
+  - A tick counted a send nobody hears outside the cause it was sent in.
+- **Tested**:
+  - atchung: `RunCauseTest` (five: a run's steps on two ledgers, a commit's listener and a part's delivery all in
+    the run; one source per chain; the step after a wait; a child run; and no change without the switch), and
+    `OutsideSenderTest`'s daemon case.
+  - Runtime: `FlowTest` (two: a run's job and commits; queued runs), `BindingsTest` (two: an owned value; a
+    derivation and a hook), `PlaysTest` (each motion in its run), and `RunCausesTest` on the greeter.
+  - tactroller's suite, and this framework's tests.
+- **Not here.**
+  - A value derived at start, before anything changed it, is published in no cause, because nothing begins one
+    for the runtime's boot.
+  - The GUI's own path (a `tell` to a view, a widget write, the draw's causes) is carried by the same mailboxes, but
+    no recorded GUI run checks it yet. P4 will need one.
+
 ## 8. Open questions
 
 All ruled by the author, 2026-12-18.
