@@ -1,8 +1,8 @@
 # Flows: what happens, in order, written in one place
 
-*The design record. F0–F4 are built (§7.1–§7.5), and flows-first P1, P2 and P3 (§7.6, §7.7, §7.9); F5 is built for the views' requests (§7.8), and F6 is not.*
+*The design record. F0–F4 are built (§7.1–§7.5), and flows-first P1, P2 and P3 (§7.6, §7.7, §7.9); F5 is built for the views' requests (§7.8), and F6 for the editor's decisions (§7.10).*
 
-Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 built 2026-12-19 (§7.3); F3 and F4 built 2026-12-20 (§7.4, §7.5); waits and keyed runs built the same day for flows-first P1 (§7.6), and a run as a cause for P2 (§7.7); F5, the editor's views' requests, built the same day (§7.8); `during`/`until` for P3 the same day (§7.9).**
+Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 built 2026-12-19 (§7.3); F3 and F4 built 2026-12-20 (§7.4, §7.5); waits and keyed runs built the same day for flows-first P1 (§7.6), and a run as a cause for P2 (§7.7); F5, the editor's views' requests, built the same day (§7.8); `during`/`until` for P3 the same day (§7.9); F6, a ledger's state as an owner place and the editor's chains and own trips as flows, the same day (§7.10).**
 
 **The ask** (the author, 2026-12-18): a module outside `vexelray-gui`, used extensively by it but decoupled from it,
 for defining flows. *"To design a vexelray app, you define all the internal components, you have to be aware of the
@@ -582,6 +582,109 @@ Flow.on(Slider.Changed.class, "main.level")
   - `SplitPane.RESIZED` and the other states are the same shape as the slider's, and none is a flow yet.
   - Starting a drag on its press rather than its first change needs an edge the GUI does not publish. The slider's
     first `Changed` is its press, since a press moves the thumb, so nothing here needed one.
+
+---
+
+### 7.10 What F6 found (2026-12-20)
+
+F6 makes **a ledger's state an owner place**, so the text editor's decisions can be flows. The author ruled four
+things:
+
+- The wiring hands a component its ledger's builder.
+- A flow runs a ledger's step as written, `Flow.step(S.class, X::m)`.
+- The port covers the editor's chains, then its own round trips to its jobs, one area per commit.
+- Holding a run for the person, and waiting on all of N, stay in the steps.
+
+```java
+Flow.on(Close.class)
+    .then(Close.class, Flow.step(State.class, Editor::closeAsked))
+    .then(Unsaved.class, Flow.step(State.class, Editor::ask))
+    .then(Confirmed.class, Flow.step(State.class, Editor::saveThem))
+    .or(Declined.class, Flow.step(State.class, Editor::discard))
+    .or(Cancelled.class, Flow.step(State.class, Editor::stop))
+    .then(Ready.class, Flow.step(State.class, Editor::finish))
+    .or(Failed.class, Flow.step(State.class, Editor::stop))
+    .or(TimedOut.class, Flow.step(State.class, Editor::late))
+    .retrigger(Retrigger.MANY);
+```
+
+- **A component that takes a `Ledger.Builder<S>` owns the ledger of `S`.** The wiring:
+  - makes the builder from `S.INITIAL`, which `S` must declare;
+  - declares on it the steps of every flow on that ledger;
+  - hands it to the component.
+
+  The component declares its own steps and builds the ledger with its Inbox. The coordinator then runs each flow step
+  on the built ledger: `Flow.mutate(builder.built(), step)`, atchung's chain step on another ledger. So a step may
+  still `hold` its run for one of the owner's own steps to resume, as the editor's ask and save steps do.
+  atchung gained `Ledger.Builder.built()` for this.
+
+  The processor checks:
+  - a ledger step has exactly one owner;
+  - the owner is a logic component that takes its Inbox, never a view;
+  - the step's third parameter is atchung's `Out`.
+- **A ledger step gives anything.** What it gives is what it passes to `out.result(...)`, which no front end reads.
+  So the next link may take any type, and a link that takes nothing it gives is not caught. This also means a flow
+  with a ledger step cannot say `ends(...)`: the step's `Object` is not among what it ends with. The recall flow wanted
+  `ends(WindowOpened.class)` and was refused, and it does without. Giving a ledger step a declared outcome type,
+  as `decide` has from its return type, would close this. That is a candidate, not built.
+- **One step taken by two outcomes is declared twice.** In close tabs, `stop` takes both a `Cancelled` and a `Failed`.
+  atchung types a step by what it takes, so each use is its own step on the ledger, named `stop` and `stop#2`.
+- **Quitting stays the editor's chain.** The framework asks before a window closes, and it asks only the parts that
+  hear `CloseRequested`, each by its name. A flow is not a part, so a quit flow would have let the window close
+  without asking. Letting a flow answer the close gate is a candidate for vexelray-framework, not built.
+- **Two shapes of round trip.**
+  - **Asked for by one thing:** the flow starts on that and decides the request. This covers reveal, from the view's
+    `RevealAsked`, and recall, from the main window's `WindowOpened`.
+  - **Asked for by several of the editor's steps:** the flow starts on the request itself, works the job, and gives
+    the answer to the editor's step. This covers open (`Read`), find (`Find`) and create (`Create`). A file is read
+    for a click, a command-line argument and each file the session brings back, one at a time. Starting on the request
+    keeps all of those in the steps that already decide them, and gives the answer one destination.
+- **Retrigger.** Each read, find and create is its own run (`MANY`), as before. A second reveal while the first
+  looks cuts it (`RESTART`), since only the newest is wanted. Recall is `MANY` so that the About window opening
+  cannot cut the main window's run. That opening is a run of its own: its decision gives the `WindowOpened` back,
+  and the run ends because no link takes it.
+- **The editor's tests mirror the flows.** EditorTest is in `-core` and cannot reach the wiring `-gui` generates. So
+  it builds the two chain flows link for link on its own tick, the same shape as `Closings`; a change to one must be
+  made in the other. For reveal and recall it works its own job, run after the tick that asked it, as the job lane
+  would.
+
+  For open, find and create it hands each answer topic straight to the step. Its tests tell 31 answers, many with no
+  request before them: a folder shown for the test, a file found by name. Making each of those asked first would
+  rewrite the tests without testing more of the editor. The generated round trips are tested in ViewTest and in the
+  live runs below.
+- **Not ported.**
+  - The editor's three remaining jobs answer the view as well as the editor: `MakeScratch`, `MoveScratch` and
+    `WriteFile`.
+  - `Scan` and `ReposFound` stream while Welcome is up.
+  - `Remember`, `Dropping` and `StartRun` are sent with no answer.
+  - The editor's 24 other steps are single reactions, each one message and one decision, and stay ledger steps, as
+    ruled.
+  - Waiting for an answer to a run's own question (`holdForPerson`, `answered`) and waiting on all of N saves
+    (`written`) are gaps in the flow language.
+- **The counts**, of `Editor` and the generated `TextEditorAppWiring`, before F6 and after:
+
+  | | Before | After |
+  |---|---|---|
+  | `Editor`'s own ledger steps | 36 | 24 |
+  | `Editor`'s chains | 3 (close tabs, quit, run) | 1 (quit) |
+  | `Editor`'s `@Hears` / `@Publishes` | 27 / 32 | 18 / 30 |
+  | `Editor.java` lines | 1365 | 1327 |
+  | Flows in the editor | 17 | 24 (`Closings` 2, `EditorTrips` 5) |
+  | Flow steps on the editor's ledger | 0 | 17 |
+
+  `Editor` no longer hears any of its jobs' answers it ported. Each is heard by one flow, which hands it to one step.
+- **Tested**:
+  - atchung: `LedgerTest`, a builder handed on gives its holder the built ledger.
+  - The processor: `LedgerFlowsTest`, five cases. The written wiring, with the ledger, its steps and `stop#2`. No
+    owner. No `INITIAL`. A third parameter that is not `Out`. A builder with no Inbox.
+  - The runtime's full suite; the editor's 217 core and 87 GUI tests.
+  - Live runs under ottermate:
+    - a dirty tab closed with Ctrl+W asks, and "Don't save" closes it and leaves the file unchanged;
+    - reveal from the tab's menu reveals its row;
+    - a folder named on the command line comes back;
+    - a file clicked opens in a tab;
+    - a new name in the path bar makes the file, opens it and lists it.
+- **Not here.** The candidates above.
 
 ## 8. Open questions
 
