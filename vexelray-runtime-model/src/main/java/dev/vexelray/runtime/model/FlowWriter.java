@@ -35,6 +35,8 @@ final class FlowWriter {
     private final Model model;
     private final Plan plan;
     private final Environment env;
+    /** What answers a step played on the timeline (flows plan F4), in {@code vexelray-runtime-kron}. */
+    static final String PLAYS = "dev.vexelray.runtime.kron.Plays";
     /** The class whose static {@code mailbox} gives a view its mailboxes, or empty when the profile drives none. */
     private final String drainer;
     /** Each step that is asked, by flow and step, to the static field holding its topic. */
@@ -66,13 +68,13 @@ final class FlowWriter {
                             + " part some modes leave out is not written yet: its run would wait on a step nobody"
                             + " answers"));
                 }
-                boolean view = s.place() == Flow.Place.PROFILE && s.profile().equals(Environment.VIEW) && s.on() != null
-                        && !drainer.isEmpty();
-                if (s.place() == Flow.Place.WAIT || s.place() == Flow.Place.PROFILE && !view) {
+                boolean view = told(s) && !drainer.isEmpty();
+                boolean played = played(s) && timeline() != null;
+                if (s.place() == Flow.Place.WAIT || s.place() == Flow.Place.PROFILE && !view && !played) {
                     report.accept(new Problem(true, s.where(), "Flow '" + f.name() + "'s step '" + s.name()
                             + "' is a " + (s.place() == Flow.Place.WAIT ? "wait" : "step on '" + s.profile() + "'")
-                            + ", which the wiring does not write yet: a step told on a view is (flows plan F3), the"
-                            + " timeline and waits are F4's"));
+                            + ", which the wiring does not write yet: a step told on a view is (flows plan F3), and"
+                            + " one played on the timeline (F4); waits are not"));
                 }
             }
         }
@@ -118,9 +120,14 @@ final class FlowWriter {
                 String mailbox = literal(p.type().name() + "#" + f.name() + "." + s.name());
                 if (s.place() == Flow.Place.PROFILE) {
                     String on = p.type().equals(s.on()) ? field : value.apply(s.on());
-                    out.add(drainer + ".mailbox(host, " + mailbox + ", " + topic + ", asked -> "
-                            + s.call().replace("::", ".") + "(" + on + ", (" + s.takes() + ") asked.request()), "
-                            + Generator.CAPACITY + ");");
+                    String build = "asked -> " + s.call().replace("::", ".") + "(" + on + ", (" + s.takes()
+                            + ") asked.request())";
+                    out.add(played(s)
+                            // Built and played on the timeline; the run goes on with the ask's request once it settles.
+                            ? PLAYS + ".play(" + timeline().expression() + ", " + literal(f.name()) + ", " + topic
+                                    + ", " + build + ", " + Generator.CAPACITY + ");"
+                            : drainer + ".mailbox(host, " + mailbox + ", " + topic + ", " + build + ", "
+                                    + Generator.CAPACITY + ");");
                     continue;
                 }
                 if (p instanceof Part.Job j) {
@@ -195,7 +202,7 @@ final class FlowWriter {
         if (s.place() == Flow.Place.PURE) {
             return FLOW + ".decide(" + s.call() + ")";
         }
-        if (s.place() == Flow.Place.PROFILE) {
+        if (told(s)) {
             return FLOW + ".tell(" + topics.get(key(f, s)) + ")";
         }
         return FLOW + ".ask(" + topics.get(key(f, s)) + ")";
@@ -259,6 +266,21 @@ final class FlowWriter {
             }
         }
         return java.util.Set.copyOf(env.modes());
+    }
+
+    /** A step told on a view: the GUI's widget tick runs it, and nothing waits (F3). */
+    private static boolean told(Flow.Step s) {
+        return s.place() == Flow.Place.PROFILE && s.profile().equals(Environment.VIEW) && s.on() != null;
+    }
+
+    /** A step played on the timeline: its motion runs there, and the run waits for it to settle (F4). */
+    private static boolean played(Flow.Step s) {
+        return s.place() == Flow.Place.PROFILE && s.profile().equals(Environment.TIMELINE_PLACE) && s.on() != null;
+    }
+
+    /** The profile's timeline root, or {@code null} when it has none. */
+    private Environment.Root timeline() {
+        return env.root(Type.of(Environment.TIMELINE));
     }
 
     private static boolean asked(Flow.Step s) {

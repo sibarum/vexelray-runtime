@@ -50,7 +50,9 @@ final class FlowReader {
     private static final String DURATION = "java.time.Duration";
     /** What the generated wiring builds each flow with. */
     private static final String COORDINATOR = "dev.vexelray.runtime.flow.Flow";
-    private static final Set<String> STEPS = Set.of("decide", "mutate", "check", "work", "tell");
+    /** What a played step gives: kronometer's motion, played in a shred on the timeline (flows plan F4). */
+    static final String MOTION = "sibarum.kronometer.anim.Motion";
+    private static final Set<String> STEPS = Set.of("decide", "mutate", "check", "work", "tell", "play");
 
     private final Reader reader;
     private final Elements elements;
@@ -224,13 +226,13 @@ final class FlowReader {
 
         /**
          * {@code Flow.decide(X::m)}, {@code mutate(S.class, X::m)}, {@code check(S.class, X::m)}, {@code work(J.class)}
-         * or {@code tell(T.class, X::m)}.
+         * {@code tell(T.class, X::m)} or {@code play(T.class, X::m)}.
          */
         private Flow.Step step(TypeElement takes, ExpressionTree expression) {
             Type in = Type.of(takes.getQualifiedName().toString());
             if (!(expression instanceof MethodInvocationTree call) || !STEPS.contains(called(call))
                     || !vocabulary(receiver(call), call, Reader.FLOW)) {
-                throw new Unread("a step is Flow.decide, mutate, check, work or tell, and it met " + expression);
+                throw new Unread("a step is Flow.decide, mutate, check, work, tell or play, and it met " + expression);
             }
             String kind = called(call);
             List<? extends ExpressionTree> args = call.getArguments();
@@ -266,6 +268,15 @@ final class FlowReader {
                     TypeElement on = classLiteral(args.get(0));
                     ExecutableElement m = reference(args.get(1), 2, kind);
                     return Flow.Step.tell(stepName(m), Type.of(on.getQualifiedName().toString()), in)
+                            .calling(call(m)).at(at);
+                }
+                case "play" -> {
+                    if (args.size() != 2) {
+                        throw new Unread("play(...) takes the class it is played on and a static method");
+                    }
+                    TypeElement on = classLiteral(args.get(0));
+                    ExecutableElement m = reference(args.get(1), 2, kind);
+                    return Flow.Step.play(stepName(m), Type.of(on.getQualifiedName().toString()), in)
                             .calling(call(m)).at(at);
                 }
                 default -> {   // work
@@ -320,6 +331,11 @@ final class FlowReader {
             if (told && m.getReturnType().getKind() != TypeKind.VOID) {
                 throw new Unread(ref + " gives " + m.getReturnType() + ": a told step gives nothing, since nothing"
                         + " waits for it (flows plan §3)");
+            }
+            if (kind.equals("play") && !(m.getReturnType() instanceof DeclaredType d
+                    && ((TypeElement) d.asElement()).getQualifiedName().contentEquals(MOTION))) {
+                throw new Unread(ref + " gives " + m.getReturnType() + ": a played step gives the motion the timeline"
+                        + " plays, a " + MOTION + " (flows plan F4)");
             }
             return m;
         }

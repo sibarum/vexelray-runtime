@@ -117,6 +117,11 @@
                 <version>${kronometer.version}</version>
             </dependency>
             <dependency>
+                <groupId>sibarum.kronometer</groupId>
+                <artifactId>kronometer-anim</artifactId>
+                <version>${kronometer.version}</version>
+            </dependency>
+            <dependency>
                 <groupId>dev.vexelray.runtime</groupId>
                 <artifactId>vexelray-runtime-automation</artifactId>
                 <version>${project.version}</version>

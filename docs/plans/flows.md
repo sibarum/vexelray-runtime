@@ -1,8 +1,8 @@
 # Flows: what happens, in order, written in one place
 
-*The design record. F0–F3 are built (§7.1–§7.4); the rest is not.*
+*The design record. F0–F4 are built (§7.1–§7.5); F5 is not.*
 
-Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 built 2026-12-19 (§7.3); F3 built 2026-12-20 (§7.4).**
+Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 built 2026-12-19 (§7.3); F3 and F4 built 2026-12-20 (§7.4, §7.5).**
 
 **The ask** (the author, 2026-12-18): a module outside `vexelray-gui`, used extensively by it but decoupled from it,
 for defining flows. *"To design a vexelray app, you define all the internal components, you have to be aware of the
@@ -178,7 +178,7 @@ B3 first.
 | **F1** | Flow nodes and checks on the wiring model | F0 | The §5 checks fail at the model with names |
 | **F2** | The processor reads `@Flows` and generates topics, senders, mailboxes, coordinator | F1 | The greeter gains a flow, on the JVM and natively, empty reachability config |
 | **F3** | The SPI's profile places; the GUI profile's `view` place and address triggers | F2 | The calculator's routing by address is gone, for its fixed addresses (§7.4) |
-| **F4** | The `timeline` place, `play`, `Motion` | F3, bindings B3 | A flow waits on a fade under `Kron.virtual()`, no sleeps |
+| **F4** | The `timeline` place, `play`, `Motion` | F3, bindings B3 | A flow waits on a fade under `Kron.virtual()`, no sleeps (built, §7.5) |
 | **F5** | The editor demo ported, one area at a time | F4 | Senders, mailboxes and records counted before and after |
 
 ### 7.1 What F0 found (2026-12-18)
@@ -311,6 +311,45 @@ What was built:
   zoom-in, back to -5.2 on reset, and to -6.6 on zoom-out.
 - **Not here.** A trigger by a predicate on run-time addresses (the explore buttons), state triggers (the chips),
   and the `timeline` place (F4).
+
+### 7.5 What F4 found (2026-12-20)
+
+F4 is the `timeline` place and `play`. Bindings B3 (`Timed<T>`, bindings plan §7.5) was built first, as the plan
+asked. The author ruled four choices when F4 started:
+
+- **A motion is kronometer's.** `sibarum.kronometer.anim.Motion` already was what §2 wanted. `play()` runs in a shred
+  on the timeline and returns when it has settled, and motions compose (`sequence`, `parallel`, `stagger`, `delay`), so
+  `Tween` and `Animator` motions work as they are. There is no `Motions` vocabulary of the runtime's own.
+- **`play(T.class, Type::m)`, as `tell`.** A static `(T, In) -> Motion`, on a view or a value one takes. It is built
+  and played on the timeline, which the GUI ticks on its main thread, so a motion may touch the view it was built
+  from. The run waits for it to settle, and the next link takes the step's input unchanged: a motion takes time and
+  gives nothing.
+- **Kronometer hears every ask.** `KronBridge.hear(topic, handler, capacity, backpressure)` is new in
+  kronometer-atchung. Each event goes to the handler at the drain, in order, and none is coalesced: a cell keeps only
+  the newest value, and a request must each be answered.
+- **Proved in tests and in the calculator**, below.
+
+What was built:
+
+- **A played step is an asked step.** The coordinator asks it (`Flow.ask`) as it would an owner. `-flow` gained nothing
+  and still names no kronometer (FQ8). The answerer is `-kron`'s `Plays.play`. It hears the ask on the timeline, builds
+  the motion there, plays it in a shred of its own, and answers with the ask's request once `play()` returns. A
+  motion that throws never settles, so its run ends at its bound.
+- **The place comes with the timeline.** The SPI gives a profile the `timeline` place whenever it hands out a
+  `KronBridge` root (B3), next to the `view` place a profile that drives views has. The model checks a played step as a
+  told one: it must be on a view or a value one takes. The processor requires the method to give a `Motion`.
+- **The calculator's Reset glides.** `ExplorerTools.resetting` plays `reset`, a 240 ms `Tween`, eased out, from the
+  view on show to the plot's home. Each frame draws without sampling (`PlotExplorer.glide`), and the landing samples
+  (`land`). It is `IGNORE`: a press while it glides is the same request.
+- **Tested** by `PlaysTest` (`-kron`, the done-when: a real coordinator on a tick, a 40 ms `Tween` under
+  `Kron.virtual()`, no sleeps; the run is held at 45 ms and ended at 60 ms, with the fade at 0.25, 0.5, 0.75, 1.0; two
+  `MANY` runs fade side by side, each in its own shred), `KronBridge`'s own test of `hear`, `PlayFlowsTest`
+  (processor, on the kiosk profile) and the calculator run by `ottermate`. There, two presses of zoom-in moved the
+  pointer's reading at a fixed pixel to x = -3.3, and Reset brought it back to -5.2, a landing reached only at the
+  motion's end. Each `ottermate` command took about 0.6 s, longer than the glide, so no frame of it in between was
+  read live; `PlaysTest` is what pins those down.
+- **Not here.** Waits in the builder (`any`, `all`, `none`), and a motion keyed so that a second one on the same
+  target stops the first (`Animator.play(key, motion)` does that; a step names no key yet).
 
 ---
 

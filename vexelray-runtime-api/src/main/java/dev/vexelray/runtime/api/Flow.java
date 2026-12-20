@@ -22,7 +22,9 @@ import java.util.function.Function;
  *   <li>{@link #work}: a {@link Job}, run on its lane with what came before as its request; the next link takes its
  *       reply.</li>
  *   <li>{@link #tell}: a static method of a value the profile's view takes and what came before, run where the profile
- *       drives views, the run ending there.</li>
+ *       drives views, the run ending there;</li>
+ *   <li>{@link #play}: a static method of the same, giving a kronometer {@code Motion}, played on the profile's
+ *       timeline; the next link takes what came before, once the motion has settled.</li>
  * </ul>
  *
  * <p>Every flow says what a second trigger does to a run still open ({@link #retrigger} or {@link #queue}): there is
@@ -113,6 +115,16 @@ public final class Flow {
         return Step.read();
     }
 
+    /**
+     * A step played on the profile's timeline (flows plan F4): a static method of an {@code on} and what came before,
+     * giving the {@code sibarum.kronometer.anim.Motion} to play. It is built and played on the timeline (the GUI's is
+     * ticked on its main thread, so it may touch the view). {@code on} is a {@link View}, or a value one takes, as for
+     * {@link #tell}. The run waits for the motion to settle, and the next link takes what came before, unchanged.
+     */
+    public static <T, X> Step<X> play(Class<T> on, BiFunction<T, ? super X, ?> motion) {
+        return Step.read();
+    }
+
     /** The {@link Job} {@code job}, run on what came before; the next link takes its reply. */
     public static Step<Object> work(Class<?> job) {
         return Step.read();
@@ -120,7 +132,7 @@ public final class Flow {
 
     /**
      * A step of a flow, taking an {@code X}: made by {@link #decide}, {@link #mutate}, {@link #check}, {@link #work}
-     * or {@link #tell}.
+     * {@link #tell} or {@link #play}.
      */
     public static final class Step<X> {
 

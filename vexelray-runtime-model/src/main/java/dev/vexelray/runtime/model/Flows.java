@@ -138,10 +138,13 @@ final class Flows {
                             + simple(s.gives()) + ". A step there is told and never answers, so nothing waits on"
                             + " it (flows plan §3): let it give nothing, and decide on the coordinator instead");
                 }
-                if (s.on() != null && s.profile().equals(Environment.VIEW) && !viewed(s.on())) {
-                    error(s.where(), step + " is told on " + s.on().simple() + ", which is no view, nor a value one"
-                            + " takes that this runtime builds. A step on the view runs on a @View, or on a provided"
-                            + " value one takes, so it is built where views are drained");
+                if (s.on() != null && !viewed(s.on())) {
+                    boolean played = s.profile().equals(Environment.TIMELINE_PLACE);
+                    error(s.where(), step + " is " + (played ? "played" : "told") + " on " + s.on().simple()
+                            + ", which is no view, nor a value one takes that this runtime builds. A step on the "
+                            + (played ? "timeline" : "view") + " runs on a @View, or on a provided value one takes, so"
+                            + " it is built where views are" + (played ? ", and played on the timeline that draws them"
+                            : " drained"));
                 }
                 if (f.daemon()) {
                     error(s.where(), step + " runs on the profile's place '" + s.profile() + "', and the flow's"

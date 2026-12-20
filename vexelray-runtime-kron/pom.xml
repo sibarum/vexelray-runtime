@@ -14,7 +14,8 @@
 
     <description>
         Bound state on a timeline (bindings plan §5, B3): Timed&lt;T&gt;, a bound state handed to a view as a kronometer
-        Cell. JDK, -api, atchung and kronometer-atchung; only a profile with a timeline (the GUI's, BQ10) hands one out.
+        Cell. And a flow's played step (flows plan F4): a kronometer Motion played on the timeline, the run going on when it
+        settles. JDK, -api, -flow, atchung and kronometer; only a profile with a timeline (the GUI's, BQ10) has one.
     </description>
 
     <dependencies>
@@ -29,6 +30,15 @@
         <dependency>
             <groupId>sibarum.kronometer</groupId>
             <artifactId>kronometer-atchung</artifactId>
+        </dependency>
+        <!-- A flow's played step (flows plan F4): the Motion it plays, and the step it answers. -->
+        <dependency>
+            <groupId>sibarum.kronometer</groupId>
+            <artifactId>kronometer-anim</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-flow</artifactId>
         </dependency>
     </dependencies>
 </project>

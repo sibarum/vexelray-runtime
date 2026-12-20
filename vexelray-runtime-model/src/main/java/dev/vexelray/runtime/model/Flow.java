@@ -202,6 +202,15 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
                     Where.named(name));
         }
 
+        /**
+         * A step played on {@code on} on the profile's timeline ({@link Environment#TIMELINE_PLACE}, flows plan F4):
+         * it gives what it takes, once its motion has settled.
+         */
+        public static Step play(String name, Type on, Type takes) {
+            return new Step(name, Place.PROFILE, takes, on, Environment.TIMELINE_PLACE, List.of(takes), null, null,
+                    false, Where.named(name));
+        }
+
         /** A step on the profile's place {@code profile}. */
         public static Step at(String profile, String name, Type takes, Type... gives) {
             return new Step(name, Place.PROFILE, takes, null, profile, List.of(gives), null, null, false,

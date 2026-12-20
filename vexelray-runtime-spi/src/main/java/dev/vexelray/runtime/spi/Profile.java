@@ -174,9 +174,17 @@ public interface Profile {
         for (Stage s : stages()) {
             stages.add(new Environment.Stage(s.name(), s.payload(), s.each()));
         }
+        // A profile that drives views has the view place, told (F3); one that hands out a timeline has the timeline
+        // place, which answers when a motion settles (F4).
+        List<Environment.Place> places = new ArrayList<>();
+        if (views().drives()) {
+            places.add(new Environment.Place(Environment.VIEW, true));
+        }
+        if (roots.stream().anyMatch(r -> r.type().equals(Environment.TIMELINE))) {
+            places.add(new Environment.Place(Environment.TIMELINE_PLACE, false));
+        }
         return new Environment(phases(), modes(), roots, handBacks, refused(), mainThreadForApplication(),
                 views().drives() ? views().floorPhase() : "", stages, views().ownPackages(),
-                views().drives() && views().drainsOnMain(),
-                views().drives() ? List.of(new Environment.Place(Environment.VIEW, true)) : List.of(), addressed());
+                views().drives() && views().drainsOnMain(), places, addressed());
     }
 }

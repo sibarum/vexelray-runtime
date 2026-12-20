@@ -39,6 +39,11 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
      * {@code tell} step runs there (flows plan F3).
      */
     public static final String VIEW = "view";
+    /**
+     * The place a profile with a timeline has ({@link #TIMELINE}): a played step's motion runs there, and the run
+     * goes on when it settles (flows plan F4).
+     */
+    public static final String TIMELINE_PLACE = "timeline";
 
     /** An environment whose payloads name no address. */
     public Environment(List<String> phases, List<String> modes, List<Root> roots, List<HandBack> handBacks,
