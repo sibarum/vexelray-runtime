@@ -3,6 +3,7 @@ package dev.vexelray.runtime.acceptance;
 import dev.vexelray.runtime.api.Changed;
 import dev.vexelray.runtime.api.Daemon;
 import dev.vexelray.runtime.api.Derive;
+import dev.vexelray.runtime.api.Live;
 import dev.vexelray.runtime.api.Local;
 import dev.vexelray.runtime.api.Started;
 import dev.vexelray.runtime.api.Stopping;
@@ -11,7 +12,8 @@ import sibarum.atchung.Sender;
 
 /**
  * A daemon: asks the shouter when it starts, and prints what comes back. At the end of the binding chain, it derives
- * its {@link Progress} from the meter's {@link Level} and prints each one its {@code @Changed} hook is handed.
+ * its {@link Progress} from the meter's {@link Level} and prints each one its {@code @Changed} hook is handed. It
+ * reads the {@link Echo} flow's {@link Echoes} and prints each count.
  */
 @Daemon
 public final class Printer {
@@ -19,7 +21,7 @@ public final class Printer {
     private final Greeting greeting;
     private final Sender<Shout> shout;
 
-    public Printer(@Local Shelf shelf, @Local Greeting greeting, Sender<Shout> shout) {
+    public Printer(@Local Shelf shelf, @Local Greeting greeting, Sender<Shout> shout, Live<Echoes> echoes) {
         this.shelf = shelf;
         this.greeting = greeting;
         this.shout = shout;
@@ -50,6 +52,11 @@ public final class Printer {
     @Changed
     void show(Progress now) {
         System.out.println("progress " + now.text() + " on " + Thread.currentThread().getName());
+    }
+
+    @Changed
+    void echoed(Echoes now) {
+        System.out.println("echoed " + now.n() + " " + now.last());
     }
 
     @Stopping

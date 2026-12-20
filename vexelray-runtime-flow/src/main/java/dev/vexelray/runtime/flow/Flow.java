@@ -120,8 +120,46 @@ public final class Flow {
         return new Work<>(Objects.requireNonNull(job, "job"));
     }
 
-    /** Where a flow's step runs, by what it touches: made by {@link #decide}, {@link #mutate} or {@link #work}. */
-    public sealed interface Place<E> permits Decide, Mutate, Work {
+    /**
+     * A step that runs somewhere else and answers (flows plan F2): the run is held and an {@link Asked} carrying its id
+     * is published on {@code asked}, and whoever hears that topic answers with {@link #answer}. That is how a generated
+     * wiring places a step on a state's owner or on a job: it subscribes the owner or the job to {@code asked}, which
+     * is {@link #asked(String, String) the step's own}. Bounded as any held run is, and a late answer is dropped.
+     */
+    public static <E> Place<E> ask(Topic<Asked> asked) {
+        return new Ask<>(Objects.requireNonNull(asked, "asked"));
+    }
+
+    /** The topic a flow's step named {@code step} is asked on: {@code flow.<flow>.<step>}, private to the flow. */
+    public static Topic<Asked> asked(String flow, String step) {
+        return Topic.of("flow." + flow + "." + step, Asked.class);
+    }
+
+    /** The topic a flow's coordinator hears its answers on: {@code flow.<flow>.answered}. */
+    public static Topic<Answered> answered(String flow) {
+        return Topic.of("flow." + flow + ".answered", Answered.class);
+    }
+
+    /**
+     * Answer {@code asked}, a step of the flow named {@code flow}, with {@code reply}: its run goes on with
+     * it. From any thread.
+     *
+     * @throws IllegalStateException if {@code reply} is null: the run waits for an answer, and a failure the step
+     *                               expects belongs in it
+     */
+    public static void answer(Atchung bus, String flow, Asked asked, Object reply) {
+        if (reply == null) {
+            throw new IllegalStateException("a step of flow '" + flow + "' answered null, and its run waits for an"
+                    + " answer: a failure the step expects belongs in it");
+        }
+        bus.publish(answered(flow), new Answered(asked.run(), reply));
+    }
+
+    /** Where a flow's step runs, by what it touches: {@link #decide}, {@link #mutate}, {@link #work} or {@link #ask}. */
+    public sealed interface Place<E> permits Decide, Mutate, Work, Ask {
+    }
+
+    record Ask<E>(Topic<Asked> topic) implements Place<E> {
     }
 
     record Decide<E>(Function<? super E, ?> fn) implements Place<E> {
@@ -221,12 +259,23 @@ public final class Flow {
     record Cancel() {
     }
 
-    /** A job's request, with the run that asked: what the job lane runs. */
-    record Asked(long run, Object request) {
+    /**
+     * A step's request, with the run that asked: what a job or an owner runs. Its hash leaves the run out: a run's
+     * number is the bus's, so a replay numbers it otherwise, and the replay maps runs by the sends that carry them.
+     */
+    public record Asked(long run, Object request) {
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hashCode(request);
+        }
     }
 
-    /** A job's reply, with the run it goes back to. */
-    record Answered(long run, Object reply) {
+    /** A step's answer, with the run it goes back to. Hashed without the run, as {@link Asked} is. */
+    public record Answered(long run, Object reply) {
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hashCode(reply);
+        }
     }
 
     /** The trigger heard, outside any run: the retrigger policy decides whether a run starts. */
@@ -352,9 +401,27 @@ public final class Flow {
          * @throws IllegalArgumentException as {@link Chain.Builder} refuses a link
          */
         public Flow build(Inbox coordinator, Atchung bus, Executor jobs) {
+            Objects.requireNonNull(jobs, "jobs");
+            return build(coordinator, bus, jobs, true);
+        }
+
+        /**
+         * Build a flow whose steps are decisions, ledger steps and {@link #ask}s only, as a generated wiring writes
+         * it: it runs nothing on a job lane of its own.
+         *
+         * @throws IllegalStateException if a step is a {@link #work}, or as {@link #build(Inbox, Atchung, Executor)}
+         */
+        public Flow build(Inbox coordinator, Atchung bus) {
+            return build(coordinator, bus, null, false);
+        }
+
+        private Flow build(Inbox coordinator, Atchung bus, Executor jobs, boolean working) {
             Objects.requireNonNull(coordinator, "coordinator");
             Objects.requireNonNull(bus, "bus");
-            Objects.requireNonNull(jobs, "jobs");
+            if (!working && (links.stream().anyMatch(s -> s.place instanceof Work<?>) || onCancel instanceof Work<?>)) {
+                throw new IllegalStateException("flow '" + name + "' has a work step and no job lane to run it on:"
+                        + " build it with one, or ask its job instead");
+            }
             if (retrigger == null) {
                 throw new IllegalStateException("flow '" + name + "' says nothing of what a second trigger does to a "
                         + "run still open: say retrigger(IGNORE, RESTART, QUEUE or MANY); there is no default (FQ4)");
@@ -364,7 +431,7 @@ public final class Flow {
             }
             String prefix = "flow." + name;
             Topic<Cancel> cancel = Topic.of(prefix + ".cancel", Cancel.class);
-            Topic<Answered> answered = Topic.of(prefix + ".answered", Answered.class);
+            Topic<Answered> answered = answered(name);
             Topic<Ended> ended = Topic.of(prefix + ".ended", Ended.class);
 
             Ledger.Builder<Book> lb = Ledger.of(Book.EMPTY);
@@ -378,12 +445,15 @@ public final class Flow {
             Step<Book, Object> steps = lb.step("steps", Builder::pass);
             Step<Book, Object> finished = lb.step("finished", (b, o, out) -> flow.finish(b, o, out, takesCancel));
             Step<Book, Answered> resumed = lb.step("answered", (b, a, out) -> {
-                Chain.Resume held = b.held.get(a.run);
+                // The run the answer carried back, as the bus numbers it (a replay maps it), and the one it names only
+                // when it came back outside any run.
+                long run = out.delivered() != 0 ? out.delivered() : a.run;
+                Chain.Resume held = b.held.get(run);
                 if (held == null) {
                     return b;   // its run was not held here: already timed out and released
                 }
                 out.resume(held, a.reply);   // refused and traced if its bound ran out first
-                return b.release(a.run);
+                return b.release(run);
             });
             lb.on(trigger, admit);
             lb.on(answered, resumed);
@@ -401,6 +471,7 @@ public final class Flow {
                     case Decide<?> d -> lb.step("decide#" + n, decider(d));
                     case Work<?> w -> lb.step("work#" + n, asker(work(prefix + ".work#" + n, w, bus, jobs, answered)));
                     case Mutate<?> m -> m.step;
+                    case Ask<?> a -> lb.step("ask#" + n, asker(a.topic));
                 });
             }
 

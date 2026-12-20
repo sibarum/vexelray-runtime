@@ -30,6 +30,11 @@
             <groupId>dev.vexelray.runtime</groupId>
             <artifactId>vexelray-runtime-automation</artifactId>
         </dependency>
+        <!-- Echo's coordinator, which the generated wiring builds (flows plan F2). -->
+        <dependency>
+            <groupId>dev.vexelray.runtime</groupId>
+            <artifactId>vexelray-runtime-flow</artifactId>
+        </dependency>
         <dependency>
             <groupId>sibarum.intrabuf</groupId>
             <artifactId>intrabuf-runtime</artifactId>

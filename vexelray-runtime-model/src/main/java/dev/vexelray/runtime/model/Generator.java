@@ -197,6 +197,8 @@ public final class Generator {
     private final Map<String, String> configurations = new LinkedHashMap<>();
     // Taken by the class itself: a field named like a phase method's parameter or local would shadow it, and an accessor
     // named like one of Wiring's methods taking nothing would override it. A phase method only overloads an accessor.
+    /** What it writes for the flows. */
+    private final FlowWriter flows;
     private final Set<String> names = new HashSet<>(List.of("INFO", "host", "mode", "info", "again", "topics",
             "busGraph", "runtime", "runtimes", "settingKeys", "build", "answerHearers"));
 
@@ -205,6 +207,7 @@ public final class Generator {
         this.env = model.environment();
         this.plan = plan;
         this.target = target;
+        this.flows = new FlowWriter(model, plan);
     }
 
     /** Write the wiring for a model that checked clean, from the plan its check returned. */
@@ -222,7 +225,7 @@ public final class Generator {
                 error(Where.named(target.wiringClass()), "the profile names no method for the phase '"
                         + env.phases().get(0) + "', where a spawn or an end is written");
             }
-            if (!plan.phase(phase).isEmpty() && !target.phaseMethods().containsKey(phase)) {
+            if ((!plan.phase(phase).isEmpty() || flows.writesIn(phase)) && !target.phaseMethods().containsKey(phase)) {
                 error(Where.named(target.wiringClass()), "the profile names no method for the phase '" + phase + "'");
             }
         }
@@ -232,6 +235,7 @@ public final class Generator {
                         + ", which the wiring does not build");
             }
         }
+        flows.refuse(problems::add);
         Set<String> added = new HashSet<>();
         for (Member m : target.members()) {
             // busGraph() is Wiring's and never the generator's: an accessor may not take its name, and a profile that
@@ -376,6 +380,7 @@ public final class Generator {
             sep = ", ";
         }
         src.append("));\n\n");
+        flows.fields(src);
 
         for (Map.Entry<String, String> c : configurations.entrySet()) {
             src.append("    private final ").append(c.getKey()).append(' ').append(c.getValue()).append(" = new ")
@@ -429,7 +434,7 @@ public final class Generator {
         for (String phase : env.phases()) {
             List<Plan.Step> here = plan.phase(phase);
             boolean spawnsHere = phase.equals(env.phases().get(0)) && linksHere();
-            if (here.isEmpty() && !spawnsHere) {
+            if (here.isEmpty() && !spawnsHere && !flows.writesIn(phase)) {
                 continue;
             }
             src.append("\n    @Override\n    public void ").append(target.phaseMethods().get(phase)).append('(')
@@ -445,6 +450,7 @@ public final class Generator {
             for (Plan.Step s : here) {
                 statement(s, src);
             }
+            flows.coordinators(phase, src);
             src.append("    }\n");
         }
         return src.append("}\n").toString();
@@ -782,6 +788,7 @@ public final class Generator {
             }
             after.add("host.daemons().after(host.lifecycle(), " + daemon + names + ");");
         }
+        after.addAll(flows.answers(p, field, daemon, state -> handle(field, state)));
         for (After a : target.afters()) {
             if (a.part().equals(p.type().name())) {
                 after.add(a.statement().replace(After.FIELD, field));

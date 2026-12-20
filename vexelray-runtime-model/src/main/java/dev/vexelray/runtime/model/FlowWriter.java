@@ -1,0 +1,248 @@
+package dev.vexelray.runtime.model;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+import static dev.vexelray.runtime.model.Generator.literal;
+
+/**
+ * The generator's half for flows (flows plan F2, §5): what a wiring writes so each flow runs, from the model alone.
+ *
+ * <ul>
+ *   <li><b>A topic per step that runs away from the coordinator</b>, a static field {@code FLOW_<n>} made by
+ *       {@code Flow.asked(flow, step)}: on a state's owner or a job. It is the flow's own and never a part's, so no
+ *       other part hears it, and it never crosses a link (FQ6).</li>
+ *   <li><b>Its mailbox, beside what answers it</b>, written right after that part is built: on a daemon or a
+ *       component that owns the state, it runs the step through the part's {@code Owned} handle and answers with the
+ *       state after ({@code mutate}) or with what the step gives ({@code check}); on a job, it runs {@code run} on the
+ *       job's lane and answers with the reply.</li>
+ *   <li><b>The coordinator</b>, built at the end of the phase its last place is built in, on its {@code @Flows}
+ *       class's inbox on the logic lane, every decision a method reference and every other step an
+ *       {@code ask}.</li>
+ * </ul>
+ *
+ * <p>A flow over a part built only in some modes is not written yet: its coordinator would ask a step nobody answers.
+ */
+final class FlowWriter {
+
+    static final String FLOW = "dev.vexelray.runtime.flow.Flow";
+    static final String RETRIGGER = "dev.vexelray.runtime.api.Retrigger";
+    private static final String ASKED = "sibarum.atchung.Topic<" + FLOW + ".Asked>";
+
+    private final Model model;
+    private final Plan plan;
+    private final Environment env;
+    /** Each step that is asked, by flow and step, to the static field holding its topic. */
+    private final Map<String, String> topics = new LinkedHashMap<>();
+
+    FlowWriter(Model model, Plan plan) {
+        this.model = model;
+        this.plan = plan;
+        this.env = model.environment();
+        int n = 0;
+        for (Flow f : model.flows()) {
+            for (Flow.Step s : steps(f)) {
+                if (asked(s)) {
+                    topics.put(key(f, s), "FLOW_" + n++);
+                }
+            }
+        }
+    }
+
+    /** What is not written yet, refused by name. */
+    void refuse(Consumer<Problem> report) {
+        for (Flow f : model.flows()) {
+            for (Flow.Step s : steps(f)) {
+                Part p = place(s);
+                if (asked(s) && p != null && !modesOf(p).containsAll(env.modes())) {
+                    report.accept(new Problem(true, s.where(), "Flow '" + f.name() + "'s step '" + s.name()
+                            + "' runs on " + p.name() + ", which is built only in " + modesOf(p) + ". A flow over a"
+                            + " part some modes leave out is not written yet: its run would wait on a step nobody"
+                            + " answers"));
+                }
+                if (s.place() == Flow.Place.PROFILE || s.place() == Flow.Place.WAIT) {
+                    report.accept(new Problem(true, s.where(), "Flow '" + f.name() + "'s step '" + s.name()
+                            + "' is a " + s.place().name().toLowerCase(java.util.Locale.ROOT) + " step, which the"
+                            + " wiring does not write yet (flows plan F3, F4)"));
+                }
+            }
+        }
+    }
+
+    /** The static fields: one topic per step that is asked. */
+    void fields(StringBuilder src) {
+        for (Flow f : model.flows()) {
+            for (Flow.Step s : steps(f)) {
+                String field = topics.get(key(f, s));
+                if (field != null) {
+                    src.append("    /** Flow {@code ").append(f.name()).append("}'s step {@code ").append(s.name())
+                            .append("}, asked. */\n")
+                            .append("    private static final ").append(ASKED).append(' ').append(field).append(" = ")
+                            .append(FLOW).append(".asked(").append(literal(f.name())).append(", ")
+                            .append(literal(s.name())).append(");\n");
+                }
+            }
+        }
+        if (!topics.isEmpty()) {
+            src.append('\n');
+        }
+    }
+
+    /**
+     * The mailboxes of every step that {@code p} answers, written after it is built.
+     *
+     * @param field  the field {@code p} is held in
+     * @param daemon the local holding its daemon, or {@code null} for a component or a job
+     * @param handle the local holding its handle on a state, by the state
+     */
+    List<String> answers(Part p, String field, String daemon, java.util.function.Function<Type, String> handle) {
+        List<String> out = new ArrayList<>();
+        for (Flow f : model.flows()) {
+            for (Flow.Step s : steps(f)) {
+                if (!asked(s) || place(s) != p) {
+                    continue;
+                }
+                String topic = topics.get(key(f, s));
+                String answer = FLOW + ".answer(host.bus(), " + literal(f.name()) + ", asked, ";
+                String mailbox = literal(p.type().name() + "#" + f.name() + "." + s.name());
+                if (p instanceof Part.Job j) {
+                    String lane = j.lane().equals(Part.Job.SHARED_LANE) ? "" : literal(j.lane()) + ", ";
+                    out.add(Generator.JOBS + ".effect(host, " + literal(p.type().name()) + ", " + lane + topic
+                            + ", asked -> " + answer + field + ".run((" + j.request() + ") asked.request())));");
+                    continue;
+                }
+                String state = handle.apply(s.on());
+                String call = s.call().replace("::", ".") + "(";
+                String in = "(" + s.takes() + ") asked.request()";
+                String body = s.writes()
+                        ? "{ " + state + ".update(s -> " + call + "s, " + in + ")); " + answer + state + ".get()); }"
+                        : answer + call + state + ".get(), " + in + "))";
+                if (daemon != null) {
+                    out.add("host.daemons().mailbox(" + daemon + ", " + mailbox + ", " + topic + ", (asked, superseded)"
+                            + " -> " + body + ", " + Generator.CAPACITY + ");");
+                } else {
+                    Part.Component c = (Part.Component) p;
+                    out.add(Generator.INBOXES + ".step(host, " + literal(p.type().name()) + ", " + literal(c.lane())
+                            + ", " + mailbox + ", " + topic + ", asked -> " + body + ");");
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The coordinators whose last place is built in {@code phase}, or whose places are all the flow's own. */
+    void coordinators(String phase, StringBuilder src) {
+        for (Flow f : model.flows()) {
+            if (!home(f).equals(phase)) {
+                continue;
+            }
+            String i = "        ";
+            src.append(i).append(FLOW).append(".on(").append(literal(f.name())).append(", ")
+                    .append(model.channel(f.trigger()).expression()).append(')');
+            for (Flow.Link l : f.links()) {
+                boolean first = true;
+                for (Flow.Step s : l.alternatives()) {
+                    src.append("\n").append(i).append("        .").append(first ? "then" : "or").append('(')
+                            .append(s.takes()).append(".class, ").append(place(f, s)).append(')');
+                    if (s.bound() != null) {
+                        src.append("\n").append(i).append("        .within(java.time.Duration.ofMillis(")
+                                .append(s.bound().toMillis()).append("L))");
+                    }
+                    first = false;
+                }
+            }
+            if (f.bound() != null) {
+                src.append("\n").append(i).append("        .runWithin(java.time.Duration.ofMillis(")
+                        .append(f.bound().toMillis()).append("L))");
+            }
+            src.append("\n").append(i).append("        ").append(f.retrigger() == Flow.Retrigger.QUEUE
+                    ? ".queue(" + f.queue() + ")" : ".retrigger(" + RETRIGGER + "." + f.retrigger() + ")");
+            src.append("\n").append(i).append("        .build(").append(Generator.INBOXES).append(".coordinator(host, ")
+                    .append(literal(f.declaring().name())).append(", ").append(literal(Part.Component.DEFAULT_LANE))
+                    .append("), host.bus());\n");
+        }
+    }
+
+    /** Whether a coordinator is written in {@code phase}, which then has a method even if it builds no part. */
+    boolean writesIn(String phase) {
+        return model.flows().stream().anyMatch(f -> home(f).equals(phase));
+    }
+
+    private String place(Flow f, Flow.Step s) {
+        if (s.place() == Flow.Place.PURE) {
+            return FLOW + ".decide(" + s.call() + ")";
+        }
+        return FLOW + ".ask(" + topics.get(key(f, s)) + ")";
+    }
+
+    /** The latest phase any of the flow's places is built in, or the first phase. */
+    private String home(Flow f) {
+        int latest = 0;
+        for (Flow.Step s : steps(f)) {
+            Part p = place(s);
+            if (p != null) {
+                latest = Math.max(latest, env.phase(phaseOf(p)));
+            }
+        }
+        return env.phases().get(latest);
+    }
+
+    /** The part a step runs on: its state's owner, or its job; {@code null} for the coordinator's own. */
+    private Part place(Flow.Step s) {
+        if (s.place() == Flow.Place.JOB) {
+            return model.partOfClass(s.on());
+        }
+        if (s.place() == Flow.Place.OWNER) {
+            for (Part p : model.parts()) {
+                for (Bound b : p.bound()) {
+                    if (b.kind() == Bound.Kind.OWNS && b.state().equals(s.on())) {
+                        return p;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private String phaseOf(Part p) {
+        for (String phase : env.phases()) {
+            for (Plan.Step s : plan.phase(phase)) {
+                if (s.part() == p) {
+                    return phase;
+                }
+            }
+        }
+        return env.firstPhase();
+    }
+
+    private java.util.Set<String> modesOf(Part p) {
+        for (String phase : env.phases()) {
+            for (Plan.Step s : plan.phase(phase)) {
+                if (s.part() == p) {
+                    return s.modes();
+                }
+            }
+        }
+        return java.util.Set.copyOf(env.modes());
+    }
+
+    private static boolean asked(Flow.Step s) {
+        return s.place() == Flow.Place.OWNER || s.place() == Flow.Place.JOB;
+    }
+
+    private static List<Flow.Step> steps(Flow f) {
+        List<Flow.Step> all = new ArrayList<>();
+        f.links().forEach(l -> all.addAll(l.alternatives()));
+        if (f.onCancel() != null) {
+            all.add(f.onCancel());
+        }
+        return all;
+    }
+
+    private static String key(Flow f, Flow.Step s) {
+        return f.name() + "\n" + s.name();
+    }
+}

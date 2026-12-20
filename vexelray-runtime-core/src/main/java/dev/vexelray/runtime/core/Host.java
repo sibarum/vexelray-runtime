@@ -432,6 +432,14 @@ public class Host implements AutoCloseable {
         return logic().inbox(name, lane);
     }
 
+    /**
+     * {@code topic}, heard on {@code component}'s inbox, is the wiring's and not its {@code @Hears}': a flow's step on
+     * it. Reached through {@link Inboxes#step}.
+     */
+    void wiringHears(String component, String topic) {
+        logic().bound(component, topic);
+    }
+
     /** As {@link #inbox(String, String)}, on the logic lane's own share. */
     Inbox inbox(String name) {
         return inbox(name, Component.DEFAULT_LANE);

@@ -77,6 +77,7 @@ public final class RuntimeProcessor extends AbstractProcessor {
     }
     private final Set<TypeElement> configurations = new LinkedHashSet<>();
     private final Set<TypeElement> parts = new LinkedHashSet<>();
+    private final Set<TypeElement> flows = new LinkedHashSet<>();
     private final Map<String, Set<TypeElement>> entries = new LinkedHashMap<>();
     /** Every round until the processor is done: what a profile's checks are handed. */
     private final Rounds rounds = new Rounds();
@@ -170,6 +171,8 @@ public final class RuntimeProcessor extends AbstractProcessor {
                 configurations.addAll(annotated);
             } else if (PARTS.contains(name)) {
                 parts.addAll(annotated);
+            } else if (name.equals(Reader.FLOWS)) {
+                flows.addAll(annotated);
             } else if (profiles().entries().contains(name) || KNOWN_ENTRIES.containsKey(name)) {
                 entries.computeIfAbsent(name, k -> new LinkedHashSet<>()).addAll(annotated);
             }
@@ -177,7 +180,7 @@ public final class RuntimeProcessor extends AbstractProcessor {
         if (!entries.isEmpty()) {
             done = true;
             runtime();
-        } else if (round.processingOver() && !(configurations.isEmpty() && parts.isEmpty())) {
+        } else if (round.processingOver() && !(configurations.isEmpty() && parts.isEmpty() && flows.isEmpty())) {
             done = true;
             library();
         }
@@ -260,7 +263,7 @@ public final class RuntimeProcessor extends AbstractProcessor {
         foreign(profile);
         check(profile);
         Reader reader = new Reader(processingEnv, trust(List.of(profile)));
-        Model model = reader.read(profile.environment(), entry, profile.entry(), configurations, parts);
+        Model model = reader.read(profile.environment(), entry, profile.entry(), configurations, parts, flows);
         reader.problems().forEach(this::report);
         Model.Outcome outcome = model.check(profile.rules());
         outcome.problems().forEach(this::report);
@@ -385,7 +388,7 @@ public final class RuntimeProcessor extends AbstractProcessor {
             check(p);
         }
         Reader reader = new Reader(processingEnv, trust(profiles().all()));
-        Model model = reader.read(env, null, null, configurations, parts);
+        Model model = reader.read(env, null, null, configurations, parts, flows);
         reader.problems().forEach(this::report);
         model.check().problems().forEach(this::report);
     }

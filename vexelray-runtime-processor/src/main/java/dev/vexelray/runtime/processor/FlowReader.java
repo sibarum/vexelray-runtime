@@ -1,0 +1,490 @@
+package dev.vexelray.runtime.processor;
+
+import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.ImportTree;
+import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.LiteralTree;
+import com.sun.source.tree.MemberReferenceTree;
+import com.sun.source.tree.MemberSelectTree;
+import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.ReturnTree;
+import com.sun.source.tree.StatementTree;
+import com.sun.source.util.TreePath;
+import com.sun.source.util.Trees;
+import dev.vexelray.runtime.model.Flow;
+import dev.vexelray.runtime.model.Type;
+import dev.vexelray.runtime.model.Where;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
+import javax.lang.model.element.PackageElement;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
+import javax.lang.model.util.Elements;
+
+/**
+ * Reads a {@code @Flows} class's flows (flows plan F2, FQ1) into the wiring model: each static method returning
+ * {@code dev.vexelray.runtime.api.Flow}, whose body is {@code return} and the builder's calls, nothing else.
+ *
+ * <p>It reads the source tree, not the compiled program: during annotation processing a method's body is parsed but not
+ * yet attributed, so names are resolved here as javac would for a type name, through the class's own nesting, its
+ * single-type imports, its package, its on-demand imports and {@code java.lang}. That is enough for the language a
+ * flow is written in, which names types and static methods only: class literals, method references, the builder's
+ * calls, {@code Duration.ofMillis/ofSeconds/ofMinutes} of a whole number, and {@code Retrigger}'s constants. Anything
+ * else is refused at the method, naming what was met.
+ */
+final class FlowReader {
+
+    private static final String RETRIGGER = Reader.API + "Retrigger";
+    private static final String DURATION = "java.time.Duration";
+    /** What the generated wiring builds each flow with. */
+    private static final String COORDINATOR = "dev.vexelray.runtime.flow.Flow";
+    private static final Set<String> STEPS = Set.of("decide", "mutate", "check", "work");
+
+    private final Reader reader;
+    private final Elements elements;
+    private final Trees trees;
+
+    FlowReader(Reader reader, Elements elements, Trees trees) {
+        this.reader = reader;
+        this.elements = elements;
+        this.trees = trees;
+    }
+
+    /** Every flow {@code type} declares that reads cleanly; what does not is refused through the reader. */
+    List<Flow> read(TypeElement type) {
+        List<Flow> out = new ArrayList<>();
+        if (trees == null) {
+            reader.flowError(type, "@Flows is read from its source, and this compiler offers none: compile it with"
+                    + " javac");
+            return out;
+        }
+        if (elements.getTypeElement(COORDINATOR) == null) {
+            reader.flowError(type, "@Flows " + type.getSimpleName() + " declares flows, and their coordinator is not"
+                    + " on the compile path: depend on dev.vexelray.runtime:vexelray-runtime-flow");
+            return out;
+        }
+        for (ExecutableElement m : ElementFilter.methodsIn(type.getEnclosedElements())) {
+            if (!returnsFlow(m)) {
+                continue;
+            }
+            Flow f = new One(type, m).read();
+            if (f != null) {
+                out.add(f);
+            }
+        }
+        if (ElementFilter.methodsIn(type.getEnclosedElements()).stream().noneMatch(this::returnsFlow)) {
+            reader.flowError(type, "@Flows " + type.getSimpleName() + " declares no flow: a flow is a static method"
+                    + " returning Flow");
+        }
+        return out;
+    }
+
+    private boolean returnsFlow(ExecutableElement m) {
+        return m.getReturnType() instanceof DeclaredType d
+                && ((TypeElement) d.asElement()).getQualifiedName().contentEquals(Reader.FLOW);
+    }
+
+    /** Stops a read at the first thing it cannot read. */
+    private static final class Unread extends RuntimeException {
+        Unread(String message) {
+            super(message, null, false, false);
+        }
+    }
+
+    /** One flow method, read. */
+    private final class One {
+        private final TypeElement type;
+        private final ExecutableElement method;
+        private final String name;
+        private CompilationUnitTree unit;
+
+        One(TypeElement type, ExecutableElement method) {
+            this.type = type;
+            this.method = method;
+            this.name = type.getSimpleName() + "." + method.getSimpleName();
+        }
+
+        Flow read() {
+            try {
+                return flow();
+            } catch (Unread u) {
+                reader.flowError(method, "Flow '" + name + "': " + u.getMessage() + ". A flow is written in the"
+                        + " builder's calls alone, which the processor reads and never runs (flows plan FQ1)");
+                return null;
+            }
+        }
+
+        private Flow flow() {
+            if (!method.getModifiers().contains(Modifier.STATIC) || !method.getParameters().isEmpty()) {
+                throw new Unread("a flow is a static method with no parameters");
+            }
+            MethodTree tree = trees.getTree(method);
+            TreePath path = trees.getPath(method);
+            if (tree == null || path == null || tree.getBody() == null) {
+                throw new Unread("its source is not in this compilation");
+            }
+            unit = path.getCompilationUnit();
+            List<? extends StatementTree> body = tree.getBody().getStatements();
+            if (body.size() != 1 || !(body.get(0) instanceof ReturnTree ret) || ret.getExpression() == null) {
+                throw new Unread("its body is one statement, return Flow.on(...) and the builder's calls");
+            }
+
+            // Unwind the chain: the innermost call is Flow.on(...), and each call around it is one of the builder's.
+            List<MethodInvocationTree> calls = new ArrayList<>();
+            ExpressionTree e = ret.getExpression();
+            while (e instanceof MethodInvocationTree mi) {
+                calls.add(0, mi);
+                if (mi.getMethodSelect() instanceof MemberSelectTree ms) {
+                    e = ms.getExpression();
+                } else {
+                    e = null;
+                    break;
+                }
+            }
+            if (calls.isEmpty()) {
+                throw new Unread("it returns " + ret.getExpression() + ", where Flow.on(...) was expected");
+            }
+            MethodInvocationTree root = calls.get(0);
+            if (!called(root).equals("on") || !vocabulary(e, root, Reader.FLOW)) {
+                throw new Unread("it starts with " + root + ", where Flow.on(Trigger.class) was expected");
+            }
+            TypeElement trigger = classLiteral(only(root));
+            Type triggerType = reader.flowPayload(trigger.asType());
+            Flow.Builder flow = Flow.on(name, Type.of(type.getQualifiedName().toString()), triggerType)
+                    .at(Reader.where(method, name));
+
+            List<List<Flow.Step>> links = new ArrayList<>();
+            for (MethodInvocationTree call : calls.subList(1, calls.size())) {
+                String c = called(call);
+                List<? extends ExpressionTree> args = call.getArguments();
+                switch (c) {
+                    case "then", "or" -> {
+                        if (args.size() != 2) {
+                            throw new Unread(c + "(...) takes the type it is for and a step");
+                        }
+                        if (c.equals("or") && links.isEmpty()) {
+                            throw new Unread("or(...) adds to a link a then(...) began");
+                        }
+                        Flow.Step s = step(classLiteral(args.get(0)), args.get(1));
+                        if (c.equals("then")) {
+                            links.add(new ArrayList<>());
+                        }
+                        links.get(links.size() - 1).add(s);
+                    }
+                    case "within" -> {
+                        if (links.isEmpty()) {
+                            throw new Unread("within(...) bounds a link a then(...) began");
+                        }
+                        List<Flow.Step> last = links.get(links.size() - 1);
+                        last.set(last.size() - 1, last.get(last.size() - 1).within(duration(only(call))));
+                    }
+                    case "runWithin" -> flow.runWithin(duration(only(call)));
+                    case "retrigger" -> flow.retrigger(retrigger(only(call)));
+                    case "queue" -> flow.queue(whole(only(call)));
+                    case "ends" -> {
+                        List<Type> ends = new ArrayList<>();
+                        for (ExpressionTree a : args) {
+                            ends.add(Type.of(classLiteral(a).getQualifiedName().toString()));
+                        }
+                        flow.ends(ends.toArray(Type[]::new));
+                    }
+                    default -> throw new Unread("it calls " + c + "(...), which is not one of the builder's");
+                }
+            }
+            for (List<Flow.Step> link : links) {
+                flow.then(link.toArray(Flow.Step[]::new));
+            }
+            return flow.build();
+        }
+
+        /** {@code Flow.decide(X::m)}, {@code mutate(S.class, X::m)}, {@code check(S.class, X::m)} or {@code work(J.class)}. */
+        private Flow.Step step(TypeElement takes, ExpressionTree expression) {
+            Type in = Type.of(takes.getQualifiedName().toString());
+            if (!(expression instanceof MethodInvocationTree call) || !STEPS.contains(called(call))
+                    || !vocabulary(receiver(call), call, Reader.FLOW)) {
+                throw new Unread("a step is Flow.decide, mutate, check or work, and it met " + expression);
+            }
+            String kind = called(call);
+            List<? extends ExpressionTree> args = call.getArguments();
+            Where at = Reader.where(method, name);
+            switch (kind) {
+                case "decide" -> {
+                    ExecutableElement m = reference(args.size() == 1 ? args.get(0) : null, 1, kind);
+                    return Flow.Step.decide(stepName(m), in, gives(m.getReturnType()).toArray(Type[]::new))
+                            .calling(call(m)).at(at);
+                }
+                case "mutate", "check" -> {
+                    if (args.size() != 2) {
+                        throw new Unread(kind + "(...) takes the state's class and a static method");
+                    }
+                    TypeElement state = classLiteral(args.get(0));
+                    Type s = Type.of(state.getQualifiedName().toString());
+                    ExecutableElement m = reference(args.get(1), 2, kind);
+                    if (kind.equals("mutate")) {
+                        if (!sameType(m.getReturnType(), state)) {
+                            throw new Unread("mutate(" + state.getSimpleName() + ".class, ...) runs "
+                                    + m.getSimpleName() + ", which gives " + m.getReturnType() + ": a mutation"
+                                    + " gives the state after");
+                        }
+                        return Flow.Step.mutate(stepName(m), s, in, s).calling(call(m)).at(at);
+                    }
+                    return Flow.Step.check(stepName(m), s, in, gives(m.getReturnType()).toArray(Type[]::new))
+                            .calling(call(m)).at(at);
+                }
+                default -> {   // work
+                    TypeElement job = classLiteral(only(call));
+                    List<Type> gives = new ArrayList<>();
+                    for (ExecutableElement run : ElementFilter.methodsIn(job.getEnclosedElements())) {
+                        if (run.getSimpleName().contentEquals("run")) {
+                            gives = gives(run.getReturnType());
+                        }
+                    }
+                    String simple = job.getSimpleName().toString();
+                    String stepName = Character.toLowerCase(simple.charAt(0)) + simple.substring(1);
+                    return Flow.Step.work(stepName, Type.of(job.getQualifiedName().toString()), in,
+                            gives.toArray(Type[]::new)).at(at);
+                }
+            }
+        }
+
+        /** The one static method {@code X::m} names, taking {@code arity} parameters. */
+        private ExecutableElement reference(ExpressionTree t, int arity, String kind) {
+            if (t instanceof LambdaExpressionTree) {
+                throw new Unread(kind + "(...) is handed a lambda: write the step as a static method and name it,"
+                        + " Type::method");
+            }
+            if (!(t instanceof MemberReferenceTree ref) || ref.getMode() != MemberReferenceTree.ReferenceMode.INVOKE) {
+                throw new Unread(kind + "(...) takes a static method, Type::method, and met " + t);
+            }
+            TypeElement owner = resolveType(ref.getQualifierExpression());
+            List<ExecutableElement> found = new ArrayList<>();
+            for (ExecutableElement m : ElementFilter.methodsIn(owner.getEnclosedElements())) {
+                if (m.getSimpleName().contentEquals(ref.getName())) {
+                    found.add(m);
+                }
+            }
+            if (found.size() != 1) {
+                throw new Unread(ref + " names " + (found.isEmpty() ? "no method" : found.size() + " methods") + ":"
+                        + " a step names one");
+            }
+            ExecutableElement m = found.get(0);
+            if (!m.getModifiers().contains(Modifier.STATIC)) {
+                throw new Unread(ref + " is not static: a step is a function of what it is handed, never of an"
+                        + " object's state");
+            }
+            if (m.getParameters().size() != arity) {
+                throw new Unread(ref + " takes " + m.getParameters().size() + " parameters, and " + kind + "(...)"
+                        + " hands it " + arity);
+            }
+            if (m.getReturnType().getKind() == TypeKind.VOID) {
+                throw new Unread(ref + " gives nothing: a step gives the outcome the next link takes");
+            }
+            return m;
+        }
+
+        private String call(ExecutableElement m) {
+            return ((TypeElement) m.getEnclosingElement()).getQualifiedName() + "::" + m.getSimpleName();
+        }
+
+        private String stepName(ExecutableElement m) {
+            return m.getSimpleName().toString();
+        }
+
+        /** What a step that returns {@code m} may give: each permitted type of a sealed one, {@code Object} as any. */
+        private List<Type> gives(TypeMirror m) {
+            List<Type> out = new ArrayList<>();
+            if (m.getKind() == TypeKind.VOID) {
+                return out;
+            }
+            if (!(m instanceof DeclaredType d)) {
+                out.add(Flow.ANY);
+                return out;
+            }
+            TypeElement te = (TypeElement) d.asElement();
+            List<? extends TypeMirror> permitted = te.getPermittedSubclasses();
+            if (permitted.isEmpty()) {
+                out.add(Type.of(te.getQualifiedName().toString()));
+            } else {
+                for (TypeMirror p : permitted) {
+                    out.addAll(gives(p));
+                }
+            }
+            return out;
+        }
+
+        private boolean sameType(TypeMirror m, TypeElement state) {
+            return m instanceof DeclaredType d && d.asElement().equals(state);
+        }
+
+        // --- the language's leaves -----------------------------------------------------------------------------
+
+        private ExpressionTree only(MethodInvocationTree call) {
+            if (call.getArguments().size() != 1) {
+                throw new Unread(called(call) + "(...) takes one argument");
+            }
+            return call.getArguments().get(0);
+        }
+
+        private TypeElement classLiteral(ExpressionTree t) {
+            if (t instanceof MemberSelectTree ms && ms.getIdentifier().contentEquals("class")) {
+                return resolveType(ms.getExpression());
+            }
+            throw new Unread("a type is named by its class literal, Type.class, and it met " + t);
+        }
+
+        private Duration duration(ExpressionTree t) {
+            if (t instanceof MethodInvocationTree mi && mi.getMethodSelect() instanceof MemberSelectTree ms
+                    && resolveType(ms.getExpression()).getQualifiedName().contentEquals(DURATION)
+                    && mi.getArguments().size() == 1) {
+                long n = whole(mi.getArguments().get(0));
+                return switch (ms.getIdentifier().toString()) {
+                    case "ofMillis" -> Duration.ofMillis(n);
+                    case "ofSeconds" -> Duration.ofSeconds(n);
+                    case "ofMinutes" -> Duration.ofMinutes(n);
+                    default -> throw new Unread("a bound is Duration.ofMillis, ofSeconds or ofMinutes, and it met " + t);
+                };
+            }
+            throw new Unread("a bound is Duration.ofMillis(n), ofSeconds(n) or ofMinutes(n), and it met " + t);
+        }
+
+        private int whole(ExpressionTree t) {
+            if (t instanceof LiteralTree l && (l.getValue() instanceof Integer || l.getValue() instanceof Long)) {
+                return ((Number) l.getValue()).intValue();
+            }
+            throw new Unread("a number here is written as a whole number, and it met " + t);
+        }
+
+        private Flow.Retrigger retrigger(ExpressionTree t) {
+            String constant;
+            if (t instanceof MemberSelectTree ms && resolveType(ms.getExpression()).getQualifiedName()
+                    .contentEquals(RETRIGGER)) {
+                constant = ms.getIdentifier().toString();
+            } else if (t instanceof IdentifierTree id && staticallyImports(RETRIGGER, id.getName().toString())) {
+                constant = id.getName().toString();
+            } else {
+                throw new Unread("retrigger(...) takes one of Retrigger's constants, and it met " + t);
+            }
+            return Flow.Retrigger.valueOf(constant);
+        }
+
+        private String called(MethodInvocationTree call) {
+            ExpressionTree select = call.getMethodSelect();
+            if (select instanceof MemberSelectTree ms) {
+                return ms.getIdentifier().toString();
+            }
+            return ((IdentifierTree) select).getName().toString();
+        }
+
+        private ExpressionTree receiver(MethodInvocationTree call) {
+            return call.getMethodSelect() instanceof MemberSelectTree ms ? ms.getExpression() : null;
+        }
+
+        /** Whether {@code call}, on {@code receiver}, is {@code owner}'s: named through it, or statically imported. */
+        private boolean vocabulary(ExpressionTree receiver, MethodInvocationTree call, String owner) {
+            if (receiver == null) {
+                return staticallyImports(owner, called(call));
+            }
+            TypeElement t = resolve(receiver.toString());
+            return t != null && t.getQualifiedName().contentEquals(owner);
+        }
+
+        private boolean staticallyImports(String owner, String member) {
+            for (ImportTree i : unit.getImports()) {
+                String q = i.getQualifiedIdentifier().toString();
+                if (i.isStatic() && (q.equals(owner + "." + member) || q.equals(owner + ".*"))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // --- names, resolved as javac resolves a type name -----------------------------------------------------
+
+        private TypeElement resolveType(ExpressionTree t) {
+            TypeElement found = resolve(t.toString());
+            if (found == null) {
+                throw new Unread("it names " + t + ", which is no type in scope");
+            }
+            return found;
+        }
+
+        private TypeElement resolve(String name) {
+            int dot = name.indexOf('.');
+            if (dot < 0) {
+                return simpleName(name);
+            }
+            TypeElement qualified = elements.getTypeElement(name);
+            if (qualified != null) {
+                return qualified;
+            }
+            TypeElement outer = simpleName(name.substring(0, dot));
+            for (String part : name.substring(dot + 1).split("\\.")) {
+                if (outer == null) {
+                    return null;
+                }
+                outer = member(outer, part);
+            }
+            return outer;
+        }
+
+        private TypeElement simpleName(String name) {
+            for (Element e = type; e != null && e.getKind() != ElementKind.PACKAGE; e = e.getEnclosingElement()) {
+                if (e instanceof TypeElement t) {
+                    if (t.getSimpleName().contentEquals(name)) {
+                        return t;
+                    }
+                    TypeElement m = member(t, name);
+                    if (m != null) {
+                        return m;
+                    }
+                }
+            }
+            for (ImportTree i : unit.getImports()) {
+                String q = i.getQualifiedIdentifier().toString();
+                if (!i.isStatic() && q.endsWith("." + name)) {
+                    TypeElement t = elements.getTypeElement(q);
+                    if (t != null) {
+                        return t;
+                    }
+                }
+            }
+            PackageElement pkg = elements.getPackageOf(type);
+            String here = pkg.isUnnamed() ? name : pkg.getQualifiedName() + "." + name;
+            TypeElement same = elements.getTypeElement(here);
+            if (same != null) {
+                return same;
+            }
+            for (ImportTree i : unit.getImports()) {
+                String q = i.getQualifiedIdentifier().toString();
+                if (!i.isStatic() && q.endsWith(".*")) {
+                    TypeElement t = elements.getTypeElement(q.substring(0, q.length() - 1) + name);
+                    if (t != null) {
+                        return t;
+                    }
+                }
+            }
+            return elements.getTypeElement("java.lang." + name);
+        }
+
+        private TypeElement member(TypeElement outer, String name) {
+            for (TypeElement t : ElementFilter.typesIn(outer.getEnclosedElements())) {
+                if (t.getSimpleName().contentEquals(name)) {
+                    return t;
+                }
+            }
+            return null;
+        }
+    }
+}

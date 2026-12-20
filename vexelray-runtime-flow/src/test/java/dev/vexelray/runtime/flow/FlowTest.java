@@ -16,6 +16,7 @@ import dev.vexelray.runtime.flow.Flow.Ended;
 import sibarum.atchung.Atchung;
 import sibarum.atchung.Fatal;
 import sibarum.atchung.HandClock;
+import sibarum.atchung.Inbox;
 import sibarum.atchung.Ledger;
 import sibarum.atchung.Step;
 import sibarum.atchung.Tick;
@@ -358,5 +359,46 @@ class FlowTest {
 
         assertEquals(List.of(new Saved("a")), r.ended);
         assertEquals("begin a;saved a;", r.doc().log(), "onCancel ran for no run");
+    }
+
+    // ------------------------------------------------------------------------------------------- asked (F2)
+
+    @Test
+    void anAskedStepIsAnsweredByWhoeverHearsItsTopicAndTheRunGoesOn() {
+        Rig r = new Rig();
+        Topic<Flow.Asked> count = Flow.asked("save", "count");
+        assertEquals("flow.save.count", count.name());
+        // An owner elsewhere, as a generated wiring places one: it hears the step's topic on its own inbox and answers.
+        List<String> heard = new ArrayList<>();
+        Inbox owner = r.tick.inbox("owner");
+        owner.subscribe(count, a -> {
+            heard.add(Thread.currentThread().getName() + ":" + a.request());
+            Flow.answer(r.bus, "save", a, new Saved(((Valid) a.request()).text()));
+        }, 64);
+        r.flow = Flow.on("save", Pressed.TOPIC)
+                .then(Pressed.class, Flow.decide(FlowTest::validate))
+                .then(Valid.class, Flow.ask(count))
+                .within(SLOW)
+                .retrigger(Retrigger.IGNORE)
+                .build(r.tick.inbox("flow"), r.bus);
+        r.bus.subscribe(r.flow.ended(), e -> r.ended.add(e.outcome()));
+
+        r.press("hi");
+        assertEquals(1, r.flow.open(), "the answer, published inside the tick, is the next tick's");
+        r.settle();
+
+        assertEquals(1, heard.size(), heard.toString());
+        assertEquals(List.of(new Saved("hi")), r.ended, "the answer went on as the step's outcome");
+        assertEquals(0, r.flow.open());
+    }
+
+    @Test
+    void aStepAnsweredWithNullIsRefusedAndAFlowWithNoJobLaneTakesNoWork() {
+        Rig r = new Rig();
+        assertThrows(IllegalStateException.class,
+                () -> Flow.answer(r.bus, "save", new Flow.Asked(1, "x"), null));
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> r.save().retrigger(Retrigger.IGNORE).build(r.tick.inbox("flow"), r.bus));
+        assertTrue(e.getMessage().contains("has a work step and no job lane"), e.getMessage());
     }
 }

@@ -77,6 +77,11 @@ final class GreeterTest {
                     "the chain reached the printer; it printed:\n" + greeter.lines());
             assertFalse(greeter.lines().stream().anyMatch(l -> l.startsWith("progress [0 lines]")),
                     greeter.lines().toString());
+            // The flow (flows plan F2): each line shouted by the job and counted where Echoes is owned, its runs in
+            // turn. Its job's reply is on the flow's own topic, so neither the printer nor the counter hears it.
+            assertTrue(greeter.await("echoed 2 SECOND!", 10), "the flow ran twice; it printed:\n" + greeter.lines());
+            assertFalse(greeter.lines().stream().anyMatch(l -> l.equals("shouted FIRST!") || l.equals("tally 2")),
+                    "the flow's job reply reached a part: " + greeter.lines());
             String beat = greeter.awaitContaining("heartbeat: nothing stalled", 10);
             assertTrue(beat != null, "no heartbeat; it printed:\n" + greeter.lines());
 

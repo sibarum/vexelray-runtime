@@ -67,6 +67,26 @@ public final class Inboxes {
     }
 
     /**
+     * The inbox a {@code @Flows} class's coordinators share, on {@code lane} (flows plan F2). It declares nothing it
+     * hears: everything it is subscribed to is its flows' own ledgers' (each trigger, each answer, each run's chain),
+     * which the generated wiring wrote, so the {@code @Hears} check has nothing to hold it to.
+     */
+    public static Inbox coordinator(Host shell, String name, String lane) {
+        return shell.inbox(name, lane);
+    }
+
+    /**
+     * A flow's step on a component that owns the state it is on (flows plan F2): {@code topic}, the step's own, heard
+     * on the component's inbox. Like a bound state's, it is the wiring's subscription and not one {@code @Hears}
+     * lists, so a component that declares what it hears is not held to it.
+     */
+    public static <T> void step(Host shell, String component, String lane, String mailbox, Topic<T> topic,
+                                Subscriber<T> subscriber) {
+        mailbox(shell, component, lane, mailbox, topic, subscriber, Daemons.CAPACITY);
+        shell.wiringHears(component, topic.name());
+    }
+
+    /**
      * A component's hook for {@code stage}, handed its payload: the generated call for a hook method on a component
      * that takes the stage's payload. For a stage that fires once it is registered with the lifecycle, run on the
      * thread that fires it. For one that fires each time it is a mailbox on the component's inbox: heard on its lane in

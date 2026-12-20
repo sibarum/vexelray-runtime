@@ -97,6 +97,8 @@ final class Reader {
     static final String ACCEPTS = API + "Accept.All";
     static final String CONNECT = API + "Connect";
     static final String CONNECTS = API + "Connect.All";
+    static final String FLOWS = API + "Flows";
+    static final String FLOW = API + "Flow";
 
     static final java.util.Comparator<TypeElement> BY_NAME =
             java.util.Comparator.comparing(t -> t.getQualifiedName().toString());
@@ -143,9 +145,10 @@ final class Reader {
      * @param entryAnnotation the profile's entry annotation, which names the starters
      * @param configurations the round's {@code @Configuration} classes
      * @param declared       the round's part classes, any kind
+     * @param flows          the round's {@code @Flows} classes
      */
     Model read(Environment environment, TypeElement entry, String entryAnnotation, Set<TypeElement> configurations,
-               Set<TypeElement> declared) {
+               Set<TypeElement> declared, Set<TypeElement> flows) {
         // Sorted by name: the order a round offers elements in is javac's, and the wiring is the same every build.
         Set<TypeElement> configs = new java.util.TreeSet<>(BY_NAME);
         configs.addAll(configurations);
@@ -193,6 +196,13 @@ final class Reader {
                     model.part(provider(c, m));
                 }
             }
+        }
+        // Before the channels: a flow names its trigger and its steps' payloads, whose topics are read with the rest.
+        Set<TypeElement> flowClasses = new java.util.TreeSet<>(BY_NAME);
+        flowClasses.addAll(flows);
+        FlowReader flowReader = new FlowReader(this, elements, trees);
+        for (TypeElement f : flowClasses) {
+            flowReader.read(f).forEach(model::flow);
         }
         if (entry != null) {
             ends(entry, read, model);       // before the channels: a connect end names payloads of its own
@@ -1155,6 +1165,18 @@ final class Reader {
                     + " but its installer.json replaces " + (installer.size() == 1 ? "it" : "them") + ". A rename"
                     + " needs both: the installer moves the install, and the runtime moves its home directory");
         }
+    }
+
+    // --- what the flow reader asks of this one -------------------------------------------------------------------
+
+    /** A flow's trigger: a payload, so its channel is read with the parts'. */
+    Type flowPayload(TypeMirror mirror) {
+        return payload(mirror);
+    }
+
+    /** A flow the reader cannot read, refused at {@code at}. */
+    void flowError(Element at, String message) {
+        error(at, message);
     }
 
     // --- places ----------------------------------------------------------------------------------------------------

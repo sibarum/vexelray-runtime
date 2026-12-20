@@ -109,9 +109,13 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
      * @param bound   the bound on this link ({@code within}), or {@code null}
      * @param endless it is said to wait forever ({@code forever()})
      * @param where   the step's call in the builder
+     * @param call    the static method it runs, as {@code app.Greeting::worth}, for a decision or a step on an owner;
+     *                empty for a job (its {@code run}), or where a front end does not write the wiring
+     * @param writes  for {@link Place#OWNER}, whether it writes the state ({@code mutate}, giving the state after) or
+     *                only reads it ({@code check})
      */
     public record Step(String name, Place place, Type takes, Type on, String profile, List<Type> gives, Wait waits,
-                       Duration bound, boolean endless, Where where) {
+                       Duration bound, boolean endless, Where where, String call, boolean writes) {
 
         public Step {
             Objects.requireNonNull(name, "name");
@@ -120,6 +124,7 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             Objects.requireNonNull(profile, "profile");
             gives = List.copyOf(gives);
             Objects.requireNonNull(where, "where");
+            Objects.requireNonNull(call, "call");
             if ((place == Place.OWNER || place == Place.JOB) != (on != null)) {
                 throw new IllegalArgumentException(name + ": a step on an owner or a job, and only one, names it");
             }
@@ -129,6 +134,15 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             if ((place == Place.WAIT) != (waits != null)) {
                 throw new IllegalArgumentException(name + ": a wait, and only a wait, says which");
             }
+            if (writes && place != Place.OWNER) {
+                throw new IllegalArgumentException(name + ": only a step on an owner writes");
+            }
+        }
+
+        /** Calling nothing named, writing nothing. */
+        public Step(String name, Place place, Type takes, Type on, String profile, List<Type> gives, Wait waits,
+                    Duration bound, boolean endless, Where where) {
+            this(name, place, takes, on, profile, gives, waits, bound, endless, where, "", false);
         }
 
         /** A pure decision. */
@@ -136,8 +150,14 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             return new Step(name, Place.PURE, takes, null, "", List.of(gives), null, null, false, Where.named(name));
         }
 
-        /** A step on the state {@code state}, where it is owned. */
+        /** A step that writes the state {@code state}, where it is owned. */
         public static Step mutate(String name, Type state, Type takes, Type... gives) {
+            return new Step(name, Place.OWNER, takes, state, "", List.of(gives), null, null, false,
+                    Where.named(name), "", true);
+        }
+
+        /** A step that reads the state {@code state}, where it is owned, and decides. */
+        public static Step check(String name, Type state, Type takes, Type... gives) {
             return new Step(name, Place.OWNER, takes, state, "", List.of(gives), null, null, false,
                     Where.named(name));
         }
@@ -160,12 +180,22 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
 
         /** This step, its link bounded. */
         public Step within(Duration bound) {
-            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where);
+            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where, call, writes);
         }
 
         /** This step, said to wait forever. */
         public Step forever() {
-            return new Step(name, place, takes, on, profile, gives, waits, bound, true, where);
+            return new Step(name, place, takes, on, profile, gives, waits, bound, true, where, call, writes);
+        }
+
+        /** This step, running {@code call}. */
+        public Step calling(String call) {
+            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where, call, writes);
+        }
+
+        /** This step, said to come from {@code where}. */
+        public Step at(Where where) {
+            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where, call, writes);
         }
 
         /** Whether its link has a bound of its own, or is said to need none. */

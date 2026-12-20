@@ -2,7 +2,7 @@
 
 *The design record. F0 and F1 are built (§7.1, §7.2); the rest is not.*
 
-Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 not started.**
+Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 built 2026-12-19 (§7.3).**
 
 **The ask** (the author, 2026-12-18): a module outside `vexelray-gui`, used extensively by it but decoupled from it,
 for defining flows. *"To design a vexelray app, you define all the internal components, you have to be aware of the
@@ -238,6 +238,41 @@ which passes.
   ledger's steps; the model reads no body.
 - **The SPI does not yet contribute places.** `Environment.places()` is set by hand; `Profile.environment()` gives
   none until F3.
+
+### 7.3 What F2 found (2026-12-19)
+
+F2 is the processor reading `@Flows` and the wiring building what it read. `-api` gains `@Flows` and `Flow`, a builder
+whose methods do nothing (FQ1: the method is a declaration). The processor's `FlowReader` reads each static method that
+returns `Flow` from its source tree, and `-model`'s `FlowWriter` writes it into the wiring. The greeter has a flow,
+`Echo`: a line a client writes is shouted by the `Shouter` job and counted into `Echoes`, which the `Counter` owns.
+It runs on the JVM, replay included, and natively with no reachability config. `FlowsTest` (processor, six tests)
+covers the written wiring and the reader's refusals. The coordinator's `ask` place is tested in `FlowTest`.
+
+- **Steps are read, never run.** A step is a static method named `Type::method`: `decide(Type::m)` is `In -> Out`,
+  `mutate(S.class, Type::m)` is `(S, In) -> S` and gives `S`, `check(S.class, Type::m)` reads `S` and gives what it
+  returns, and `work(J.class)` runs the job. The reader takes one `return` of a chain from `Flow.on(X.class)`, resolving
+  names as javac would before attribution: the class and what it nests, single imports, the package, on-demand imports,
+  `java.lang`. A lambda, an overload, a non-static method, a local variable or a computed `Duration` is refused at the
+  flow, naming what was met. A sealed outcome gives each permitted subtype, so the outcome check sees them.
+- **A step that runs away from the coordinator has a topic of its own**, `Flow.asked(flow, step)`, a static field of
+  the wiring, and its answer goes back on `Flow.answered(flow)`. The job's own request and reply topics are untouched:
+  the job's mailbox for the flow calls `run` directly, so neither the printer nor the counter hears a reply meant for
+  the flow (the greeter test asserts it). A step on an owner runs in the owner's mailbox through its `Owned` handle, on
+  its lane. On a component, `Inboxes.step` marks that topic as the wiring's, as a bound state's topic is, so a component
+  that declares `@Hears` is not held to it.
+- **The coordinator is its `@Flows` class's inbox on the logic lane** (`Inboxes.coordinator`, which declares nothing
+  it hears). It is built at the end of the phase that builds the last of its places. A flow whose place some modes
+  leave out is refused for now, since a run there would wait on a step nobody answers. So are profile and wait steps
+  (F3, F4).
+- **Replay found that chains were not replayable.** A replay compares each send by `hashCode`, and atchung's
+  `Step.Transaction`, `Chain.Run` and `Waits.Enter` hashed object identities and the bus's run number. atchung now hashes
+  them by the step's name, the arguments, the chain's name and the link, and `Asked` and `Answered` leave the run out.
+  The coordinator finds the run an answer belongs to by the run the delivery carried (atchung's new `Out.delivered()`),
+  which the replay maps, rather than by the number in the payload, which it cannot map.
+- **Not here.** "Steps are functions" (`BodyCheck` over a step's body) is not run on flow steps yet, and a
+  ledger's state still does not count as owned (F2 takes `Owned<S>` owners only, as ruled when it started). The
+  processor refuses a `@Flows` class when `vexelray-runtime-flow` is not on the compile path, but no test covers
+  that, because the processor's tests have it on theirs.
 
 ---
 
