@@ -80,6 +80,15 @@ public interface Profile {
         return Set.of();
     }
 
+    /**
+     * Payload types whose messages each name an address, by canonical name, each to its accessor method (flows plan
+     * F3): what a flow's address trigger, {@code Flow.on(Trigger.class, address)}, filters by. The GUI's:
+     * {@code dev.vexelray.gui.core.Addressed}, by {@code address()}. None by default.
+     */
+    default Map<String, String> addressed() {
+        return Map.of();
+    }
+
     /** Annotations only this profile understands ({@code @Draw}); met under another profile, each is a compile error. */
     Set<String> annotations();
 
@@ -167,6 +176,7 @@ public interface Profile {
         }
         return new Environment(phases(), modes(), roots, handBacks, refused(), mainThreadForApplication(),
                 views().drives() ? views().floorPhase() : "", stages, views().ownPackages(),
-                views().drives() && views().drainsOnMain());
+                views().drives() && views().drainsOnMain(),
+                views().drives() ? List.of(new Environment.Place(Environment.VIEW, true)) : List.of(), addressed());
     }
 }

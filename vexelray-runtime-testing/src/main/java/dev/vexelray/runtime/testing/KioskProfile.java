@@ -130,6 +130,23 @@ public class KioskProfile implements Profile {
                 public void fill(int argb) {
                 }
             }
+            """,
+            """
+            package example.kiosk;
+            /** A message for one of the screen's keys, and which one: what a flow's address trigger filters by. */
+            public interface Addressed {
+                Object address();
+            }
+            """,
+            """
+            package example.kiosk;
+            /** A tap on one of the screen's keys. */
+            public record Tap(String key) implements Addressed {
+                public static final sibarum.atchung.Topic<Tap> TOPIC = sibarum.atchung.Topic.edge(Tap.class);
+                public Object address() {
+                    return key;
+                }
+            }
             """);
 
     /** {@link #SOURCES} with {@code more} after them, for {@code Compilation.of}. */
@@ -190,6 +207,12 @@ public class KioskProfile implements Profile {
     @Override
     public SettingSource settings() {
         return SettingSource.HOST;
+    }
+
+    /** A {@code Tap} names the key tapped, so a flow may start on one key's taps (flows plan F3). */
+    @Override
+    public Map<String, String> addressed() {
+        return Map.of(PACKAGE + ".Addressed", "address");
     }
 
     @Override

@@ -25,10 +25,28 @@ import java.util.Set;
  *                     (T2.6)
  * @param places       the places a flow's step may run in besides the runtime's own (flows plan §6): the GUI profile's
  *                     {@code view} and {@code timeline}; none for a headless runtime
+ * @param addressed    payload types whose messages each name an address, by canonical name, each to its accessor
+ *                     method (flows plan F3): what an address trigger filters by. The GUI's: {@code Addressed}, by
+ *                     {@code address()}; none for a headless runtime
  */
 public record Environment(List<String> phases, List<String> modes, List<Root> roots, List<HandBack> handBacks,
                           Map<String, String> refused, boolean applicationMainThread, String viewFloor,
-                          List<Stage> stages, Set<String> viewPackages, boolean viewsOnMain, List<Place> places) {
+                          List<Stage> stages, Set<String> viewPackages, boolean viewsOnMain, List<Place> places,
+                          Map<String, String> addressed) {
+
+    /**
+     * The place where a profile drives its views, when it drives any: the GUI thread's widget tick. A flow's
+     * {@code tell} step runs there (flows plan F3).
+     */
+    public static final String VIEW = "view";
+
+    /** An environment whose payloads name no address. */
+    public Environment(List<String> phases, List<String> modes, List<Root> roots, List<HandBack> handBacks,
+                       Map<String, String> refused, boolean applicationMainThread, String viewFloor,
+                       List<Stage> stages, Set<String> viewPackages, boolean viewsOnMain, List<Place> places) {
+        this(phases, modes, roots, handBacks, refused, applicationMainThread, viewFloor, stages, viewPackages,
+                viewsOnMain, places, Map.of());
+    }
 
     /** An environment that contributes no flow places. */
     public Environment(List<String> phases, List<String> modes, List<Root> roots, List<HandBack> handBacks,
@@ -104,6 +122,7 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
         stages = List.copyOf(stages);
         viewPackages = Set.copyOf(viewPackages);
         places = List.copyOf(places);
+        addressed = Map.copyOf(addressed);
         if (phases.isEmpty()) {
             throw new IllegalArgumentException("an environment has at least one phase");
         }

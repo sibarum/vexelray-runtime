@@ -207,7 +207,7 @@ public final class Generator {
         this.env = model.environment();
         this.plan = plan;
         this.target = target;
-        this.flows = new FlowWriter(model, plan);
+        this.flows = new FlowWriter(model, plan, target.viewDrainer());
     }
 
     /** Write the wiring for a model that checked clean, from the plan its check returned. */
@@ -788,7 +788,7 @@ public final class Generator {
             }
             after.add("host.daemons().after(host.lifecycle(), " + daemon + names + ");");
         }
-        after.addAll(flows.answers(p, field, daemon, state -> handle(field, state)));
+        after.addAll(flows.answers(p, field, daemon, state -> handle(field, state), this::valueField));
         for (After a : target.afters()) {
             if (a.part().equals(p.type().name())) {
                 after.add(a.statement().replace(After.FIELD, field));
@@ -1079,6 +1079,17 @@ public final class Generator {
                     .append(literal(e.getValue())).append(')');
         }
         src.append("));\n    }\n");
+    }
+
+    /** The field holding the part of {@code type}, a provided value's included: what a view step is told on. */
+    private String valueField(Type type) {
+        for (Map.Entry<Part, String> e : fields.entrySet()) {
+            if (e.getKey().type().equals(type)) {
+                return e.getValue();
+            }
+        }
+        throw new IllegalStateException("no field holds a " + type + ": the flows check lets a view step run only on"
+                + " a view or on a value one takes");
     }
 
     static String literal(String s) {

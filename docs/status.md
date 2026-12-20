@@ -49,7 +49,8 @@ generated wirings matched before and after, and the framework's binaries build n
   extension of atchung's `Chain`. F0, the coordinator over owner, job and decision steps with the retrigger policies,
   is built in `vexelray-runtime-flow`, and F1, the flow node and its checks on the wiring model, in `-model` (both
   2026-12-18). F2, `@Flows` read by the processor and written into the wiring, is built (2026-12-19); the greeter has
-  a flow. Not built: F3–F5. Its timeline step (F4) needs bindings B3.
+  a flow. F3, a profile's view place and address triggers through the SPI, is built (2026-12-20); the calculator's
+  explorer tools are flows. Not built: F4–F5. Its timeline step (F4) needs bindings B3.
 
 ## Open questions
 

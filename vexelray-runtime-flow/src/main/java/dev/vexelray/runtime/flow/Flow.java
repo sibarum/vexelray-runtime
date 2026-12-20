@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import dev.vexelray.runtime.api.Retrigger;
 import dev.vexelray.runtime.api.Stability;
@@ -130,6 +131,16 @@ public final class Flow {
         return new Ask<>(Objects.requireNonNull(asked, "asked"));
     }
 
+    /**
+     * A step told somewhere else, which nothing waits for (flows plan F3): an {@link Asked} is published on
+     * {@code told} and the run goes no further, so a told step ends its run, with a {@link sibarum.atchung.Stopped}.
+     * That is how a generated wiring places a step on a profile's told place, such as the GUI's view: the GUI never
+     * waits on a flow (§3), and whatever the step changes, readers see through bindings.
+     */
+    public static <E> Place<E> tell(Topic<Asked> told) {
+        return new Tell<>(Objects.requireNonNull(told, "told"));
+    }
+
     /** The topic a flow's step named {@code step} is asked on: {@code flow.<flow>.<step>}, private to the flow. */
     public static Topic<Asked> asked(String flow, String step) {
         return Topic.of("flow." + flow + "." + step, Asked.class);
@@ -155,11 +166,17 @@ public final class Flow {
         bus.publish(answered(flow), new Answered(asked.run(), reply));
     }
 
-    /** Where a flow's step runs, by what it touches: {@link #decide}, {@link #mutate}, {@link #work} or {@link #ask}. */
-    public sealed interface Place<E> permits Decide, Mutate, Work, Ask {
+    /**
+     * Where a flow's step runs, by what it touches: {@link #decide}, {@link #mutate}, {@link #work}, {@link #ask} or
+     * {@link #tell}.
+     */
+    public sealed interface Place<E> permits Decide, Mutate, Work, Ask, Tell {
     }
 
     record Ask<E>(Topic<Asked> topic) implements Place<E> {
+    }
+
+    record Tell<E>(Topic<Asked> topic) implements Place<E> {
     }
 
     record Decide<E>(Function<? super E, ?> fn) implements Place<E> {
@@ -335,6 +352,7 @@ public final class Flow {
         private int queueAtMost = DEFAULT_QUEUE;
         private Duration runWithin;
         private Place<? super Cancelled> onCancel;
+        private Predicate<? super E> only = e -> true;
 
         private Builder(String name, Topic<E> trigger) {
             this.name = name;
@@ -362,6 +380,15 @@ public final class Flow {
                 throw new IllegalStateException("flow '" + name + "': within(...) bounds a link made by then(...)");
             }
             links.set(links.size() - 1, links.get(links.size() - 1).bounded(Objects.requireNonNull(bound, "bound")));
+            return this;
+        }
+
+        /**
+         * Start runs only on the triggers {@code only} passes (flows plan F3): what an address trigger is, a press of
+         * one widget among every press. A trigger it refuses is not a trigger at all, so it meets no retrigger policy.
+         */
+        public Builder<E> where(Predicate<? super E> only) {
+            this.only = Objects.requireNonNull(only, "only");
             return this;
         }
 
@@ -438,9 +465,12 @@ public final class Flow {
             Flow flow = new Flow(name, ended);   // its ledger is set below, once built
             Retrigger policy = retrigger;
             int atMost = queueAtMost;
+            @SuppressWarnings("unchecked")
+            Predicate<Object> passes = (Predicate<Object>) only;   // the trigger topic carries only E
             boolean takesCancel = onCancel != null;
 
-            Step<Book, Object> admit = lb.step("admit", (b, t, out) -> flow.admit(b, t, out, policy, atMost, cancel));
+            Step<Book, Object> admit = lb.step("admit", (b, t, out) -> passes.test(t)
+                    ? flow.admit(b, t, out, policy, atMost, cancel) : b);
             Step<Book, Object> begin = lb.step("begin", Builder::pass);
             Step<Book, Object> steps = lb.step("steps", Builder::pass);
             Step<Book, Object> finished = lb.step("finished", (b, o, out) -> flow.finish(b, o, out, takesCancel));
@@ -472,6 +502,7 @@ public final class Flow {
                     case Work<?> w -> lb.step("work#" + n, asker(work(prefix + ".work#" + n, w, bus, jobs, answered)));
                     case Mutate<?> m -> m.step;
                     case Ask<?> a -> lb.step("ask#" + n, asker(a.topic));
+                    case Tell<?> t -> lb.step("tell#" + n, teller(t.topic));
                 });
             }
 
@@ -516,6 +547,14 @@ public final class Flow {
                 if (next != null) {
                     out.result(next);
                 }
+                return b;
+            };
+        }
+
+        /** The step that tells: send the request with the run's id, and give nothing, so the run ends here. */
+        private static Step.Body<Book, Object> teller(Topic<Asked> told) {
+            return (b, request, out) -> {
+                out.send(told, new Asked(out.run(), request));
                 return b;
             };
         }

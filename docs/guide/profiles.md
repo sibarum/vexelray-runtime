@@ -85,6 +85,7 @@ direct method reference.
 | `settings()` | Where `@Setting` values come from | `host.setting(k, def)` | the same, over `Shell` |
 | `views()` | How a `@View` is driven: its floor phase, what it may take, the drainer, whether on the main thread | none | the GUI thread, each frame |
 | `trustedValues()`, `trustedHandles()` | Types accepted as shareable on their own contract: values everywhere, handles only where a value crosses | | `Paint`, `Role`, `Ink`; `Feed`, `ImageSdg`, `TechniqueView` |
+| `addressed()` | Payloads that name an address, each by its accessor: what a flow's address trigger, `Flow.on(Trigger.class, "<address>")`, filters by. A profile that drives views also gets the `view` place for `Flow.tell` ([flows.md](../plans/flows.md) §7.4) | none | `Addressed::address` |
 | `annotations()` | Annotations only this profile understands; under another profile each is a compile error | | `@Draw`, `@InWindow` |
 | `modes()` | Run modes for `@OnMode` and the per-mode provider question | `session`, `fixed` | `session`, `fixed` |
 | `stages()` | Lifecycle stages beyond the three built in | none | none yet |

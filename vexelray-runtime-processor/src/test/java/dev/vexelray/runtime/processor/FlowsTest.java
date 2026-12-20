@@ -71,15 +71,15 @@ final class FlowsTest {
         Compiled c = compile(ENTRY, PRESS, SAVE, SAVED, COUNT, BUTTON, TALLY, WRITER, flows(SAVE_FLOW));
         assertTrue(c.ok(), c.toString());
         String wiring = c.generated("app/AppWiring.java");
-        assertTrue(wiring.contains("FLOW_0 = dev.vexelray.runtime.flow.Flow.asked(\"Saving.save\", \"writer\")"),
+        assertTrue(wiring.contains("FLOW_0 = dev.vexelray.runtime.flow.Flow.asked(\"app.Saving.save\", \"writer\")"),
                 wiring);
-        assertTrue(wiring.contains("FLOW_1 = dev.vexelray.runtime.flow.Flow.asked(\"Saving.save\", \"count\")"),
+        assertTrue(wiring.contains("FLOW_1 = dev.vexelray.runtime.flow.Flow.asked(\"app.Saving.save\", \"count\")"),
                 wiring);
         assertTrue(wiring.contains("dev.vexelray.runtime.core.Jobs.effect(host, \"app.Writer\", FLOW_0,"), wiring);
         assertTrue(wiring.contains("dev.vexelray.runtime.core.Inboxes.step(host, \"app.Tally\", \"<default>\","
-                + " \"app.Tally#Saving.save.count\", FLOW_1, asked -> { tallyCount.update(s -> app.Saving.count(s,"
+                + " \"app.Tally#app.Saving.save.count\", FLOW_1, asked -> { tallyCount.update(s -> app.Saving.count(s,"
                 + " (app.Saved) asked.request()));"), wiring);
-        assertTrue(wiring.contains("dev.vexelray.runtime.flow.Flow.on(\"Saving.save\", app.Press.TOPIC)"), wiring);
+        assertTrue(wiring.contains("dev.vexelray.runtime.flow.Flow.on(\"app.Saving.save\", app.Press.TOPIC)"), wiring);
         assertTrue(wiring.contains(".then(app.Press.class, dev.vexelray.runtime.flow.Flow.decide(app.Saving::ask))"),
                 wiring);
         assertTrue(wiring.contains(".within(java.time.Duration.ofMillis(2000L))"), wiring);
@@ -91,7 +91,7 @@ final class FlowsTest {
     void aStepHandedALambdaIsRefusedAtItsFlow() {
         compile(ENTRY, PRESS, SAVE, SAVED, COUNT, BUTTON, TALLY, WRITER,
                 flows("return Flow.on(Press.class).then(Press.class, Flow.decide(p -> new Save(\"x\")));"))
-                .errorAt("Flow 'Saving.save': decide(...) is handed a lambda: write the step as a static method and"
+                .errorAt("Flow 'app.Saving.save': decide(...) is handed a lambda: write the step as a static method and"
                         + " name it, Type::method", "static Flow save()");
     }
 
@@ -114,7 +114,7 @@ final class FlowsTest {
     void aFlowThatIsNotOneReturnOfTheBuilderIsRefused() {
         compile(ENTRY, PRESS, SAVE, SAVED, COUNT, BUTTON, TALLY, WRITER,
                 flows("Flow f = Flow.on(Press.class);\n        return f;"))
-                .errorAt("Flow 'Saving.save'", "static Flow save()");
+                .errorAt("Flow 'app.Saving.save'", "static Flow save()");
     }
 
     @Test

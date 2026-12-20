@@ -1,6 +1,7 @@
 package dev.vexelray.runtime.api;
 
 import java.time.Duration;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
@@ -20,6 +21,8 @@ import java.util.function.Function;
  *       owned, writing nothing;</li>
  *   <li>{@link #work}: a {@link Job}, run on its lane with what came before as its request; the next link takes its
  *       reply.</li>
+ *   <li>{@link #tell}: a static method of a value the profile's view takes and what came before, run where the profile
+ *       drives views, the run ending there.</li>
  * </ul>
  *
  * <p>Every flow says what a second trigger does to a run still open ({@link #retrigger} or {@link #queue}): there is
@@ -35,6 +38,16 @@ public final class Flow {
 
     /** A flow whose runs start on each {@code trigger}, an edge with its own topic. */
     public static Flow on(Class<?> trigger) {
+        return READ;
+    }
+
+    /**
+     * A flow whose runs start on the {@code trigger}s for one address only (flows plan F3): a press of one button among
+     * every press. {@code address} is the full address the trigger carries, as the profile defines it (the GUI's
+     * {@code "<tree>.<widget>"}), a string literal or a {@code static final String} constant; a trigger type the
+     * profile gives no address is a compile error.
+     */
+    public static Flow on(Class<?> trigger, String address) {
         return READ;
     }
 
@@ -91,12 +104,24 @@ public final class Flow {
         return Step.read();
     }
 
+    /**
+     * A step told on {@code on}, where the profile drives it (flows plan F3): a static method of an {@code on} and what
+     * came before, giving nothing, run on the profile's told place (the GUI's: the widget tick). {@code on} is a
+     * {@link View}, or a value one takes. Nothing waits for it, so it ends the run.
+     */
+    public static <T, X> Step<X> tell(Class<T> on, BiConsumer<T, ? super X> tell) {
+        return Step.read();
+    }
+
     /** The {@link Job} {@code job}, run on what came before; the next link takes its reply. */
     public static Step<Object> work(Class<?> job) {
         return Step.read();
     }
 
-    /** A step of a flow, taking an {@code X}: made by {@link #decide}, {@link #mutate}, {@link #check}, {@link #work}. */
+    /**
+     * A step of a flow, taking an {@code X}: made by {@link #decide}, {@link #mutate}, {@link #check}, {@link #work}
+     * or {@link #tell}.
+     */
     public static final class Step<X> {
 
         private static final Step<Object> READ = new Step<>();

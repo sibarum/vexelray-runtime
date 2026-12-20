@@ -401,4 +401,45 @@ class FlowTest {
                 () -> r.save().retrigger(Retrigger.IGNORE).build(r.tick.inbox("flow"), r.bus));
         assertTrue(e.getMessage().contains("has a work step and no job lane"), e.getMessage());
     }
+
+    @Test
+    void aToldStepIsHeardWhereItIsToldAndEndsTheRunWithNothingWaiting() {
+        Rig r = new Rig();
+        Topic<Flow.Asked> shake = Flow.asked("save", "shake");
+        // A view elsewhere, as a generated wiring places one on a profile's told place: it hears and never answers.
+        List<Object> told = new ArrayList<>();
+        r.tick.inbox("view").subscribe(shake, a -> told.add(a.request()), 64);
+        r.flow = Flow.on("save", Pressed.TOPIC)
+                .then(Pressed.class, Flow.tell(shake))
+                .retrigger(Retrigger.IGNORE)
+                .build(r.tick.inbox("flow"), r.bus);
+        r.bus.subscribe(r.flow.ended(), e -> r.ended.add(e.outcome()));
+
+        r.press("hi");
+        r.settle();
+
+        assertEquals(List.of(new Pressed("hi")), told);
+        assertEquals(0, r.flow.open(), "nothing waits on a told step: " + r.ended);
+        assertEquals(1, r.ended.size(), r.ended.toString());
+        assertTrue(r.ended.getFirst() instanceof sibarum.atchung.Stopped, "the run stops where it told: " + r.ended);
+    }
+
+    @Test
+    void aTriggerTheFlowsFilterRefusesStartsNoRunAndMeetsNoRetriggerPolicy() {
+        Rig r = new Rig();
+        r.flow = Flow.on("save", Pressed.TOPIC)
+                .where(p -> p.text().equals("save"))
+                .then(Pressed.class, Flow.decide(p -> new Saved(p.text())))
+                .retrigger(Retrigger.IGNORE)
+                .build(r.tick.inbox("flow"), r.bus);
+        r.bus.subscribe(r.flow.ended(), e -> r.ended.add(e.outcome()));
+
+        r.press("other");
+        r.press("save");
+        r.press("another");
+        r.settle();
+
+        assertEquals(List.of(new Saved("save")), r.ended, "only the press it is for ran, and IGNORE dropped none");
+        assertEquals(0, r.flow.dropped());
+    }
 }

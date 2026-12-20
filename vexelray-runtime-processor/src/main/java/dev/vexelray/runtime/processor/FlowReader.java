@@ -50,16 +50,22 @@ final class FlowReader {
     private static final String DURATION = "java.time.Duration";
     /** What the generated wiring builds each flow with. */
     private static final String COORDINATOR = "dev.vexelray.runtime.flow.Flow";
-    private static final Set<String> STEPS = Set.of("decide", "mutate", "check", "work");
+    private static final Set<String> STEPS = Set.of("decide", "mutate", "check", "work", "tell");
 
     private final Reader reader;
     private final Elements elements;
     private final Trees trees;
+    private final javax.lang.model.util.Types types;
+    /** The profile's addressed payload types, by canonical name, each to its accessor (flows plan F3). */
+    private final java.util.Map<String, String> addressed;
 
-    FlowReader(Reader reader, Elements elements, Trees trees) {
+    FlowReader(Reader reader, Elements elements, javax.lang.model.util.Types types, Trees trees,
+               java.util.Map<String, String> addressed) {
         this.reader = reader;
         this.elements = elements;
+        this.types = types;
         this.trees = trees;
+        this.addressed = addressed;
     }
 
     /** Every flow {@code type} declares that reads cleanly; what does not is refused through the reader. */
@@ -113,7 +119,7 @@ final class FlowReader {
         One(TypeElement type, ExecutableElement method) {
             this.type = type;
             this.method = method;
-            this.name = type.getSimpleName() + "." + method.getSimpleName();
+            this.name = type.getQualifiedName() + "." + method.getSimpleName();
         }
 
         Flow read() {
@@ -160,10 +166,17 @@ final class FlowReader {
             if (!called(root).equals("on") || !vocabulary(e, root, Reader.FLOW)) {
                 throw new Unread("it starts with " + root + ", where Flow.on(Trigger.class) was expected");
             }
-            TypeElement trigger = classLiteral(only(root));
+            List<? extends ExpressionTree> on = root.getArguments();
+            if (on.isEmpty() || on.size() > 2) {
+                throw new Unread("Flow.on(...) takes the trigger's class, and the one address it starts on, if any");
+            }
+            TypeElement trigger = classLiteral(on.get(0));
             Type triggerType = reader.flowPayload(trigger.asType());
             Flow.Builder flow = Flow.on(name, Type.of(type.getQualifiedName().toString()), triggerType)
                     .at(Reader.where(method, name));
+            if (on.size() == 2) {
+                flow.address(constant(on.get(1)), accessor(trigger));
+            }
 
             List<List<Flow.Step>> links = new ArrayList<>();
             for (MethodInvocationTree call : calls.subList(1, calls.size())) {
@@ -209,12 +222,15 @@ final class FlowReader {
             return flow.build();
         }
 
-        /** {@code Flow.decide(X::m)}, {@code mutate(S.class, X::m)}, {@code check(S.class, X::m)} or {@code work(J.class)}. */
+        /**
+         * {@code Flow.decide(X::m)}, {@code mutate(S.class, X::m)}, {@code check(S.class, X::m)}, {@code work(J.class)}
+         * or {@code tell(T.class, X::m)}.
+         */
         private Flow.Step step(TypeElement takes, ExpressionTree expression) {
             Type in = Type.of(takes.getQualifiedName().toString());
             if (!(expression instanceof MethodInvocationTree call) || !STEPS.contains(called(call))
                     || !vocabulary(receiver(call), call, Reader.FLOW)) {
-                throw new Unread("a step is Flow.decide, mutate, check or work, and it met " + expression);
+                throw new Unread("a step is Flow.decide, mutate, check, work or tell, and it met " + expression);
             }
             String kind = called(call);
             List<? extends ExpressionTree> args = call.getArguments();
@@ -241,6 +257,15 @@ final class FlowReader {
                         return Flow.Step.mutate(stepName(m), s, in, s).calling(call(m)).at(at);
                     }
                     return Flow.Step.check(stepName(m), s, in, gives(m.getReturnType()).toArray(Type[]::new))
+                            .calling(call(m)).at(at);
+                }
+                case "tell" -> {
+                    if (args.size() != 2) {
+                        throw new Unread("tell(...) takes the class it is told on and a static method");
+                    }
+                    TypeElement on = classLiteral(args.get(0));
+                    ExecutableElement m = reference(args.get(1), 2, kind);
+                    return Flow.Step.tell(stepName(m), Type.of(on.getQualifiedName().toString()), in)
                             .calling(call(m)).at(at);
                 }
                 default -> {   // work
@@ -288,8 +313,13 @@ final class FlowReader {
                 throw new Unread(ref + " takes " + m.getParameters().size() + " parameters, and " + kind + "(...)"
                         + " hands it " + arity);
             }
-            if (m.getReturnType().getKind() == TypeKind.VOID) {
+            boolean told = kind.equals("tell");
+            if (!told && m.getReturnType().getKind() == TypeKind.VOID) {
                 throw new Unread(ref + " gives nothing: a step gives the outcome the next link takes");
+            }
+            if (told && m.getReturnType().getKind() != TypeKind.VOID) {
+                throw new Unread(ref + " gives " + m.getReturnType() + ": a told step gives nothing, since nothing"
+                        + " waits for it (flows plan §3)");
             }
             return m;
         }
@@ -326,6 +356,49 @@ final class FlowReader {
 
         private boolean sameType(TypeMirror m, TypeElement state) {
             return m instanceof DeclaredType d && d.asElement().equals(state);
+        }
+
+        /** The accessor of the address {@code trigger} carries, as the profile names it; refused if it carries none. */
+        private String accessor(TypeElement trigger) {
+            for (java.util.Map.Entry<String, String> a : new java.util.TreeMap<>(addressed).entrySet()) {
+                TypeElement carrier = elements.getTypeElement(a.getKey());
+                if (carrier != null
+                        && types.isAssignable(types.erasure(trigger.asType()), types.erasure(carrier.asType()))) {
+                    return a.getValue();
+                }
+            }
+            throw new Unread(trigger.getSimpleName() + " carries no address this profile names"
+                    + (addressed.isEmpty() ? " (it names none)"
+                            : ": it names " + new java.util.TreeSet<>(addressed.keySet()))
+                    + ", so an address cannot start the flow");
+        }
+
+        /** A string literal, or a {@code static final String} constant named in scope: an address, as written. */
+        private String constant(ExpressionTree t) {
+            if (t instanceof com.sun.source.tree.LiteralTree l && l.getValue() instanceof String s) {
+                return s;
+            }
+            javax.lang.model.element.VariableElement field = null;
+            if (t instanceof MemberSelectTree ms) {
+                field = field(resolveType(ms.getExpression()), ms.getIdentifier().toString());
+            } else if (t instanceof com.sun.source.tree.IdentifierTree id) {
+                for (Element in = type; in instanceof TypeElement te && field == null; in = in.getEnclosingElement()) {
+                    field = field(te, id.getName().toString());
+                }
+            }
+            if (field != null && field.getConstantValue() instanceof String s) {
+                return s;
+            }
+            throw new Unread("an address is a string literal or a static final String constant, and it met " + t);
+        }
+
+        private javax.lang.model.element.VariableElement field(TypeElement owner, String name) {
+            for (javax.lang.model.element.VariableElement v : ElementFilter.fieldsIn(owner.getEnclosedElements())) {
+                if (v.getSimpleName().contentEquals(name)) {
+                    return v;
+                }
+            }
+            return null;
         }
 
         // --- the language's leaves -----------------------------------------------------------------------------

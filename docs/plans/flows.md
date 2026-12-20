@@ -1,8 +1,8 @@
 # Flows: what happens, in order, written in one place
 
-*The design record. F0 and F1 are built (§7.1, §7.2); the rest is not.*
+*The design record. F0–F3 are built (§7.1–§7.4); the rest is not.*
 
-Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 built 2026-12-19 (§7.3).**
+Status: **Proposed 2026-12-18; FQ1–FQ8 ruled the same day (§8); F0 and F1 built the same day (§7.1, §7.2); F2 built 2026-12-19 (§7.3); F3 built 2026-12-20 (§7.4).**
 
 **The ask** (the author, 2026-12-18): a module outside `vexelray-gui`, used extensively by it but decoupled from it,
 for defining flows. *"To design a vexelray app, you define all the internal components, you have to be aware of the
@@ -177,7 +177,7 @@ B3 first.
 | **F0** | The coordinator over owner, job and pure steps, with a hand-written wiring; retrigger policies | atchung's chain engine | A headless test drives a run through a mutation, a job and a bound, on `HandClock`, no sleeps |
 | **F1** | Flow nodes and checks on the wiring model | F0 | The §5 checks fail at the model with names |
 | **F2** | The processor reads `@Flows` and generates topics, senders, mailboxes, coordinator | F1 | The greeter gains a flow, on the JVM and natively, empty reachability config |
-| **F3** | The SPI's profile places; the GUI profile's `view` place and address triggers | F2 | The calculator's routing by address is gone |
+| **F3** | The SPI's profile places; the GUI profile's `view` place and address triggers | F2 | The calculator's routing by address is gone, for its fixed addresses (§7.4) |
 | **F4** | The `timeline` place, `play`, `Motion` | F3, bindings B3 | A flow waits on a fade under `Kron.virtual()`, no sleeps |
 | **F5** | The editor demo ported, one area at a time | F4 | Senders, mailboxes and records counted before and after |
 
@@ -273,6 +273,44 @@ covers the written wiring and the reader's refusals. The coordinator's `ask` pla
   ledger's state still does not count as owned (F2 takes `Owned<S>` owners only, as ruled when it started). The
   processor refuses a `@Flows` class when `vexelray-runtime-flow` is not on the compile path, but no test covers
   that, because the processor's tests have it on theirs.
+
+### 7.4 What F3 found (2026-12-20)
+
+F3 gives a profile its places and its addresses through the SPI. The GUI profile supplies both, and the calculator's
+explorer tools are flows. The author ruled four choices when F3 started, and a fifth during it:
+
+- The done-when covers fixed addresses only. The explorer's five tool buttons are flows. Each tape line's explore
+  button gets its address at run time, so it stays routed by hand (`Ui.pressed`), as do the chips, whose `Toggled` is
+  a state, which a flow cannot be triggered by.
+- A view step runs on a view-side object: `tell(PlotExplorer.class, ExplorerTools::zoomIn)`, a static
+  `(T, In) -> void`.
+- The coordinator stays on the logic lane (FQ3), so a press makes a round trip, about two frames.
+- Names are fully qualified, so they never collide. A flow is named by its class's canonical name and its method
+  (`dev.vexelray.demo.calculator.ExplorerTools.zoomingIn`), which changes F2's `Echo.echo`. An address trigger names
+  the full address, `"<tree>.<widget>"` (`"plot.zoomIn"`), compared by `equals`, so two windows' buttons of one name
+  never meet.
+
+What was built:
+
+- **The vocabulary is the runtime's, not the GUI's.** §6 had the GUI ship `press(id)` and `tell(ui -> ...)` in a
+  module of its own. Instead `-api` has `Flow.on(Trigger.class, address)` and `Flow.tell(T.class, Type::m)`. A profile
+  says only which payloads carry an address and by which accessor (`Profile.addressed()`; the GUI's is
+  `Addressed::address`), and it gets a `view` place whenever it drives views (`Environment.VIEW`). The runtime still
+  names nothing of the GUI, and the processor reads one vocabulary whatever the profile.
+- **A told step ends its run.** `-flow`'s `tell` place publishes the step's `Asked` and gives no outcome, so the run
+  stops there (`Ended(Stopped)`), and nothing waits on the GUI (§3). The wiring hands the step to the view through the
+  profile's own drainer, `Views.mailbox`, so it runs in the widget tick like any view's mail. It runs on the view
+  itself or on a value one takes that the wiring builds. A host's root (the GUI's `Gui`) is not one, because the
+  wiring holds no field of it.
+- **An address filters before the retrigger policy.** `-flow`'s `where(...)` drops a trigger for another address
+  before it is admitted, so a press of another button is never a second trigger to `IGNORE` or `QUEUE`. The constant
+  may be a string literal or a `static final String`, which the processor reads as javac folded it.
+- **Tested** by `FlowTest` (a told step; a filtered trigger), `ViewFlowsTest` (processor, six tests, on the kiosk
+  test profile, which gained an addressed `Tap`), the GUI profile's table test (the accessor exists), and the
+  calculator run by `ottermate`. At a fixed pixel the pointer's reading went x = -5.2, -4.2, -3.3 over two presses of
+  zoom-in, back to -5.2 on reset, and to -6.6 on zoom-out.
+- **Not here.** A trigger by a predicate on run-time addresses (the explore buttons), state triggers (the chips),
+  and the `timeline` place (F4).
 
 ---
 

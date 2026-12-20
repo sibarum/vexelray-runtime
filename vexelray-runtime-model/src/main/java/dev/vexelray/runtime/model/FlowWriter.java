@@ -35,11 +35,14 @@ final class FlowWriter {
     private final Model model;
     private final Plan plan;
     private final Environment env;
+    /** The class whose static {@code mailbox} gives a view its mailboxes, or empty when the profile drives none. */
+    private final String drainer;
     /** Each step that is asked, by flow and step, to the static field holding its topic. */
     private final Map<String, String> topics = new LinkedHashMap<>();
 
-    FlowWriter(Model model, Plan plan) {
+    FlowWriter(Model model, Plan plan, String drainer) {
         this.model = model;
+        this.drainer = drainer;
         this.plan = plan;
         this.env = model.environment();
         int n = 0;
@@ -63,10 +66,13 @@ final class FlowWriter {
                             + " part some modes leave out is not written yet: its run would wait on a step nobody"
                             + " answers"));
                 }
-                if (s.place() == Flow.Place.PROFILE || s.place() == Flow.Place.WAIT) {
+                boolean view = s.place() == Flow.Place.PROFILE && s.profile().equals(Environment.VIEW) && s.on() != null
+                        && !drainer.isEmpty();
+                if (s.place() == Flow.Place.WAIT || s.place() == Flow.Place.PROFILE && !view) {
                     report.accept(new Problem(true, s.where(), "Flow '" + f.name() + "'s step '" + s.name()
-                            + "' is a " + s.place().name().toLowerCase(java.util.Locale.ROOT) + " step, which the"
-                            + " wiring does not write yet (flows plan F3, F4)"));
+                            + "' is a " + (s.place() == Flow.Place.WAIT ? "wait" : "step on '" + s.profile() + "'")
+                            + ", which the wiring does not write yet: a step told on a view is (flows plan F3), the"
+                            + " timeline and waits are F4's"));
                 }
             }
         }
@@ -97,8 +103,10 @@ final class FlowWriter {
      * @param field  the field {@code p} is held in
      * @param daemon the local holding its daemon, or {@code null} for a component or a job
      * @param handle the local holding its handle on a state, by the state
+     * @param value  the field holding a value the wiring built, by its type: what a step on a view is told on
      */
-    List<String> answers(Part p, String field, String daemon, java.util.function.Function<Type, String> handle) {
+    List<String> answers(Part p, String field, String daemon, java.util.function.Function<Type, String> handle,
+                         java.util.function.Function<Type, String> value) {
         List<String> out = new ArrayList<>();
         for (Flow f : model.flows()) {
             for (Flow.Step s : steps(f)) {
@@ -108,6 +116,13 @@ final class FlowWriter {
                 String topic = topics.get(key(f, s));
                 String answer = FLOW + ".answer(host.bus(), " + literal(f.name()) + ", asked, ";
                 String mailbox = literal(p.type().name() + "#" + f.name() + "." + s.name());
+                if (s.place() == Flow.Place.PROFILE) {
+                    String on = p.type().equals(s.on()) ? field : value.apply(s.on());
+                    out.add(drainer + ".mailbox(host, " + mailbox + ", " + topic + ", asked -> "
+                            + s.call().replace("::", ".") + "(" + on + ", (" + s.takes() + ") asked.request()), "
+                            + Generator.CAPACITY + ");");
+                    continue;
+                }
                 if (p instanceof Part.Job j) {
                     String lane = j.lane().equals(Part.Job.SHARED_LANE) ? "" : literal(j.lane()) + ", ";
                     out.add(Generator.JOBS + ".effect(host, " + literal(p.type().name()) + ", " + lane + topic
@@ -142,6 +157,11 @@ final class FlowWriter {
             String i = "        ";
             src.append(i).append(FLOW).append(".on(").append(literal(f.name())).append(", ")
                     .append(model.channel(f.trigger()).expression()).append(')');
+            if (f.address() != null) {
+                src.append("\n").append(i).append("        .where(t -> java.util.Objects.equals(t.")
+                        .append(f.address().accessor()).append("(), ").append(literal(f.address().value()))
+                        .append("))");
+            }
             for (Flow.Link l : f.links()) {
                 boolean first = true;
                 for (Flow.Step s : l.alternatives()) {
@@ -175,6 +195,9 @@ final class FlowWriter {
         if (s.place() == Flow.Place.PURE) {
             return FLOW + ".decide(" + s.call() + ")";
         }
+        if (s.place() == Flow.Place.PROFILE) {
+            return FLOW + ".tell(" + topics.get(key(f, s)) + ")";
+        }
         return FLOW + ".ask(" + topics.get(key(f, s)) + ")";
     }
 
@@ -192,6 +215,15 @@ final class FlowWriter {
 
     /** The part a step runs on: its state's owner, or its job; {@code null} for the coordinator's own. */
     private Part place(Flow.Step s) {
+        if (s.place() == Flow.Place.PROFILE && s.on() != null) {
+            for (Part p : model.parts()) {   // the first view that is or takes what the step is told on
+                if (p instanceof Part.Component c && c.view() && (c.type().equals(s.on())
+                        || c.params().stream().anyMatch(q -> q.type().equals(s.on())))) {
+                    return p;
+                }
+            }
+            return null;
+        }
         if (s.place() == Flow.Place.JOB) {
             return model.partOfClass(s.on());
         }
@@ -230,7 +262,8 @@ final class FlowWriter {
     }
 
     private static boolean asked(Flow.Step s) {
-        return s.place() == Flow.Place.OWNER || s.place() == Flow.Place.JOB;
+        return s.place() == Flow.Place.OWNER || s.place() == Flow.Place.JOB
+                || s.place() == Flow.Place.PROFILE && s.on() != null;
     }
 
     private static List<Flow.Step> steps(Flow f) {

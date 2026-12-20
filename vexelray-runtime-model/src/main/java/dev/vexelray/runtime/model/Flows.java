@@ -70,6 +70,13 @@ final class Flows {
         if (f.bound() != null && (f.bound().isZero() || f.bound().isNegative())) {
             error(f.where(), who + " bounds its run by " + f.bound() + ": a bound is more than zero");
         }
+        if (f.address() != null && model.environment().addressed().isEmpty()) {
+            error(f.where(), who + " starts on the address '" + f.address().value() + "', and this profile names no"
+                    + " address on any payload: an address trigger is for a profile whose messages carry one (the"
+                    + " GUI's)");
+        } else if (f.address() != null && f.address().value().isBlank()) {
+            error(f.where(), who + " starts on a blank address: name the one address its runs start on");
+        }
 
         Set<String> stepNames = new HashSet<>();
         List<Flow.Step> all = new ArrayList<>();
@@ -131,6 +138,11 @@ final class Flows {
                             + simple(s.gives()) + ". A step there is told and never answers, so nothing waits on"
                             + " it (flows plan §3): let it give nothing, and decide on the coordinator instead");
                 }
+                if (s.on() != null && s.profile().equals(Environment.VIEW) && !viewed(s.on())) {
+                    error(s.where(), step + " is told on " + s.on().simple() + ", which is no view, nor a value one"
+                            + " takes that this runtime builds. A step on the view runs on a @View, or on a provided"
+                            + " value one takes, so it is built where views are drained");
+                }
                 if (f.daemon()) {
                     error(s.where(), step + " runs on the profile's place '" + s.profile() + "', and the flow's"
                             + " coordinator is a daemon. A flow on a daemon is one whose steps are all off the"
@@ -140,6 +152,21 @@ final class Flows {
             case PURE, WAIT -> {
             }
         }
+    }
+
+    /**
+     * Whether {@code type} is a view, or a value one takes that this runtime builds (a provided value, a part): what a
+     * step on the view may run on. A host's root is not one: the wiring holds none of its own to hand the step.
+     */
+    private boolean viewed(Type type) {
+        boolean built = model.parts().stream().anyMatch(q -> q.type().equals(type));
+        for (Part p : model.parts()) {
+            if (p instanceof Part.Component c && c.view()
+                    && (c.type().equals(type) || built && c.params().stream().anyMatch(q -> q.type().equals(type)))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void owner(String step, Flow.Step s) {

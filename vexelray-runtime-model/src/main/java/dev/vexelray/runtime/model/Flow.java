@@ -26,9 +26,32 @@ import java.util.Objects;
  * @param onCancel  the one step a cancelled run takes (FQ5), or {@code null}
  * @param daemon    its coordinator is a daemon ({@code @Flows(daemon = true)}, FQ3), not on the logic lane
  * @param where     the flow's declaration
+ * @param address   the one address its trigger must name for a run to start (flows plan F3), or {@code null} for
+ *                  every trigger
  */
 public record Flow(String name, Type declaring, Type trigger, List<Type> ends, Retrigger retrigger, int queue,
-                   List<Link> links, Duration bound, Step onCancel, boolean daemon, Where where) {
+                   List<Link> links, Duration bound, Step onCancel, boolean daemon, Where where,
+                   Address address) {
+
+    /** A flow every trigger starts. */
+    public Flow(String name, Type declaring, Type trigger, List<Type> ends, Retrigger retrigger, int queue,
+                List<Link> links, Duration bound, Step onCancel, boolean daemon, Where where) {
+        this(name, declaring, trigger, ends, retrigger, queue, links, bound, onCancel, daemon, where, null);
+    }
+
+    /**
+     * An address trigger's address (flows plan F3): a run starts only on a trigger whose {@code accessor()} equals
+     * {@code value}, the full address, as the profile names addresses ({@link Environment#addressed()}).
+     *
+     * @param value    the address, as written: a string literal or a constant's value
+     * @param accessor the trigger's method that gives its address
+     */
+    public record Address(String value, String accessor) {
+        public Address {
+            Objects.requireNonNull(value, "value");
+            Objects.requireNonNull(accessor, "accessor");
+        }
+    }
 
     /** {@code java.lang.Object}: as a link's type, it takes any outcome; as a flow's end, any outcome may end it. */
     public static final Type ANY = Type.of("java.lang.Object");
@@ -102,7 +125,7 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
      * @param place   where it runs
      * @param takes   what it takes: the link's type, or the trigger for a step of the first link
      * @param on      for {@link Place#OWNER}, the state it reads or mutates; for {@link Place#JOB}, the job's class;
-     *                {@code null} otherwise
+     *                for {@link Place#PROFILE}, what it is told on, if anything; {@code null} otherwise
      * @param profile for {@link Place#PROFILE}, the place's name; empty otherwise
      * @param gives   the outcomes it may give, each a type the next link may take; empty for a step that gives none
      * @param waits   for {@link Place#WAIT}, which; {@code null} otherwise
@@ -125,8 +148,11 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             gives = List.copyOf(gives);
             Objects.requireNonNull(where, "where");
             Objects.requireNonNull(call, "call");
-            if ((place == Place.OWNER || place == Place.JOB) != (on != null)) {
-                throw new IllegalArgumentException(name + ": a step on an owner or a job, and only one, names it");
+            if ((place == Place.OWNER || place == Place.JOB) && on == null) {
+                throw new IllegalArgumentException(name + ": a step on an owner or a job names it");
+            }
+            if ((place == Place.PURE || place == Place.WAIT) && on != null) {
+                throw new IllegalArgumentException(name + ": a decision or a wait runs on nothing");
             }
             if ((place == Place.PROFILE) == profile.isEmpty()) {
                 throw new IllegalArgumentException(name + ": a step on a profile place, and only one, names it");
@@ -165,6 +191,15 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
         /** The job {@code job}, run on what the step takes. */
         public static Step work(String name, Type job, Type takes, Type... gives) {
             return new Step(name, Place.JOB, takes, job, "", List.of(gives), null, null, false, Where.named(name));
+        }
+
+        /**
+         * A step told on {@code on} where the profile drives views ({@link Environment#VIEW}, flows plan F3): it gives
+         * nothing, so nothing waits on it.
+         */
+        public static Step tell(String name, Type on, Type takes) {
+            return new Step(name, Place.PROFILE, takes, on, Environment.VIEW, List.of(), null, null, false,
+                    Where.named(name));
         }
 
         /** A step on the profile's place {@code profile}. */
@@ -222,6 +257,7 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
         private Step onCancel;
         private boolean daemon;
         private Where where;
+        private Address address;
 
         private Builder(String name, Type declaring, Type trigger) {
             this.name = name;
@@ -264,6 +300,12 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             return this;
         }
 
+        /** Start runs only on the trigger that names {@code value}, read by its {@code accessor}. */
+        public Builder address(String value, String accessor) {
+            this.address = new Address(value, accessor);
+            return this;
+        }
+
         public Builder daemon() {
             this.daemon = true;
             return this;
@@ -275,7 +317,8 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
         }
 
         public Flow build() {
-            return new Flow(name, declaring, trigger, ends, retrigger, queue, links, bound, onCancel, daemon, where);
+            return new Flow(name, declaring, trigger, ends, retrigger, queue, links, bound, onCancel, daemon, where,
+                    address);
         }
     }
 }
