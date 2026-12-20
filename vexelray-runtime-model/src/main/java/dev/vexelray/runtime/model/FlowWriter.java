@@ -181,7 +181,7 @@ final class FlowWriter {
                 for (Flow.Step s : l.alternatives()) {
                     src.append("\n").append(i).append("        .");
                     if (s.place() == Flow.Place.WAIT) {
-                        src.append(waits(s));
+                        src.append(waits(f, s));
                     } else {
                         src.append(first ? "then" : "or").append('(').append(s.takes()).append(".class, ")
                                 .append(place(f, s)).append(')');
@@ -202,10 +202,34 @@ final class FlowWriter {
             }
             src.append("\n").append(i).append("        ").append(f.retrigger() == Flow.Retrigger.QUEUE
                     ? ".queue(" + f.queue() + ")" : ".retrigger(" + RETRIGGER + "." + f.retrigger() + ")");
-            src.append("\n").append(i).append("        .build(").append(Generator.INBOXES).append(".coordinator(host, ")
-                    .append(literal(f.declaring().name())).append(", ").append(literal(Part.Component.DEFAULT_LANE))
-                    .append("), host.bus());\n");
+            src.append("\n").append(i).append("        .build(");
+            if (onTheView(f)) {
+                src.append(drainer).append(".coordinator(host)");
+            } else {
+                src.append(Generator.INBOXES).append(".coordinator(host, ").append(literal(f.declaring().name()))
+                        .append(", ").append(literal(Part.Component.DEFAULT_LANE)).append(')');
+            }
+            src.append(", host.bus());\n");
         }
+    }
+
+    /**
+     * Whether every place of {@code f} is a view (flows-first P3): each step told on one, or a wait, a during's step
+     * told on one too. Its coordinator then runs on the view's own queue, the profile drainer's {@code coordinator(host)},
+     * so what it tells the view is told in the pass that dispatched what it heard; measured, a coordinator on the logic
+     * lane told a drag's every move a frame late. Nothing of the application's runs on the coordinator of such a flow:
+     * a decision, a check, a mutation or work would, and keeps it on the lane, off the view's thread (T7.2).
+     */
+    private boolean onTheView(Flow f) {
+        if (drainer.isEmpty()) {
+            return false;
+        }
+        for (Flow.Step s : steps(f)) {
+            if (s.place() != Flow.Place.WAIT && !told(s)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Whether a coordinator is written in {@code phase}, which then has a method even if it builds no part. */
@@ -213,12 +237,23 @@ final class FlowWriter {
         return model.flows().stream().anyMatch(f -> home(f).equals(phase));
     }
 
-    /** A wait, as the coordinator's builder takes it: {@code any(...)}, {@code all(..., Join::new)} or {@code none(...)}. */
-    private String waits(Flow.Step s) {
+    /**
+     * A wait, as the coordinator's builder takes it: {@code any(...)}, {@code all(..., Join::new)}, {@code none(...)},
+     * or {@code during(stream, each).until(ends...)}.
+     */
+    private String waits(Flow f, Flow.Step s) {
         Flow.Waiting w = s.waiting();
+        if (s.waits() == Flow.Wait.DURING) {   // flows-first P3
+            StringBuilder d = new StringBuilder("during(").append(branch(f, w.branches().get(0))).append(", ")
+                    .append(place(f, w.each())).append(").until(");
+            for (int n = 1; n < w.branches().size(); n++) {
+                d.append(n == 1 ? "" : ", ").append(branch(f, w.branches().get(n)));
+            }
+            return d.append(')').toString();
+        }
         StringBuilder b = new StringBuilder(s.waits().name().toLowerCase(java.util.Locale.ROOT)).append('(');
         for (int n = 0; n < w.branches().size(); n++) {
-            b.append(n == 0 ? "" : ", ").append(branch(w.branches().get(n)));
+            b.append(n == 0 ? "" : ", ").append(branch(f, w.branches().get(n)));
         }
         if (s.waits() == Flow.Wait.ALL) {
             b.append(", ").append(w.join());
@@ -231,10 +266,17 @@ final class FlowWriter {
     }
 
     /** One branch: atchung's message branch on the payload's edge, filtered by address, arriving as its record. */
-    private String branch(Flow.Branch b) {
+    private String branch(Flow f, Flow.Branch b) {
         String topic = model.channel(b.message()).expression();
         if (b.address() == null && b.as() == null) {
             return BRANCH + ".of(" + topic + ")";
+        }
+        if (b.address() != null && b.address().trigger()) {
+            // At the address the run's trigger carried (flows-first P3): atchung hands the filter what the run started
+            // with, which for a flow's steps is its trigger.
+            String filter = "(first, m) -> java.util.Objects.equals(m." + b.address().accessor() + "(), (("
+                    + f.trigger() + ") first)." + f.address().accessor() + "())";
+            return BRANCH + ".ofRun(" + topic + ", " + filter + (b.as() == null ? "" : ", " + b.asCall()) + ")";
         }
         String filter = b.address() == null ? "(in, m) -> true" : "(in, m) -> " + matches("m", b.address());
         return BRANCH + ".of(" + topic + ", " + filter + (b.as() == null ? "" : ", " + b.asCall()) + ")";
@@ -339,12 +381,7 @@ final class FlowWriter {
     }
 
     private static List<Flow.Step> steps(Flow f) {
-        List<Flow.Step> all = new ArrayList<>();
-        f.links().forEach(l -> all.addAll(l.alternatives()));
-        if (f.onCancel() != null) {
-            all.add(f.onCancel());
-        }
-        return all;
+        return f.steps();
     }
 
     private static String key(Flow f, Flow.Step s) {

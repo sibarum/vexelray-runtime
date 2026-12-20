@@ -92,11 +92,7 @@ final class Flows {
         }
 
         Set<String> stepNames = new HashSet<>();
-        List<Flow.Step> all = new ArrayList<>();
-        f.links().forEach(l -> all.addAll(l.alternatives()));
-        if (f.onCancel() != null) {
-            all.add(f.onCancel());
-        }
+        List<Flow.Step> all = f.steps();
         for (Flow.Step s : all) {
             if (!stepNames.add(s.name())) {
                 error(s.where(), who + " has two steps named '" + s.name() + "'. Each step's topic is "
@@ -126,10 +122,25 @@ final class Flows {
         } else if (channels.size() > 1) {
             error(f.where(), who + " starts on " + f.trigger().simple() + ", which declares " + channels.size()
                     + " Topics: a payload declares one (T4.1)");
-        } else if (channels.get(0).state()) {
+        } else if (channels.get(0).state() && !followsItsOwnStream(f)) {
             error(f.where(), who + " starts on " + f.trigger().simple() + ", a state. A flow starts on an edge, a"
                     + " thing that happened; a change of state is heard with @Changed, which may publish one");
         }
+    }
+
+    /**
+     * Whether the flow's first link is a during over its own trigger (flows-first P3): a slider's drag, which the GUI
+     * publishes as a state, the value as it moves (T3.8), started by its first change and followed to its end. Such a
+     * flow may start on a state, since no change of it is heard as a thing that happened: every one, the first
+     * included, is an item of the stream, folded to the last in a frame as the state is, and nothing decides on one.
+     */
+    private static boolean followsItsOwnStream(Flow f) {
+        if (f.links().isEmpty()) {
+            return false;
+        }
+        Flow.Step first = f.links().get(0).alternatives().get(0);
+        return first.waits() == Flow.Wait.DURING && first.waiting() != null
+                && first.waiting().branches().get(0).message().equals(f.trigger());
     }
 
     // --- places (§2) ------------------------------------------------------------------------------------------------
@@ -240,6 +251,13 @@ final class Flows {
         }
         if (s.waiting() != null) {
             branches(step, s);
+            for (Flow.Branch b : s.waiting().branches()) {
+                if (b.address() != null && b.address().trigger() && f.address() == null) {
+                    error(s.where(), step + " hears " + b.message().simple() + " at its trigger's address, and "
+                            + who + " starts on every " + f.trigger().simple() + ", at none: start it on an address,"
+                            + " Flow.on(" + f.trigger().simple() + ".class, \"<tree>.<widget>\")");
+                }
+            }
         }
         boolean closed = s.waiting() != null && s.waiting().before() != null;
         if (closed && s.waits() != Flow.Wait.NONE) {
@@ -271,6 +289,9 @@ final class Flows {
         if (s.waits() == Flow.Wait.ALL && w.join().isEmpty()) {
             error(s.where(), step + " waits for all of its branches and names no record to join them into");
         }
+        if (s.waits() == Flow.Wait.DURING) {
+            during(step, s);
+        }
         Set<String> plain = new HashSet<>();
         for (Flow.Branch b : w.branches()) {
             List<Channel> channels = model.channelsOf(b.message());
@@ -290,6 +311,45 @@ final class Flows {
                         + " apart by address, or wait for it once");
             }
         }
+    }
+
+    /**
+     * A stream until an end (flows-first P3, FFQ2): an end named, and a step for each item that answers nothing the run
+     * waits on, so a move never waits on a round trip: told on a view, or a mutation, whose state after goes nowhere.
+     */
+    private void during(String step, Flow.Step s) {
+        Flow.Waiting w = s.waiting();
+        if (w.branches().size() < 2) {
+            error(s.where(), step + " hears " + w.branches().get(0).message().simple() + " and names nothing that ends"
+                    + " it, so only its bound would: say what does, until(Flow.heard(...))");
+        }
+        Flow.Step each = w.each();
+        if (each == null) {
+            error(s.where(), step + " hears a stream and names no step for each item of it");
+            return;
+        }
+        boolean told = each.place() == Flow.Place.PROFILE && Environment.VIEW.equals(each.profile());
+        boolean mutates = each.place() == Flow.Place.OWNER && each.writes();
+        if (!told && !mutates) {
+            error(each.where(), step + " runs '" + each.name() + "' for each item, which is " + what(each) + ". A"
+                    + " during's step is told on a view, Flow.tell, or a mutation, Flow.mutate: one that answers would"
+                    + " hold a run that is already waiting for its end, and what a decision gives would go nowhere");
+        }
+        Type item = w.branches().get(0).arrives();
+        if (!each.takes().equals(item) && !each.takes().equals(Flow.ANY)) {
+            error(each.where(), step + " runs '" + each.name() + "' for each " + item.simple() + ", and it takes "
+                    + each.takes().simple());
+        }
+    }
+
+    private static String what(Flow.Step s) {
+        return switch (s.place()) {
+            case PURE -> "a decision";
+            case OWNER -> "a check";
+            case JOB -> "work";
+            case PROFILE -> "a step on '" + s.profile() + "'";
+            case WAIT -> "a wait";
+        };
     }
 
     // --- outcomes (§5, today's chain check) ------------------------------------------------------------------------

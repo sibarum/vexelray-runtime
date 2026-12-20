@@ -124,6 +124,34 @@ public final class Flow {
         return this;
     }
 
+    /**
+     * A new link that hears a stream until an end (flows-first P3): each message {@code stream} hears runs {@code each},
+     * and the link stays open until the first of {@link #until}'s arrives; the run goes on with that. A drag the
+     * application follows is one run:
+     *
+     * <pre>{@code
+     * Flow.on(Slider.Changed.class, "mixer.volume")
+     *     .during(Flow.heardAtTrigger(Slider.Changed.class), Flow.tell(Meter.class, Meters::show))
+     *     .until(Flow.heardAtTrigger(Slider.Committed.class))
+     *     .within(Duration.ofMinutes(1))
+     *     .then(Slider.Committed.class, Flow.mutate(Mix.class, Mixes::commit))
+     * }</pre>
+     *
+     * <p>What the link is entered with is the stream's first item when the stream hears it, so the move that started
+     * the run is told too. {@code each} is told on a view ({@link #tell}) or a mutation ({@link #mutate}): it answers
+     * nothing the run waits on, so a move never waits on a round trip, and the state a mutation gives goes nowhere;
+     * anything else is a compile error. A move that would start the flow while its run follows the same address is that
+     * run's, not a new trigger. Bounded as every wait is, the whole of it.
+     */
+    public <X> Flow during(Heard<X> stream, Step<? super X> each) {
+        return this;
+    }
+
+    /** What ends the {@link #during} just before it: the first to arrive closes it, and the run goes on with it. */
+    public Flow until(Heard<?>... ends) {
+        return this;
+    }
+
     /** Close the last link's window, a {@link #none}, with the first {@code message} rather than a time. */
     public Flow before(Class<?> message) {
         return this;
@@ -165,6 +193,15 @@ public final class Flow {
      * names addresses; a string literal or a {@code static final String}. It arrives as itself.
      */
     public static <X> Heard<X> heard(Class<X> message, String address) {
+        return Heard.read();
+    }
+
+    /**
+     * A {@code message} at the address the run's trigger carried (flows-first P3): in a flow that starts on a family,
+     * {@code "<tree>.<stem>.*"}, the one row's widget its run began on, never written out. A flow that starts on no
+     * address has no such address, and is a compile error.
+     */
+    public static <X> Heard<X> heardAtTrigger(Class<X> message) {
         return Heard.read();
     }
 

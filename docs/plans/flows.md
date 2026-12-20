@@ -445,6 +445,75 @@ CSV and reads it back.
   - The GUI's own path (a `tell` to a view, a widget write, the draw's causes) is carried by the same mailboxes, but
     no recorded GUI run checks it yet. P4 will need one.
 
+### 7.9 What flows-first P3 found (2026-12-20)
+
+vexelray-framework's `docs/plans/flows-first.md` P3, FFQ2: **a run hears a stream until an end**. Done when a drag the
+application follows is one run, and its moves reach the view in the tick they arrive, measured under automation.
+vexelray-framework's `DragWitnessTest` drags a slider one frame per move and reads the probe's CSV back.
+
+```java
+Flow.on(Slider.Changed.class, "main.level")
+    .during(Flow.heardAtTrigger(Slider.Changed.class), Flow.tell(Shown.class, Drags::moved))
+    .until(Flow.heardAtTrigger(Slider.Committed.class))
+    .within(Duration.ofMinutes(1))
+    .then(Slider.Committed.class, Flow.tell(Shown.class, Drags::dropped))
+    .retrigger(Retrigger.IGNORE);
+```
+
+- **The mechanism is a new atchung link, `during(stream, ledger, each).until(ends...)`.** It is a wait whose first
+  branch is the stream: each arrival on it posts `each` as a step of the run, and the wait stays open. The first end
+  to arrive finishes it, and the run goes on with that end. It is bounded like every wait, the whole of it. The
+  outcome it is entered with is the stream's first item when the stream takes it, so the press or move that started
+  the run is told too. What `each` gives is dropped, and `each` may not hold the run, because the run is already
+  waiting in the `during`. The ledger refuses a hold there by name.
+- **A stream belongs to its run by where it comes from, not by a key the application writes** (chains ruling 9).
+  atchung gained `Branch.ofRun`, a filter given what the root run started with: for a flow, its trigger. `-api`
+  gained `Flow.heardAtTrigger(M.class)`, a message at the address the trigger carried, so two drags at once each hear
+  only their own widget, and a family of rows needs no address written out. The model's `Address.ofTrigger` is
+  written as `Branch.ofRun(TOPIC, (first, m) -> Objects.equals(m.address(), ((Trigger) first).address()))`.
+- **A move that would start the flow while a run of its key follows that stream belongs to the run.** It is not a
+  new trigger, so the retrigger policy never sees it. Without this, `IGNORE` counted every move as a dropped trigger,
+  and `QUEUE` would have queued a drag's moves as drags.
+- **The GUI publishes every continuous value as a state**, `Slider.CHANGED` among them, folded to the last per
+  address per frame (T3.8), and nothing marks the start of a drag. So a flow **may start on a state, but only to
+  follow it**: when its first link is a `during` over the trigger's own topic. The rule that a flow starts on an edge
+  exists so that a single change of state is not taken for a thing that happened. A flow that only follows the stream
+  never does that: every change, the first included, is an item, and nothing decides on one. Refusing it would refuse
+  safe code. Any other flow on a state is still refused.
+- **Measured, a coordinator on the logic lane told every move a frame late.** The slider publishes in pass *n*. The
+  coordinator on `vexel-logic` takes the move and tells the view, which drains it in pass *n+1*. The witness first
+  showed 12 of 13 moves one pass late, and the first one three passes late, including starting its run. So **a flow
+  whose every place is a view is coordinated on the view's own queue.** Those places are told steps, waits, and a
+  `during` whose step is told. The profile's drainer gives that queue as `coordinator(host)`. vexelray-gui's SPI
+  gained `Seams.queue()` and `Seams.keepBoundsWith(alarm, overdue)`, so the run's bound is kept with the framework's
+  timer. Measured again, all 13 moves are told in the pass that dispatched them, in one run's cause. Nothing of the
+  application's runs on the GUI thread that did not before: a told step runs on the view anyway. A flow with a
+  decision, a check, a mutation, work or a played step keeps its coordinator on the lane, since putting those on the
+  view's thread is what T7.2 forbids. The calculator's four tell-only explorer flows are coordinated on the view now,
+  so a press reaches the view a frame sooner.
+- **A tick with no alarm refused the first bounded run there, by name**, as atchung's chains do. That is how the
+  missing alarm was found: the witness failed at start, not at the first bound.
+- **The model**: `Wait.DURING`, `Waiting.each`, and `Flow.steps()`. That last one is every step a flow runs, a
+  `during`'s included, so every walk over a flow's steps finds the told step to place and name. The checks:
+  - a `during` names an end;
+  - its step is told on a view or a mutation, for the reasons each check's message gives;
+  - its step takes what the stream arrives as;
+  - a branch at the trigger's address needs a flow that starts on one.
+- **Tested**:
+  - atchung: `ChainTreeTest`, five cases. Items run and the end goes on, with no item after it. The entered outcome is
+    the first item. The bound. A `during` with no `until`, and an `until` with no `during`. A stream filtered by its
+    run's start.
+  - `-flow`: `FlowTest`, three cases. A drag is one run with no move dropped. Two drags at once. The refusals.
+  - The processor: `WaitFlowsTest`, five cases. The written `during` on the view's queue. A decision as its step. No
+    `until`. The trigger's address with none. A state trigger only to follow it.
+  - Under automation: vexelray-framework's `DragWitnessTest`.
+  - tactroller's suite.
+- **Not here.**
+  - A `during`'s step on a mutation is allowed and tested in the model, but no witness runs one.
+  - `SplitPane.RESIZED` and the other states are the same shape as the slider's, and none is a flow yet.
+  - Starting a drag on its press rather than its first change needs an edge the GUI does not publish. The slider's
+    first `Changed` is its press, since a press moves the thumb, so nothing here needed one.
+
 ## 8. Open questions
 
 All ruled by the author, 2026-12-18.

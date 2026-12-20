@@ -38,6 +38,7 @@ final class WaitFlowsTest {
                 + "    static Flow ask() {\n        " + body + "\n    }\n"
                 + "    static void light(Lamp lamp, Object o) { lamp.lit = true; }\n"
                 + "    static void dim(Lamp lamp, Declined d) { lamp.lit = false; }\n"
+                + "    static void glow(Lamp lamp, Object o) { lamp.lit = true; }\n"
                 + "}\n";
     }
 
@@ -134,5 +135,75 @@ final class WaitFlowsTest {
                         + " Confirmed::new).forever()"
                         + ".then(Confirmed.class, Flow.tell(Lamp.class, Asking::light)).retrigger(Retrigger.IGNORE);"))
                 .errorAt("has no constructor of 2 parameters, and all(...) hands it 2", "static Flow ask()");
+    }
+
+    // ------------------------------------------------------------------------------- during (flows-first P3)
+
+    Compiled compileFlows(String flows) {
+        return compile(ViewFlowsTest.ENTRY, ViewFlowsTest.NOTE, ViewFlowsTest.LAMP, ViewFlowsTest.RECIPES,
+                ViewFlowsTest.BOARD, OUTCOMES, flows);
+    }
+
+    @Test
+    void aDuringTellsEachItemOfItsStreamAtItsTriggersAddressUntilItsEnd() {
+        String w = wiring("return Flow.on(Tap.class, \"lobby.row.*\")\n"
+                + "            .keyedByAddress()\n"
+                + "            .during(Flow.heardAtTrigger(Tap.class), Flow.tell(Lamp.class, Asking::light))\n"
+                + "            .until(Flow.heard(Note.class))\n"
+                + "            .within(Duration.ofMinutes(1))\n"
+                + "            .then(Note.class, Flow.tell(Lamp.class, Asking::glow))\n"
+                + "            .retrigger(Retrigger.IGNORE);");
+        assertTrue(w.contains(".during(sibarum.atchung.Branch.ofRun(example.kiosk.Tap.TOPIC, (first, m) ->"
+                + " java.util.Objects.equals(m.address(), ((example.kiosk.Tap) first).address())),"
+                + " dev.vexelray.runtime.flow.Flow.tell("), w);
+        assertTrue(w.contains(".until(sibarum.atchung.Branch.of(app.Note.TOPIC))\n"
+                + "                .within(java.time.Duration.ofMillis(60000L))\n"
+                + "                .then(app.Note.class,"), w);
+        // Every place a view's, so the coordinator is the view's own queue: a move is told in its own frame.
+        assertTrue(w.contains(".build(example.kiosk.Screens.coordinator(host), host.bus());"), w);
+    }
+
+    @Test
+    void aDuringWhoseStepDecidesIsRefused() {
+        compileFlows(flows("return Flow.on(Tap.class, \"lobby.go\")"
+                + ".during(Flow.heardAtTrigger(Tap.class), Flow.decide(Asking::pick)).until(Flow.heard(Note.class))"
+                + ".forever().retrigger(Retrigger.IGNORE);")
+                .replace("    static void dim", "    static Object pick(Tap t) { return t; }\n    static void dim"))
+                .errorAt("for each item, which is a decision. A during's step is told on a view", "");
+    }
+
+    @Test
+    void aDuringWithNoUntilIsRefused() {
+        compileFlows(flows("return Flow.on(Tap.class, \"lobby.go\")"
+                + ".during(Flow.heard(Tap.class), Flow.tell(Lamp.class, Asking::light))"
+                + ".forever().retrigger(Retrigger.IGNORE);"))
+                .errorAt("names nothing that ends it, so only its bound would", "");
+    }
+
+    @Test
+    void aBranchAtTheTriggersAddressInAFlowThatStartsOnNoneIsRefused() {
+        compileFlows(flows("return Flow.on(Tap.class)"
+                + ".during(Flow.heardAtTrigger(Tap.class), Flow.tell(Lamp.class, Asking::light))"
+                + ".until(Flow.heard(Note.class)).forever().retrigger(Retrigger.IGNORE);"))
+                .errorAt("at its trigger's address, and", "");
+    }
+
+    /** A state, as the GUI's slider publishes the value as it moves: the last in a frame. */
+    static final String LEVEL = IMPORTS + "public record Level(double value) {\n"
+            + "    public static final Topic<Level> TOPIC = Topic.state(Level.class);\n}\n";
+
+    @Test
+    void aFlowMayStartOnAStateOnlyToFollowItAsAStream() {
+        Compiled follows = compile(ViewFlowsTest.ENTRY, ViewFlowsTest.NOTE, ViewFlowsTest.LAMP, ViewFlowsTest.RECIPES,
+                ViewFlowsTest.BOARD, OUTCOMES, LEVEL,
+                flows("return Flow.on(Level.class)"
+                        + ".during(Flow.heard(Level.class), Flow.tell(Lamp.class, Asking::light))"
+                        + ".until(Flow.heard(Note.class)).within(Duration.ofMinutes(1)).retrigger(Retrigger.IGNORE);"));
+        assertTrue(follows.ok(), follows.toString());
+        compile(ViewFlowsTest.ENTRY, ViewFlowsTest.NOTE, ViewFlowsTest.LAMP, ViewFlowsTest.RECIPES,
+                ViewFlowsTest.BOARD, OUTCOMES, LEVEL,
+                flows("return Flow.on(Level.class).then(Level.class, Flow.tell(Lamp.class, Asking::light))"
+                        + ".retrigger(Retrigger.IGNORE);"))
+                .errorAt("starts on Level, a state. A flow starts on an edge", "");
     }
 }

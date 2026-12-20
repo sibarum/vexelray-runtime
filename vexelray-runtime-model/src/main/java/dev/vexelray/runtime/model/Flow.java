@@ -73,6 +73,23 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             return value.substring(0, value.length() - 1);
         }
 
+        /**
+         * The value of an address a branch names as its run's trigger's ({@code Flow.heardAtTrigger}, flows-first P3):
+         * the message must carry the address the trigger that started its run carried, whatever that was. No address
+         * the profile names is written so.
+         */
+        public static final String TRIGGER = "<trigger>";
+
+        /** An address that is the trigger's, read from the message with {@code accessor}. */
+        public static Address ofTrigger(String accessor) {
+            return new Address(TRIGGER, accessor);
+        }
+
+        /** Whether it is the trigger's address ({@link #ofTrigger}) rather than one written. */
+        public boolean trigger() {
+            return value.equals(TRIGGER);
+        }
+
         /** This address, its flow's retrigger policy applied to the runs of each address apart. */
         public Address keyedByIt() {
             return new Address(value, accessor, true);
@@ -116,11 +133,17 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
      *                 {@code app.Both::new}; empty otherwise
      * @param before   for {@link Wait#NONE}, the payload whose message closes the window instead of a time, or
      *                 {@code null}
+     * @param each     for {@link Wait#DURING}, the step run for each item of the stream, its first branch; the rest are
+     *                 its ends (flows-first P3). {@code null} otherwise
      */
-    public record Waiting(List<Branch> branches, String join, Type before) {
+    public record Waiting(List<Branch> branches, String join, Type before, Step each) {
         public Waiting {
             branches = List.copyOf(branches);
             Objects.requireNonNull(join, "join");
+        }
+
+        public Waiting(List<Branch> branches, String join, Type before) {
+            this(branches, join, before, null);
         }
     }
 
@@ -149,6 +172,27 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
     /** The topic a step's request is published on: the flow's name and the step's, so a trace reads in them. */
     public String topic(Step step) {
         return name + "." + step.name();
+    }
+
+    /**
+     * Every step the flow runs, in order: each link's alternatives, the step a {@link Wait#DURING} runs for each item of
+     * its stream after its wait (flows-first P3), and the step a cancelled run takes. What is placed, named and written
+     * is these; a walk over the links alone misses a during's.
+     */
+    public List<Step> steps() {
+        List<Step> all = new java.util.ArrayList<>();
+        for (Link l : links) {
+            for (Step s : l.alternatives()) {
+                all.add(s);
+                if (s.waiting() != null && s.waiting().each() != null) {
+                    all.add(s.waiting().each());
+                }
+            }
+        }
+        if (onCancel != null) {
+            all.add(onCancel);
+        }
+        return all;
     }
 
     /**
@@ -186,7 +230,11 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
     }
 
     /** Which wait (chains plan, ruled 2026-11-02). */
-    public enum Wait { ANY, ALL, NONE }
+    public enum Wait {
+        ANY, ALL, NONE,
+        /** A stream until an end (flows-first P3): a step for each item of the first branch, until one of the rest. */
+        DURING
+    }
 
     /**
      * One step of a flow.
@@ -311,7 +359,10 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             } else if (wait == Wait.NONE) {
                 gives.add(waiting.before() != null ? waiting.before() : Type.of("sibarum.atchung.Quiet"));
             } else {
-                for (Branch b : waiting.branches()) {
+                // A during goes on only with an end: its stream, branch 0, is its step's, not the next link's.
+                List<Branch> on = wait == Wait.DURING && !waiting.branches().isEmpty()
+                        ? waiting.branches().subList(1, waiting.branches().size()) : waiting.branches();
+                for (Branch b : on) {
                     if (!gives.contains(b.arrives())) {
                         gives.add(b.arrives());
                     }

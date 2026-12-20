@@ -6,6 +6,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -276,8 +278,8 @@ public final class Flow {
     }
 
     record Book(int open,Map<Object, Integer> openBy, List<Queued> queued, Map<Long, Chain.Resume> held,
-                Map<Long, Object> keyOf, int dropped) {
-        static final Book EMPTY = new Book(0, Map.of(), List.of(), Map.of(), Map.of(), 0);
+                Map<Long, Object> keyOf, int dropped, Set<Long> streaming) {
+        static final Book EMPTY = new Book(0, Map.of(), List.of(), Map.of(), Map.of(), 0, Set.of());
 
         int open(Object key) {
             return openBy.getOrDefault(key, 0);
@@ -286,14 +288,14 @@ public final class Flow {
         Book opened(Object key) {
             Map<Object, Integer> o = new HashMap<>(openBy);
             o.merge(key, 1, Integer::sum);
-            return new Book(open + 1, Map.copyOf(o), queued, held, keyOf, dropped);
+            return new Book(open + 1, Map.copyOf(o), queued, held, keyOf, dropped, streaming);
         }
 
         /** The run {@code run}, started for {@code key}, has begun: keep its key, for when it ends. */
         Book began(long run, Object key) {
             Map<Long, Object> k = new HashMap<>(keyOf);
             k.put(run, key);
-            return new Book(open, openBy, queued, held, Map.copyOf(k), dropped);
+            return new Book(open, openBy, queued, held, Map.copyOf(k), dropped, streaming);
         }
 
         Book closed(long run, Object key) {
@@ -303,35 +305,58 @@ public final class Flow {
             }
             Map<Long, Object> k = new HashMap<>(keyOf);
             k.remove(run);
-            return new Book(open - 1, Map.copyOf(o), queued, held, Map.copyOf(k), dropped);
+            Set<Long> s = new HashSet<>(streaming);
+            s.remove(run);   // a run cut while it streamed (a restart, its bound) streams no more
+            return new Book(open - 1, Map.copyOf(o), queued, held, Map.copyOf(k), dropped, Set.copyOf(s));
         }
 
         Book drop() {
-            return new Book(open, openBy, queued, held, keyOf, dropped + 1);
+            return new Book(open, openBy, queued, held, keyOf, dropped + 1, streaming);
         }
 
         Book enqueue(Object trigger) {
             List<Queued> q = new ArrayList<>(queued);
             q.add(new Queued(trigger, Cause.current()));   // the cause it was heard in, which its run begins under
-            return new Book(open, openBy, List.copyOf(q), held, keyOf, dropped);
+            return new Book(open, openBy, List.copyOf(q), held, keyOf, dropped, streaming);
         }
 
         Book dequeue(int at) {
             List<Queued> q = new ArrayList<>(queued);
             q.remove(at);
-            return new Book(open, openBy, List.copyOf(q), held, keyOf, dropped);
+            return new Book(open, openBy, List.copyOf(q), held, keyOf, dropped, streaming);
         }
 
         Book hold(long run, Chain.Resume resume) {
             Map<Long, Chain.Resume> h = new HashMap<>(held);
             h.put(run, resume);
-            return new Book(open, openBy, queued, Map.copyOf(h), keyOf, dropped);
+            return new Book(open, openBy, queued, Map.copyOf(h), keyOf, dropped, streaming);
         }
 
         Book release(long run) {
             Map<Long, Chain.Resume> h = new HashMap<>(held);
             h.remove(run);
-            return new Book(open, openBy, queued, Map.copyOf(h), keyOf, dropped);
+            return new Book(open, openBy, queued, Map.copyOf(h), keyOf, dropped, streaming);
+        }
+
+        /** Run {@code run} (a root run's id) has entered a during ({@code in}), or left it. */
+        Book streams(long run, boolean in) {
+            Set<Long> s = new HashSet<>(streaming);
+            if (in) {
+                s.add(run);
+            } else {
+                s.remove(run);
+            }
+            return new Book(open, openBy, queued, held, keyOf, dropped, Set.copyOf(s));
+        }
+
+        /** Whether a run started for {@code key} is in a during now. */
+        boolean streaming(Object key) {
+            for (long run : streaming) {
+                if (key.equals(keyOf.get(run))) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -430,22 +455,34 @@ public final class Flow {
      * One link: a step with its place, taking the outcomes of type {@code on}, as a {@code then} or an {@code or}; or a
      * wait, which {@code waits} adds to the run's chain, taking whatever came before.
      */
+    /**
+     * One link as written: a step (its place), a wait (what it waits for), or a during (its stream, the place each item
+     * runs at, and its ends), with its bound.
+     */
     private record Spec(boolean alternative, Class<?> on, Place<?> place, Duration within, boolean endless,
-                        Consumer<Chain.Builder<Book, Object>> waits) {
+                        Consumer<Chain.Builder<Book, Object>> waits, Branch<?> stream, Branch<?>[] ends) {
         static Spec step(boolean alternative, Class<?> on, Place<?> place) {
-            return new Spec(alternative, on, place, null, false, null);
+            return new Spec(alternative, on, place, null, false, null, null, null);
         }
 
         static Spec waiting(Consumer<Chain.Builder<Book, Object>> waits) {
-            return new Spec(false, null, null, null, false, waits);
+            return new Spec(false, null, null, null, false, waits, null, null);
+        }
+
+        static Spec during(Branch<?> stream, Place<?> each) {
+            return new Spec(false, null, each, null, false, null, stream, null);
         }
 
         Spec bounded(Duration d) {
-            return new Spec(alternative, on, place, d, endless, waits);
+            return new Spec(alternative, on, place, d, endless, waits, stream, ends);
         }
 
         Spec forever() {
-            return new Spec(alternative, on, place, within, true, waits);
+            return new Spec(alternative, on, place, within, true, waits, stream, ends);
+        }
+
+        Spec until(Branch<?>[] e) {
+            return new Spec(alternative, on, place, within, endless, waits, stream, e);
         }
 
         Spec then(Consumer<Chain.Builder<Book, Object>> more) {
@@ -453,7 +490,7 @@ public final class Flow {
             return new Spec(alternative, on, place, within, endless, c -> {
                 first.accept(c);
                 more.accept(c);
-            });
+            }, stream, ends);
         }
     }
 
@@ -482,7 +519,7 @@ public final class Flow {
 
         /** Or, when it is an {@code on} instead, run {@code place}'s step: an alternative in the last link. */
         public <X> Builder<E> or(Class<X> on, Place<? super X> place) {
-            if (links.isEmpty() || last().waits != null) {
+            if (links.isEmpty() || last().waits != null || last().stream != null) {
                 throw new IllegalStateException("flow '" + name + "': or(...) adds to a link made by then(...)");
             }
             links.add(Spec.step(true, Objects.requireNonNull(on, "on"), Objects.requireNonNull(place, "place")));
@@ -512,6 +549,38 @@ public final class Flow {
         public Builder<E> none(Branch<?>... branches) {
             Branch<?>[] b = branches.clone();
             links.add(Spec.waiting(c -> c.none(b)));
+            return this;
+        }
+
+        /**
+         * A new link that hears a stream until an end (flows-first P3): atchung's DURING. Each message {@code stream}
+         * takes runs {@code each}, in the run, and the link stays open until one of {@link #until}'s ends arrives; the
+         * run goes on with that. What the link is entered with is the stream's first item when the stream takes it, so
+         * a flow that starts on a drag's first move runs {@code each} on it too. {@code each} is told on a view
+         * ({@link #tell}) or a mutation ({@link #mutate}): it answers nothing the run waits for, so a move never waits
+         * on a round trip, and what a mutation gives is dropped. Bounded as every wait is, the whole of it.
+         */
+        public <X> Builder<E> during(Branch<X> stream, Place<? super X> each) {
+            Objects.requireNonNull(stream, "stream");
+            if (!(each instanceof Tell<?>) && !(each instanceof Mutate<?>)) {
+                throw new IllegalArgumentException("flow '" + name + "': during(...) runs a told step or a mutation"
+                        + " for each item, and " + each + " is neither: a step that answers would hold a run that is"
+                        + " already waiting for its end, and a decision's outcome would go nowhere");
+            }
+            links.add(Spec.during(stream, each));
+            return this;
+        }
+
+        /** The ends of the {@link #during} just before it: the first to arrive closes it, and the run goes on with it. */
+        public Builder<E> until(Branch<?>... ends) {
+            if (links.isEmpty() || last().stream == null || last().ends != null) {
+                throw new IllegalStateException("flow '" + name + "': until(...) ends the during(...) just before it,"
+                        + " once");
+            }
+            if (ends.length == 0) {
+                throw new IllegalArgumentException("flow '" + name + "': until(...) names what ends the stream");
+            }
+            links.set(links.size() - 1, last().until(ends.clone()));
             return this;
         }
 
@@ -658,6 +727,12 @@ public final class Flow {
             if (links.isEmpty()) {
                 throw new IllegalStateException("flow '" + name + "' has no step: a flow is its steps");
             }
+            for (Spec s : links) {
+                if (s.stream != null && s.ends == null) {
+                    throw new IllegalStateException("flow '" + name + "': during(...) has no until(...), so nothing"
+                            + " ends the stream but its bound: say what does");
+                }
+            }
             String prefix = "flow." + name;
             Topic<Cancel> cancel = Topic.of(prefix + ".cancel", Cancel.class);
             Topic<Answered> answered = answered(name);
@@ -672,13 +747,31 @@ public final class Flow {
             Function<Object, Object> keys = keys(name, key);
             boolean takesCancel = onCancel != null;
 
-            Step<Book, Object> admit = lb.step("admit", (b, t, out) -> passes.test(t)
-                    ? flow.admit(b, t, keys.apply(t), keys, out, policy, atMost, cancel) : b);
+            // A trigger on a stream a run of its key is in the during of is that run's item, not a new trigger: a
+            // drag's moves after its first are the drag's, and no retrigger policy sees them (flows-first P3).
+            boolean streamsTrigger = false;
+            for (Spec s : links) {
+                streamsTrigger |= s.stream != null && trigger.equals(s.stream.topic());
+            }
+            boolean ownStream = streamsTrigger;
+            Step<Book, Object> admit = lb.step("admit", (b, t, out) -> !passes.test(t)
+                    || ownStream && b.streaming(keys.apply(t))
+                    ? b : flow.admit(b, t, keys.apply(t), keys, out, policy, atMost, cancel));
             Step<Book, Object> begin = lb.step("begin", (b, t, out) -> {
                 out.result(t);
                 return b.began(out.run(), keys.apply(t));
             });
             Step<Book, Object> steps = lb.step("steps", Builder::pass);
+            // Around each during: the run is marked streaming as it enters and unmarked as it leaves, so the trigger step
+            // leaves a trigger on the stream to the run (a cut run is unmarked as it closes).
+            Step<Book, Object> streams = lb.step("streams", (b, o, out) -> {
+                out.result(o);
+                return b.streams(out.root(), true);
+            });
+            Step<Book, Object> streamed = lb.step("streamed", (b, o, out) -> {
+                out.result(o);
+                return b.streams(out.root(), false);
+            });
             Step<Book, Object> finished = lb.step("finished",
                     (b, o, out) -> flow.finish(b, o, keys, out, takesCancel));
             Step<Book, Answered> resumed = lb.step("answered", (b, a, out) -> {
@@ -722,6 +815,9 @@ public final class Flow {
                 Spec spec = links.get(i);
                 if (spec.waits != null) {
                     spec.waits.accept(inner);
+                } else if (spec.stream != null) {
+                    inner.then(Object.class, ledger, streams);
+                    during(inner, spec.stream, ledgerOf(spec.place, ledger), placed.get(i)).until(spec.ends);
                 } else {
                     link(inner, spec.alternative, spec.on, ledgerOf(spec.place, ledger), placed.get(i));
                 }
@@ -730,6 +826,9 @@ public final class Flow {
                 }
                 if (spec.endless) {
                     inner.forever();
+                }
+                if (spec.stream != null) {
+                    inner.then(Object.class, ledger, streamed);   // after its bound is said, which is the during's
                 }
             }
             if (runWithin != null) {
@@ -820,6 +919,12 @@ public final class Flow {
                 bus.publish(answered, new Answered(a.run, reply));
             }, jobs);
             return asked;
+        }
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        private static Chain.Builder<Book, Object> during(Chain.Builder<Book, Object> chain, Branch<?> stream,
+                                                          Ledger ledger, Step each) {
+            return chain.during((Branch) stream, ledger, each);
         }
 
         private static Ledger<?> ledgerOf(Place<?> place, Ledger<Book> coordinator) {

@@ -637,4 +637,79 @@ class FlowTest {
                 () -> r.build(r.save().keyed(Pressed::text).retrigger(Retrigger.MANY)));
         assertTrue(e.getMessage().contains("keyed and MANY"), e.getMessage());
     }
+
+    // ------------------------------------------------------------------------------- during (flows-first P3)
+
+    /** A drag's end, at the address of what it dragged, as the GUI's {@code Slider.Committed} is. */
+    record Drop(String address) {
+        static final Topic<Drop> TOPIC = Topic.of("test.drop", Drop.class);
+    }
+
+    /** A drag that follows its own widget: started by its first move, each move told on, ended by its drop. */
+    private static Flow.Builder<Tap> drag(Topic<Flow.Asked> moved) {
+        return Flow.on("drag", Tap.TOPIC)
+                .keyed(Tap::address)
+                .during(Branch.ofRun(Tap.TOPIC, (first, t) -> t.address().equals(((Tap) first).address())),
+                        Flow.tell(moved))
+                .until(Branch.ofRun(Drop.TOPIC, (first, d) -> d.address().equals(((Tap) first).address())))
+                .within(SLOW)
+                .retrigger(Retrigger.IGNORE);
+    }
+
+    @Test
+    void aDragIsOneRunItsMovesEachToldAndItsDropItsEnd() {
+        Rig r = new Rig();
+        Topic<Flow.Asked> moved = Flow.asked("drag", "moved");
+        List<Object> told = new ArrayList<>();
+        r.tick.inbox("view").subscribe(moved, a -> told.add(a.request()), 64);
+        r.flow = drag(moved).build(r.tick.inbox("flow"), r.bus);
+        r.bus.subscribe(r.flow.ended(), e -> r.ended.add(e.outcome()));
+
+        tap(r, "s1");
+        tap(r, "s1");
+        tap(r, "s1");
+        assertEquals(1, r.flow.open(), "one run, though three moves");
+        assertEquals(0, r.flow.dropped(), "a move of the run's own widget is its item, not a retrigger IGNORE drops");
+        r.bus.publish(Drop.TOPIC, new Drop("s1"));
+        r.settle();
+
+        assertEquals(List.of(new Tap("s1"), new Tap("s1"), new Tap("s1")), told, "the first move is the stream's too");
+        assertEquals(0, r.flow.open());
+        assertEquals(List.of(new Drop("s1")), r.ended, "it ends with its drop");
+    }
+
+    @Test
+    void twoDragsAtOnceEachHearOnlyTheirOwnWidget() {
+        Rig r = new Rig();
+        Topic<Flow.Asked> moved = Flow.asked("drag", "moved");
+        List<Object> told = new ArrayList<>();
+        r.tick.inbox("view").subscribe(moved, a -> told.add(a.request()), 64);
+        r.flow = drag(moved).build(r.tick.inbox("flow"), r.bus);
+        r.bus.subscribe(r.flow.ended(), e -> r.ended.add(e.outcome()));
+
+        tap(r, "a");
+        tap(r, "b");
+        tap(r, "a");
+        r.bus.publish(Drop.TOPIC, new Drop("b"));
+        r.settle();
+        tap(r, "a");
+
+        assertEquals(List.of(new Tap("a"), new Tap("b"), new Tap("a"), new Tap("a")), told,
+                "each move told once, by its own widget's run");
+        assertEquals(1, r.flow.open("a"), "a still drags");
+        assertEquals(List.of(new Drop("b")), r.ended);
+    }
+
+    @Test
+    void aDuringRunsOnlyAToldStepOrAMutationAndNeedsItsUntil() {
+        Topic<Flow.Asked> moved = Flow.asked("drag", "moved");
+        assertThrows(IllegalArgumentException.class, () -> Flow.on("drag", Tap.TOPIC)
+                .during(Branch.of(Tap.TOPIC), Flow.ask(moved)));
+        Rig r = new Rig();
+        assertThrows(IllegalStateException.class, () -> Flow.on("drag", Tap.TOPIC)
+                .during(Branch.of(Tap.TOPIC), Flow.tell(moved)).within(SLOW).retrigger(Retrigger.IGNORE)
+                .build(r.tick.inbox("flow"), r.bus));
+        assertThrows(IllegalStateException.class, () -> Flow.on("drag", Tap.TOPIC)
+                .then(Tap.class, Flow.tell(moved)).until(Branch.of(Drop.TOPIC)));
+    }
 }

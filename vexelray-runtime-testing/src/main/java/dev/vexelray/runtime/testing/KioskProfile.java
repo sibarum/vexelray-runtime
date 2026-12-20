@@ -117,6 +117,10 @@ public class KioskProfile implements Profile {
                                                java.util.function.Consumer<T> subscriber, int capacity,
                                                Object... keys) {
                 }
+                /** The screen's own queue, where a flow whose every place is a view runs its coordinator. */
+                public static sibarum.atchung.Inbox coordinator(KioskHost host) {
+                    return null;
+                }
                 public static void paint(KioskHost host, java.util.function.Consumer<Canvas> painter) {
                 }
             }

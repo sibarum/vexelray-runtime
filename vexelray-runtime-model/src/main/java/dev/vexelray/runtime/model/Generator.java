@@ -63,7 +63,9 @@ public final class Generator {
      * @param phaseMethods each phase's method on the base
      * @param viewDrainer  the class a view's mailboxes are given to, by canonical name, or empty when the profile drives
      *                     no view: its {@code mailbox(host, mailbox, topic, subscriber, capacity, keys...)}, with the
-     *                     arguments a component's {@code Inboxes.mailbox} takes but its lane (D5)
+     *                     arguments a component's {@code Inboxes.mailbox} takes but its lane (D5); and its
+     *                     {@code coordinator(host)}, the view's own queue as an atchung {@code Inbox}, where a flow whose
+     *                     every place is a view runs (flows-first P3)
      * @param members      what the profile adds to the class besides the program ({@link Member})
      * @param afters       what the profile adds to a part's construction ({@link After})
      * @param formerNames  what the runtime was called before, from its entry: written into its {@code RuntimeInfo}, so

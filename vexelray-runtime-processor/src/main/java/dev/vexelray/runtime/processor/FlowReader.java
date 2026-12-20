@@ -231,6 +231,33 @@ final class FlowReader {
                         links.add(new ArrayList<>(List.of(Flow.Step.waiting(kind, stepName,
                                 new Flow.Waiting(branches, join, null), joined).at(Reader.where(method, name)))));
                     }
+                    case "during" -> {   // flows-first P3: a stream, and the step for each item of it
+                        if (args.size() != 2) {
+                            throw new Unread("during(...) takes the stream, Flow.heard(...), and the step for each"
+                                    + " item of it");
+                        }
+                        Flow.Branch stream = branch(args.get(0));
+                        Flow.Step each = step(stream.arrives(), args.get(1));
+                        String stepName = "during#" + (links.size() + 1);
+                        links.add(new ArrayList<>(List.of(Flow.Step.waiting(Flow.Wait.DURING, stepName,
+                                new Flow.Waiting(List.of(stream), "", null, each), null)
+                                .at(Reader.where(method, name)))));
+                    }
+                    case "until" -> {
+                        Flow.Step w = links.isEmpty() ? null : links.get(links.size() - 1).get(0);
+                        if (w == null || w.waits() != Flow.Wait.DURING || w.waiting().branches().size() > 1) {
+                            throw new Unread("until(...) ends the during(...) just before it, once");
+                        }
+                        if (args.isEmpty()) {
+                            throw new Unread("until(...) names what ends the stream, Flow.heard(...)");
+                        }
+                        List<Flow.Branch> branches = new ArrayList<>(w.waiting().branches());
+                        for (ExpressionTree a : args) {
+                            branches.add(branch(a));
+                        }
+                        links.get(links.size() - 1).set(0, Flow.Step.waiting(Flow.Wait.DURING, w.name(),
+                                new Flow.Waiting(branches, "", null, w.waiting().each()), null).at(w.where()));
+                    }
                     case "before" -> {
                         Flow.Step w = lastWait(links, "before(...)");
                         TypeElement message = classLiteral(only(call));
@@ -275,7 +302,11 @@ final class FlowReader {
          * {@code tell(T.class, X::m)} or {@code play(T.class, X::m)}.
          */
         private Flow.Step step(TypeElement takes, ExpressionTree expression) {
-            Type in = Type.of(takes.getQualifiedName().toString());
+            return step(Type.of(takes.getQualifiedName().toString()), expression);
+        }
+
+        /** A step that takes {@code in}: a link's type, or what a during's stream arrives as. */
+        private Flow.Step step(Type in, ExpressionTree expression) {
             if (!(expression instanceof MethodInvocationTree call) || !STEPS.contains(called(call))
                     || !vocabulary(receiver(call), call, Reader.FLOW)) {
                 throw new Unread("a step is Flow.decide, mutate, check, work, tell or play, and it met " + expression);
@@ -354,6 +385,15 @@ final class FlowReader {
          * {@code heard(M.class, R::new)}: what a wait waits for (flows-first P1).
          */
         private Flow.Branch branch(ExpressionTree expression) {
+            if (expression instanceof MethodInvocationTree at && called(at).equals("heardAtTrigger")
+                    && vocabulary(receiver(at), at, Reader.FLOW)) {   // flows-first P3
+                if (at.getArguments().size() != 1) {
+                    throw new Unread("Flow.heardAtTrigger(...) takes the message's class only");
+                }
+                TypeElement message = classLiteral(at.getArguments().get(0));
+                return new Flow.Branch(reader.flowPayload(message.asType()),
+                        Flow.Address.ofTrigger(accessor(message)), null, "");
+            }
             if (!(expression instanceof MethodInvocationTree call) || !called(call).equals("heard")
                     || !vocabulary(receiver(call), call, Reader.FLOW)) {
                 throw new Unread("a wait waits for Flow.heard(Message.class, ...), and it met " + expression);
