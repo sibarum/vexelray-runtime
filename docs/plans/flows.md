@@ -640,8 +640,10 @@ Flow.on(Close.class)
   still decides what is unsaved from the editor's own marks rather than reading the view. It is no later than the
   chain was, because the editor took `CloseRequested` straight from its inbox then and takes it a step later now.
   EditorTest mirrors the flow as it does the others. ViewTest's three quit tests ask the flow by its address.
-  ottermate could not close the main window (it has no close verb, the window's chrome is native, and a synthetic
-  Alt+F4 reaches nothing), so this quit has no live run. The counts are in the table's last column.
+  ottermate gained `close` for this (vexelray-gui), which asks a window to close by its close button's route. Under
+  it, a file left unsaved and the main window closed asks "Quit with unsaved changes?". Cancel answers
+  `proceed=false`, and the window and its unsaved tab stay. A second close and Discard answer `proceed=true`, the
+  application stops, and the file is unchanged. The counts are in the table's last column.
 - **Two shapes of round trip.**
   - **Asked for by one thing:** the flow starts on that and decides the request. This covers reveal, from the view's
     `RevealAsked`, and recall, from the main window's `WindowOpened`.
