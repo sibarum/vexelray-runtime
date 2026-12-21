@@ -54,7 +54,8 @@ final class FlowReader {
     static final String MOTION = "sibarum.kronometer.anim.Motion";
     /** What a ledger's step says its outcome through (flows plan F6). */
     private static final String OUT = "sibarum.atchung.Out";
-    private static final Set<String> STEPS = Set.of("decide", "mutate", "check", "step", "work", "tell", "play");
+    private static final Set<String> STEPS =
+            Set.of("decide", "mutate", "check", "step", "work", "tell", "read", "play");
 
     private final Reader reader;
     private final Elements elements;
@@ -304,7 +305,7 @@ final class FlowReader {
 
         /**
          * {@code Flow.decide(X::m)}, {@code mutate(S.class, X::m)}, {@code check(S.class, X::m)}, {@code work(J.class)}
-         * {@code tell(T.class, X::m)} or {@code play(T.class, X::m)}.
+         * {@code tell(T.class, X::m)}, {@code read(T.class, X::m)} or {@code play(T.class, X::m)}.
          */
         private Flow.Step step(TypeElement takes, ExpressionTree expression) {
             return step(Type.of(takes.getQualifiedName().toString()), expression);
@@ -314,7 +315,7 @@ final class FlowReader {
         private Flow.Step step(Type in, ExpressionTree expression) {
             if (!(expression instanceof MethodInvocationTree call) || !STEPS.contains(called(call))
                     || !vocabulary(receiver(call), call, Reader.FLOW)) {
-                throw new Unread("a step is Flow.decide, mutate, check, step, work, tell or play, and it met "
+                throw new Unread("a step is Flow.decide, mutate, check, step, work, tell, read or play, and it met "
                         + expression);
             }
             String kind = called(call);
@@ -372,6 +373,15 @@ final class FlowReader {
                     ExecutableElement m = reference(args.get(1), 2, kind);
                     return Flow.Step.tell(stepName(m), Type.of(on.getQualifiedName().toString()), in)
                             .calling(call(m)).at(at);
+                }
+                case "read" -> {   // flows-first FFQ5: the view answers in its tick
+                    if (args.size() != 2) {
+                        throw new Unread("read(...) takes the class it is read on and a static method");
+                    }
+                    TypeElement on = classLiteral(args.get(0));
+                    ExecutableElement m = reference(args.get(1), 2, kind);
+                    return Flow.Step.read(stepName(m), Type.of(on.getQualifiedName().toString()), in,
+                            gives(m.getReturnType()).toArray(Type[]::new)).calling(call(m)).at(at);
                 }
                 case "play" -> {
                     if (args.size() != 2) {

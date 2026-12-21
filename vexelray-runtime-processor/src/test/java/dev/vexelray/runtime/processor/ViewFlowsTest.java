@@ -48,6 +48,7 @@ final class ViewFlowsTest {
                 + "    static void light(Lamp lamp, Tap tap) { lamp.lit = true; }\n"
                 + "    static void flash(Board board, Tap tap) {}\n"
                 + "    static String answer(Lamp lamp, Tap tap) { return \"\"; }\n"
+                + "    static void shine(Lamp lamp, String said) {}\n"
                 + "}\n";
     }
 
@@ -84,6 +85,35 @@ final class ViewFlowsTest {
                 flows("return Flow.on(Tap.class).then(Tap.class, Flow.tell(Lamp.class, Lifting::answer))"
                         + ".retrigger(Retrigger.MANY);"))
                 .errorAt("Lifting::answer gives java.lang.String: a told step gives nothing", "static Flow lift()");
+    }
+
+    /**
+     * flows-first FFQ5: a step read on a view answers in its tick, through the drainer, with what it gives, and the run
+     * goes on with that; read and told, every place is a view, so the coordinator is the view's own queue.
+     */
+    @Test
+    void aStepReadOnAViewAnswersThroughTheDrainerAndTheRunGoesOnWithWhatItGave() {
+        Compiled c = compile(ENTRY, NOTE, LAMP, RECIPES, BOARD, KEYS,
+                flows("return Flow.on(Tap.class, Keys.LIFT)\n"
+                        + "            .then(Tap.class, Flow.read(Lamp.class, Lifting::answer))\n"
+                        + "            .then(String.class, Flow.tell(Lamp.class, Lifting::shine))\n"
+                        + "            .retrigger(Retrigger.MANY);"));
+        assertTrue(c.ok(), c.toString());
+        String wiring = c.generated("app/LobbyWiring.java");
+        assertTrue(wiring.contains("example.kiosk.Screens.mailbox(host, \"app.Board#app.Lifting.lift.answer\", FLOW_0,"
+                + " asked -> dev.vexelray.runtime.flow.Flow.answerOrStop(host.bus(), \"app.Lifting.lift\", \"answer\","
+                + " asked, app.Lifting.answer(lamp, (example.kiosk.Tap) asked.request())), 64);"), wiring);
+        assertTrue(wiring.contains(".then(example.kiosk.Tap.class, dev.vexelray.runtime.flow.Flow.ask(FLOW_0))"), wiring);
+        assertTrue(wiring.contains(".build(example.kiosk.Screens.coordinator(host)"), wiring);
+    }
+
+    @Test
+    void aReadStepThatGivesNothingIsRefused() {
+        compile(ENTRY, NOTE, LAMP, RECIPES, BOARD,
+                flows("return Flow.on(Tap.class).then(Tap.class, Flow.read(Lamp.class, Lifting::light))"
+                        + ".retrigger(Retrigger.MANY);"))
+                .errorAt("Lifting::light gives nothing: a step gives the outcome the next link takes",
+                        "static Flow lift()");
     }
 
     @Test

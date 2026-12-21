@@ -24,8 +24,9 @@ import java.util.function.Consumer;
  *       link already takes, never runs. Types are told apart by name: a front end lists in a step's {@code gives}
  *       each type it may give, a sealed type's permitted ones each, and {@code java.lang.Object} where it cannot
  *       say.</li>
- *   <li><b>The GUI is told</b>: a step on a told place gives no outcome, so nothing waits on the view (§3), and the
- *       link after a told link of its own takes what it took (flows-first P5); and a
+ *   <li><b>The GUI is told or read, never waited on</b>: a step on a told place gives no outcome, so nothing waits on
+ *       the view (§3), and the link after a told link of its own takes what it took (flows-first P5); a step read on
+ *       the view answers in its tick with what it gives (flows-first FFQ5); and a
  *       flow whose coordinator is a daemon has no step on a profile place (FQ3).</li>
  *   <li><b>Bounded</b>: a {@code NONE} has a bound; a wait with none of its own and not said to wait forever is in a
  *       flow with a bound on the whole run; no bound is zero or less.</li>
@@ -175,7 +176,8 @@ final class Flows {
                 }
                 if (s.on() != null && !viewed(s.on())) {
                     boolean played = s.profile().equals(Environment.TIMELINE_PLACE);
-                    error(s.where(), step + " is " + (played ? "played" : "told") + " on " + s.on().simple()
+                    String verb = played ? "played" : s.profile().equals(Environment.READ) ? "read" : "told";
+                    error(s.where(), step + " is " + verb + " on " + s.on().simple()
                             + ", which is no view, nor a value one takes that this runtime builds. A step on the "
                             + (played ? "timeline" : "view") + " runs on a @View, or on a provided value one takes, so"
                             + " it is built where views are" + (played ? ", and played on the timeline that draws them"

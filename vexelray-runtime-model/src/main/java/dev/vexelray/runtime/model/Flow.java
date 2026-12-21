@@ -342,6 +342,15 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
         }
 
         /**
+         * A step that reads {@code on} where the profile drives views ({@link Environment#READ}, flows-first FFQ5): it
+         * runs in the view's tick and answers at once with what it gives, so the run goes on with that.
+         */
+        public static Step read(String name, Type on, Type takes, Type... gives) {
+            return new Step(name, Place.PROFILE, takes, on, Environment.READ, List.of(gives), null, null, false,
+                    Where.named(name));
+        }
+
+        /**
          * A step played on {@code on} on the profile's timeline ({@link Environment#TIMELINE_PLACE}, flows plan F4):
          * it gives what it takes, once its motion has settled.
          */

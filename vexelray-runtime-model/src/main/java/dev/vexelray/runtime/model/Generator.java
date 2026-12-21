@@ -51,6 +51,11 @@ public final class Generator {
     static final String ANSWER = CORE + "Answer";
     /** A {@code @Subscribe}'s capacity when it names none, as the annotation's default. */
     static final int CAPACITY = 64;
+    /**
+     * A keyed flow's mailboxes: a run per key, and every key may move in one round (a hundred documents typed into in
+     * one frame), so their depth is how many keys the application has live, as the runtime's {@code Flow} says.
+     */
+    static final int KEYED_CAPACITY = 4096;
 
     /**
      * What the wiring is written as, besides the program: the profile's half (its base, its host, its phase methods)

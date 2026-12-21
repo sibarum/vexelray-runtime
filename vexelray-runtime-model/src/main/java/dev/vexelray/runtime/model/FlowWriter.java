@@ -89,16 +89,16 @@ final class FlowWriter {
                             + " part some modes leave out is not written yet: its run would wait on a step nobody"
                             + " answers"));
                 }
-                boolean view = told(s) && !drainer.isEmpty();
+                boolean view = (told(s) || read(s)) && !drainer.isEmpty();
                 boolean played = played(s) && timeline() != null;
                 if (s.place() == Flow.Place.WAIT && s.waiting() == null
                         || s.place() == Flow.Place.PROFILE && !view && !played) {
                     report.accept(new Problem(true, s.where(), "Flow '" + f.name() + "'s step '" + s.name()
                             + "' is a " + (s.place() == Flow.Place.WAIT ? "wait that names no branches"
                                     : "step on '" + s.profile() + "'")
-                            + ", which the wiring does not write: a step told on a view is (flows plan F3), one"
-                            + " played on the timeline (F4), and a wait over the branches the processor read"
-                            + " (flows-first P1)"));
+                            + ", which the wiring does not write: a step told on a view is (flows plan F3), one read"
+                            + " on a view (flows-first FFQ5), one played on the timeline (F4), and a wait over the"
+                            + " branches the processor read (flows-first P1)"));
                 }
             }
         }
@@ -166,6 +166,11 @@ final class FlowWriter {
         return field;
     }
 
+    /** How many asks a mailbox of {@code f}'s holds: a keyed flow's runs, one per key, may all move in one round. */
+    private static int depth(Flow f) {
+        return f.address() != null && f.address().keyed() ? Generator.KEYED_CAPACITY : Generator.CAPACITY;
+    }
+
     /**
      * The mailboxes of every step that {@code p} answers, written after it is built.
      *
@@ -189,12 +194,20 @@ final class FlowWriter {
                     String on = p.type().equals(s.on()) ? field : value.apply(s.on());
                     String build = "asked -> " + s.call().replace("::", ".") + "(" + on + ", (" + s.takes()
                             + ") asked.request())";
+                    if (read(s)) {
+                        // Read in the view's tick and answered there (flows-first FFQ5); a null ends the run.
+                        out.add(drainer + ".mailbox(host, " + mailbox + ", " + topic + ", asked -> " + FLOW
+                                + ".answerOrStop(host.bus(), " + literal(f.name()) + ", " + literal(s.name())
+                                + ", asked, " + s.call().replace("::", ".") + "(" + on + ", (" + s.takes()
+                                + ") asked.request())), " + depth(f) + ");");
+                        continue;
+                    }
                     out.add(played(s)
                             // Built and played on the timeline; the run goes on with the ask's request once it settles.
                             ? PLAYS + ".play(" + timeline().expression() + ", " + literal(f.name()) + ", " + topic
-                                    + ", " + build + ", " + Generator.CAPACITY + ");"
+                                    + ", " + build + ", " + depth(f) + ");"
                             : drainer + ".mailbox(host, " + mailbox + ", " + topic + ", " + build + ", "
-                                    + Generator.CAPACITY + ");");
+                                    + depth(f) + ");");
                     continue;
                 }
                 if (p instanceof Part.Job j) {
@@ -211,7 +224,7 @@ final class FlowWriter {
                         : answer + call + state + ".get(), " + in + "))";
                 if (daemon != null) {
                     out.add("host.daemons().mailbox(" + daemon + ", " + mailbox + ", " + topic + ", (asked, superseded)"
-                            + " -> " + body + ", " + Generator.CAPACITY + ");");
+                            + " -> " + body + ", " + depth(f) + ");");
                 } else {
                     Part.Component c = (Part.Component) p;
                     out.add(Generator.INBOXES + ".step(host, " + literal(p.type().name()) + ", " + literal(c.lane())
@@ -277,9 +290,10 @@ final class FlowWriter {
     }
 
     /**
-     * Whether every place of {@code f} is a view (flows-first P3): each step told on one, or a wait, a during's step
-     * told on one too. Its coordinator then runs on the view's own queue, the profile drainer's {@code coordinator(host)},
-     * so what it tells the view is told in the pass that dispatched what it heard; measured, a coordinator on the logic
+     * Whether every place of {@code f} is a view (flows-first P3): each step told on one or read on one (FFQ5), or a
+     * wait, a during's step told on one too. Its coordinator then runs on the view's own queue, the profile drainer's
+     * {@code coordinator(host)}, so what it tells the view is told in the pass that dispatched what it heard; measured,
+     * a coordinator on the logic
      * lane told a drag's every move a frame late. Nothing of the application's runs on the coordinator of such a flow:
      * a decision, a check, a mutation or work would, and keeps it on the lane, off the view's thread (T7.2).
      */
@@ -288,7 +302,7 @@ final class FlowWriter {
             return false;
         }
         for (Flow.Step s : steps(f)) {
-            if (s.place() != Flow.Place.WAIT && !told(s)) {
+            if (s.place() != Flow.Place.WAIT && !told(s) && !read(s)) {
                 return false;
             }
         }
@@ -434,6 +448,11 @@ final class FlowWriter {
     /** A step told on a view: the GUI's widget tick runs it, and nothing waits (F3). */
     private static boolean told(Flow.Step s) {
         return s.place() == Flow.Place.PROFILE && s.profile().equals(Environment.VIEW) && s.on() != null;
+    }
+
+    /** A step read on a view: the GUI's widget tick runs it, and it answers at once (flows-first FFQ5). */
+    private static boolean read(Flow.Step s) {
+        return s.place() == Flow.Place.PROFILE && s.profile().equals(Environment.READ) && s.on() != null;
     }
 
     /** A step played on the timeline: its motion runs there, and the run waits for it to settle (F4). */

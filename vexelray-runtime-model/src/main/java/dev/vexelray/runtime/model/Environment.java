@@ -44,6 +44,12 @@ public record Environment(List<String> phases, List<String> modes, List<Root> ro
      * goes on when it settles (flows plan F4).
      */
     public static final String TIMELINE_PLACE = "timeline";
+    /**
+     * The place where a profile that drives views reads one (flows-first FFQ5): a flow's {@code read} step runs in the
+     * view's tick, as a told one does, and answers at once with what the view knows (a buffer's text, which tab is at
+     * an index), so the run goes on with it. The view never waits; the run waits at most for the view's next drain.
+     */
+    public static final String READ = "view.read";
 
     /** An environment whose payloads name no address. */
     public Environment(List<String> phases, List<String> modes, List<Root> roots, List<HandBack> handBacks,

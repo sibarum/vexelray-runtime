@@ -91,7 +91,7 @@ class FlowTest {
             return new Doc(d.attempts, w.text(), d.log).did("saved " + w.text());
         });
         final Step<Doc, Object> note = docs.step("note", (d, o, out) -> d.did("note " + name(o)));
-        final Ledger<Doc> doc = docs.build(tick.inbox("doc"), "test.doc", 64);
+        final Ledger<Doc> doc = docs.build(tick.inbox("doc"), "test.doc", 256);   // a hundred keys' runs at once
 
         /** Requests waiting for the job lane; {@link #work()} runs them, as the job lane would. */
         final ArrayDeque<Runnable> waiting = new ArrayDeque<>();
@@ -482,6 +482,31 @@ class FlowTest {
      * a told alternative is a branch that reports and ends its run.
      */
     @Test
+    void aViewReadAnsweredWithNothingEndsItsRunAndOneAnsweredGoesOn() {
+        Rig r = new Rig();
+        Topic<Flow.Asked> read = Flow.asked("save", "textOf");
+        // The view's drain, as a generated read's mailbox answers: what the view knows, or nothing (flows-first FFQ5).
+        r.tick.inbox("view").subscribe(read, a -> Flow.answerOrStop(r.bus, "save", "textOf", a,
+                ((Pressed) a.request()).text().isEmpty() ? null : new Saved(((Pressed) a.request()).text())), 64);
+        r.flow = Flow.on("save", Pressed.TOPIC)
+                .then(Pressed.class, Flow.ask(read))
+                .then(Saved.class, Flow.decide(s -> s))
+                .retrigger(Retrigger.MANY)
+                .build(r.tick.inbox("flow"), r.bus);
+        r.bus.subscribe(r.flow.ended(), e -> r.ended.add(e.outcome()));
+
+        r.press("hi");
+        r.press("");
+        r.settle();
+
+        assertEquals(2, r.ended.size(), r.ended.toString());
+        assertTrue(r.ended.contains(new Saved("hi")), "the answered read went on: " + r.ended);
+        assertTrue(r.ended.contains(new sibarum.atchung.Stopped("save", "textOf")),
+                "the read that found nothing ended its run, at the step: " + r.ended);
+        assertEquals(0, r.flow.open());
+    }
+
+    @Test
     void aToldLinkOfItsOwnPassesOnWhatItTookAndAToldAlternativeEndsItsRun() {
         Rig r = new Rig();
         Topic<Flow.Asked> working = Flow.asked("save", "working");
@@ -660,6 +685,26 @@ class FlowTest {
         r.work();
 
         assertEquals(List.of("a", "b", "a"), r.wrote);
+        assertEquals(0, r.flow.open());
+    }
+
+    /**
+     * A run per key, and every key moving in one round, as typing into a hundred documents in one frame is: the
+     * coordinator queues a step for each, more than an unkeyed flow's mailboxes hold, and none is a fault.
+     */
+    @Test
+    void aHundredKeysMovingInOneRoundAreNoOverflow() {
+        Rig r = new Rig();
+        r.build(r.save().keyed(Pressed::text).retrigger(Retrigger.RESTART));
+        for (int i = 0; i < 100; i++) {
+            r.press("doc" + i);
+        }
+        assertEquals(100, r.flow.open());
+
+        r.work();   // every job's reply comes back in the same round
+
+        assertEquals(100, r.wrote.size());
+        assertEquals(100, r.ended.size());
         assertEquals(0, r.flow.open());
     }
 

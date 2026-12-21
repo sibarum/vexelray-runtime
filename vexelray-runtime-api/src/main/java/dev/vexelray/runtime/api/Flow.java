@@ -24,7 +24,9 @@ import java.util.function.Function;
  *   <li>{@link #work}: a {@link Job}, run on its lane with what came before as its request; the next link takes its
  *       reply.</li>
  *   <li>{@link #tell}: a static method of a value the profile's view takes and what came before, run where the profile
- *       drives views, the run ending there;</li>
+ *       drives views; nothing waits for it, and a told link of its own passes on what it took;</li>
+ *   <li>{@link #read}: the same, giving what the view knows that the run needs, run in the view's tick and answered at
+ *       once; the next link takes what it gives;</li>
  *   <li>{@link #play}: a static method of the same, giving a kronometer {@code Motion}, played on the profile's
  *       timeline; the next link takes what came before, once the motion has settled.</li>
  * </ul>
@@ -290,6 +292,17 @@ public final class Flow {
     }
 
     /**
+     * A step read on {@code on}, where the profile drives it (flows-first FFQ5): a static method of an {@code on} and
+     * what came before, giving what the view knows that the run needs (a buffer's text, which tab is at an index). It
+     * runs in the view's tick, as a told step does, and answers at once, so the view never waits; the next link takes
+     * what it gives, and a {@code null} ends the run. {@code on} is a {@link View}, or a value one takes. A read only
+     * reads: what the view shows is changed by a told step.
+     */
+    public static <T, X> Step<X> read(Class<T> on, BiFunction<T, ? super X, ?> read) {
+        return Step.read();
+    }
+
+    /**
      * A step played on the profile's timeline (flows plan F4): a static method of an {@code on} and what came before,
      * giving the {@code sibarum.kronometer.anim.Motion} to play. It is built and played on the timeline (the GUI's is
      * ticked on its main thread, so it may touch the view). {@code on} is a {@link View}, or a value one takes, as for
@@ -306,7 +319,7 @@ public final class Flow {
 
     /**
      * A step of a flow, taking an {@code X}: made by {@link #decide}, {@link #mutate}, {@link #check}, {@link #step},
-     * {@link #work}, {@link #tell} or {@link #play}.
+     * {@link #work}, {@link #tell}, {@link #read} or {@link #play}.
      */
     public static final class Step<X> {
 

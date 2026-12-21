@@ -174,11 +174,13 @@ public interface Profile {
         for (Stage s : stages()) {
             stages.add(new Environment.Stage(s.name(), s.payload(), s.each()));
         }
-        // A profile that drives views has the view place, told (F3); one that hands out a timeline has the timeline
-        // place, which answers when a motion settles (F4).
+        // A profile that drives views has the view place, told (F3), and the place where a view is read, which answers
+        // in the view's tick (flows-first FFQ5); one that hands out a timeline has the timeline place, which answers
+        // when a motion settles (F4).
         List<Environment.Place> places = new ArrayList<>();
         if (views().drives()) {
             places.add(new Environment.Place(Environment.VIEW, true));
+            places.add(new Environment.Place(Environment.READ, false));
         }
         if (roots.stream().anyMatch(r -> r.type().equals(Environment.TIMELINE))) {
             places.add(new Environment.Place(Environment.TIMELINE_PLACE, false));

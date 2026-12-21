@@ -91,6 +91,14 @@ public final class Flow {
     /** How many messages each of the coordinator's topics may hold. */
     private static final int CAPACITY = 64;
 
+    /**
+     * As {@link #CAPACITY}, for a keyed flow. Its coordinator queues a step for each run that moves in a round, and a
+     * keyed flow has a run per key: typing into a hundred documents in one frame moves a hundred. So its depth is how
+     * many keys the application has live (its open documents), which no flow can know, not how fast it drains. A
+     * mailbox's capacity is a count, not storage, so this costs nothing until it is used; it still faults a runaway.
+     */
+    private static final int KEYED_CAPACITY = 4096;
+
     private final String name;
     /** Set once, by the builder, after the steps that act for this flow are declared on it. */
     private Ledger<Book> ledger;
@@ -167,6 +175,14 @@ public final class Flow {
     }
 
     /**
+     * Where every run of {@code flow} says how it ended: {@code flow.<flow>.ended}, as {@link #ended()} is. For a test
+     * that hears an interaction finish without holding the flow, which the generated wiring builds.
+     */
+    public static Topic<Ended> ended(String flow) {
+        return Topic.of("flow." + flow + ".ended", Ended.class);
+    }
+
+    /**
      * Answer {@code asked}, a step of the flow named {@code flow}, with {@code reply}: its run goes on with
      * it. From any thread.
      *
@@ -179,6 +195,17 @@ public final class Flow {
                     + " answer: a failure the step expects belongs in it");
         }
         bus.publish(answered(flow), new Answered(asked.run(), reply));
+    }
+
+    /**
+     * Answer {@code asked}, the step {@code step} of the flow named {@code flow}, with {@code reply}, or end its run when
+     * there is none (flows-first FFQ5): a view read for a flow may find nothing to give (no tab at that index), and that
+     * is an answer, never a failure on the view's thread. The run ends with a {@link sibarum.atchung.Stopped} at the
+     * step, as a decision that gives nothing ends it. From any thread.
+     */
+    public static void answerOrStop(Atchung bus, String flow, String step, Asked asked, Object reply) {
+        bus.publish(answered(flow), new Answered(asked.run(),
+                reply != null ? reply : new sibarum.atchung.Stopped(flow, step)));
     }
 
     /**
@@ -738,7 +765,7 @@ public final class Flow {
             String prefix = "flow." + name;
             Topic<Cancel> cancel = Topic.of(prefix + ".cancel", Cancel.class);
             Topic<Answered> answered = answered(name);
-            Topic<Ended> ended = Topic.of(prefix + ".ended", Ended.class);
+            Topic<Ended> ended = ended(name);
 
             Ledger.Builder<Book> lb = Ledger.of(Book.EMPTY);
             Flow flow = new Flow(name, ended);   // its ledger is set below, once built
@@ -809,7 +836,7 @@ public final class Flow {
                 });
             }
 
-            Ledger<Book> ledger = lb.build(coordinator, prefix, CAPACITY);
+            Ledger<Book> ledger = lb.build(coordinator, prefix, key != null ? KEYED_CAPACITY : CAPACITY);
             flow.ledger = ledger;
 
             Chain.Builder<Book, Object> inner = Chain.start(name + " steps", ledger, steps);
