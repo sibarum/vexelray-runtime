@@ -632,6 +632,16 @@ Flow.on(Close.class)
 - **Quitting stays the editor's chain.** The framework asks before a window closes, and it asks only the parts that
   hear `CloseRequested`, each by its name. A flow is not a part, so a quit flow would have let the window close
   without asking. Letting a flow answer the close gate is a candidate for vexelray-framework, not built.
+
+  *Since built (2026-12-21).* vexelray-framework's flows-first §5.5 asks a flow on `CloseRequested` by the address it
+  starts on, as it asks a part by its name (`6ff05eb`). The editor's quit is now `Closings.quitting`, started at
+  `editor.quit` and made of the same steps as the chain was. `Editor` has no chain left and does not hear
+  `CloseRequested`, and the generated `closeHearers()` is `["editor.quit"]`. Unlike the template's quit, this one
+  still decides what is unsaved from the editor's own marks rather than reading the view. It is no later than the
+  chain was, because the editor took `CloseRequested` straight from its inbox then and takes it a step later now.
+  EditorTest mirrors the flow as it does the others. ViewTest's three quit tests ask the flow by its address.
+  ottermate could not close the main window (it has no close verb, the window's chrome is native, and a synthetic
+  Alt+F4 reaches nothing), so this quit has no live run. The counts are in the table's last column.
 - **Two shapes of round trip.**
   - **Asked for by one thing:** the flow starts on that and decides the request. This covers reveal, from the view's
     `RevealAsked`, and recall, from the main window's `WindowOpened`.
@@ -663,14 +673,14 @@ Flow.on(Close.class)
     (`written`) are gaps in the flow language.
 - **The counts**, of `Editor` and the generated `TextEditorAppWiring`, before F6 and after:
 
-  | | Before | After |
-  |---|---|---|
-  | `Editor`'s own ledger steps | 36 | 24 |
-  | `Editor`'s chains | 3 (close tabs, quit, run) | 1 (quit) |
-  | `Editor`'s `@Hears` / `@Publishes` | 27 / 32 | 18 / 30 |
-  | `Editor.java` lines | 1365 | 1327 |
-  | Flows in the editor | 17 | 24 (`Closings` 2, `EditorTrips` 5) |
-  | Flow steps on the editor's ledger | 0 | 17 |
+  | | Before | After | After the quit (2026-12-21) |
+  |---|---|---|---|
+  | `Editor`'s own ledger steps | 36 | 24 | 17 |
+  | `Editor`'s chains | 3 (close tabs, quit, run) | 1 (quit) | 0 |
+  | `Editor`'s `@Hears` / `@Publishes` | 27 / 32 | 18 / 30 | 17 / 30 |
+  | `Editor.java` lines | 1365 | 1327 | 1305 |
+  | Flows in the editor | 17 | 24 (`Closings` 2, `EditorTrips` 5) | 25 (`Closings` 3) |
+  | Flow steps on the editor's ledger | 0 | 17 | 25 |
 
   `Editor` no longer hears any of its jobs' answers it ported. Each is heard by one flow, which hands it to one step.
 - **Tested**:
