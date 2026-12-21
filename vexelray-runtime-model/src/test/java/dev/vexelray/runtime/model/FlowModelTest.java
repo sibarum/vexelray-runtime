@@ -104,6 +104,32 @@ final class FlowModelTest {
         error(none, "starts on Pressed, which declares no Topic");
         Flow onDoc = Flow.on("watch", SAVING, DOC).then(Step.decide("look", DOC)).retrigger(Retrigger.MANY).build();
         error(check(onDoc), "starts on Doc, a state");
+        clean(check(Flow.on("follow", SAVING, DOC).then(Step.decide("look", DOC)).retrigger(Retrigger.RESTART)
+                .build()));
+    }
+
+    /**
+     * flows-first P5: a told link of its own passes on what it took; the save flow's told shake, an alternative, ends
+     * its run.
+     */
+    @Test
+    void aToldLinkOfItsOwnFeedsTheNextLink() {
+        clean(check(Flow.on("save", SAVING, PRESSED)
+                .then(Step.at("view", "working", PRESSED))
+                .then(Step.decide("validate", PRESSED, VALID, INVALID))
+                .then(Step.at("timeline", "fade", VALID, WRITE),
+                        Step.at("view", "shake", INVALID))
+                .then(Step.work("write", WRITER, WRITE, WRITTEN, WRITE_FAILED))
+                .then(Step.mutate("markSaved", DOC, WRITTEN),
+                        Step.decide("failed", WRITE_FAILED, SAVE_FAILED))
+                .ends(SAVE_FAILED)
+                .retrigger(Retrigger.IGNORE).build()));
+        error(check(Flow.on("save", SAVING, PRESSED)
+                .then(Step.at("view", "working", PRESSED))
+                .then(Step.work("write", WRITER, WRITE, WRITTEN, WRITE_FAILED))
+                .ends(WRITTEN, WRITE_FAILED)
+                .retrigger(Retrigger.IGNORE).build()),
+                "takes Write, and no step before it gives one (they give [Pressed])");
     }
 
     @Test

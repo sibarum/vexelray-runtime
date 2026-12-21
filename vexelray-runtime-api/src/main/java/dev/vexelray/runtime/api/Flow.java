@@ -281,7 +281,9 @@ public final class Flow {
     /**
      * A step told on {@code on}, where the profile drives it (flows plan F3): a static method of an {@code on} and what
      * came before, giving nothing, run on the profile's told place (the GUI's: the widget tick). {@code on} is a
-     * {@link View}, or a value one takes. Nothing waits for it, so it ends the run.
+     * {@link View}, or a value one takes. Nothing waits for it. As a link of its own, the next link, if there is
+     * one, takes what came before, unchanged, so a run can show that it is working and then work; as an alternative
+     * ({@code .or(Invalid.class, tell(...))}) or the last link, it ends the run.
      */
     public static <T, X> Step<X> tell(Class<T> on, BiConsumer<T, ? super X> tell) {
         return Step.read();

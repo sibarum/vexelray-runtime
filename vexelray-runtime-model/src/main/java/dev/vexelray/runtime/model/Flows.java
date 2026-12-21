@@ -24,7 +24,8 @@ import java.util.function.Consumer;
  *       link already takes, never runs. Types are told apart by name: a front end lists in a step's {@code gives}
  *       each type it may give, a sealed type's permitted ones each, and {@code java.lang.Object} where it cannot
  *       say.</li>
- *   <li><b>The GUI is told</b>: a step on a told place gives no outcome, so nothing waits on the view (§3); and a
+ *   <li><b>The GUI is told</b>: a step on a told place gives no outcome, so nothing waits on the view (§3), and the
+ *       link after a told link of its own takes what it took (flows-first P5); and a
  *       flow whose coordinator is a daemon has no step on a profile place (FQ3).</li>
  *   <li><b>Bounded</b>: a {@code NONE} has a bound; a wait with none of its own and not said to wait forever is in a
  *       flow with a bound on the whole run; no bound is zero or less.</li>
@@ -123,9 +124,17 @@ final class Flows {
         } else if (channels.size() > 1) {
             error(f.where(), who + " starts on " + f.trigger().simple() + ", which declares " + channels.size()
                     + " Topics: a payload declares one (T4.1)");
-        } else if (channels.get(0).state() && !followsItsOwnStream(f)) {
-            error(f.where(), who + " starts on " + f.trigger().simple() + ", a state. A flow starts on an edge, a"
-                    + " thing that happened; a change of state is heard with @Changed, which may publish one");
+        } else if (channels.get(0).state() && f.retrigger() != Flow.Retrigger.RESTART && !followsItsOwnStream(f)) {
+            // A state trigger under RESTART (flows-first P5): a state means its latest value, and the GUI publishes a
+            // widget's (a field's text, a tab's selection) as one, folded per address per frame. RESTART agrees: the
+            // latest change gets the run and cuts the one before. IGNORE would drop the latest, and QUEUE and MANY
+            // would take folded values for things that happened, each promised a run though some never arrive.
+            error(f.where(), who + " starts on " + f.trigger().simple() + ", a state, and says "
+                    + (f.retrigger() == null ? "no retrigger policy" : f.retrigger()) + ". A state is folded to its"
+                    + " latest before it is heard, so only its latest is sure to arrive: a flow starts on one under"
+                    + " RESTART, where the latest change cuts the run of the one before (search as you type), or to"
+                    + " follow it as a stream, .during(Flow.heardAtTrigger(" + f.trigger().simple() + ".class), ...)"
+                    + " (a drag). A change of an owned state is heard with @Changed, which may publish an edge");
         }
     }
 
@@ -398,7 +407,7 @@ final class Flows {
             List<Flow.Step> before = links.get(i - 1).alternatives();
             Flow.Link link = links.get(i);
             Set<Type> given = new LinkedHashSet<>();
-            before.forEach(s -> given.addAll(s.gives()));
+            before.forEach(s -> given.addAll(passes(s, before)));
             shadowed(who, link);
             if (given.contains(Flow.ANY)) {
                 continue;
@@ -411,7 +420,7 @@ final class Flows {
                 }
             }
             for (Flow.Step s : before) {
-                for (Type g : s.gives()) {
+                for (Type g : passes(s, before)) {
                     if (!taken(link, g)) {
                         ends(f, who, s, g, " is taken by no step of the next link");
                     }
@@ -423,6 +432,17 @@ final class Flows {
                 ends(f, who, s, g, " is what the last link gives");
             }
         }
+    }
+
+    /**
+     * What the link after {@code s}, one of {@code link}'s alternatives, takes from it: what it gives; or, for a step
+     * told on a profile's place that is its link's only step, what it took, unchanged (flows-first P5): a progress
+     * report on the run's way, answered by nothing, which the run goes on past. A told alternative, such as
+     * {@code .or(Invalid.class, tell(...))}, is a branch that reports and ends its run.
+     */
+    private List<Type> passes(Flow.Step s, List<Flow.Step> link) {
+        Environment.Place p = s.place() == Flow.Place.PROFILE ? model.environment().place(s.profile()) : null;
+        return p != null && p.told() && link.size() == 1 ? List.of(s.takes()) : s.gives();
     }
 
     /** An alternative that one before it in the same link already takes never runs, as a {@code catch} would not. */

@@ -146,7 +146,9 @@ public final class Flow {
 
     /**
      * A step told somewhere else, which nothing waits for (flows plan F3): an {@link Asked} is published on
-     * {@code told} and the run goes no further, so a told step ends its run, with a {@link sibarum.atchung.Stopped}.
+     * {@code told}, and nothing waits for it. When it is a link of its own and a link follows, the run goes on with
+     * what came before, unchanged (flows-first P5: show that a row is working, then work); a told alternative or last
+     * link ends its run, with a {@link sibarum.atchung.Stopped}.
      * That is how a generated wiring places a step on a profile's told place, such as the GUI's view: the GUI never
      * waits on a flow (§3), and whatever the step changes, readers see through bindings.
      */
@@ -803,7 +805,7 @@ public final class Flow {
                     case Work<?> w -> lb.step("work#" + n, asker(work(prefix + ".work#" + n, w, bus, jobs, answered)));
                     case Mutate<?> m -> m.step;
                     case Ask<?> a -> lb.step("ask#" + n, asker(a.topic));
-                    case Tell<?> t -> lb.step("tell#" + n, teller(t.topic));
+                    case Tell<?> t -> lb.step("tell#" + n, teller(t.topic, followed(links, n - 1)));
                 });
             }
 
@@ -887,12 +889,29 @@ public final class Flow {
             };
         }
 
-        /** The step that tells: send the request with the run's id, and give nothing, so the run ends here. */
-        private static Step.Body<Book, Object> teller(Topic<Asked> told) {
+        /**
+         * The step that tells: send the request with the run's id, and wait for nothing. When it is a link of its
+         * own and a link follows, the run goes on with what came before, unchanged, as it does past a played step
+         * (flows-first P5: show that a row is working, then work); otherwise it gives nothing, and the run ends here.
+         */
+        private static Step.Body<Book, Object> teller(Topic<Asked> told, boolean followed) {
             return (b, request, out) -> {
                 out.send(told, new Asked(out.run(), request));
+                if (followed) {
+                    out.result(request);
+                }
                 return b;
             };
+        }
+
+        /**
+         * Whether the told step {@code at} among {@code links}, the flow's own, passes on what it took: it is its
+         * link's only step (neither an alternative nor followed by one), and a link follows. A told alternative,
+         * such as {@code .or(Invalid.class, tell(...))}, is a branch that reports and ends its run; onCancel's step
+         * is not among the links, so it ends its run too.
+         */
+        private static boolean followed(List<Spec> links, int at) {
+            return at + 1 < links.size() && !links.get(at).alternative && !links.get(at + 1).alternative;
         }
 
         /** The step that asks a job: hold the run, send the request with the run's id, keep the hold to resume. */

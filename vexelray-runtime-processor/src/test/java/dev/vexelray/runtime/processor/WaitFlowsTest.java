@@ -193,7 +193,7 @@ final class WaitFlowsTest {
             + "    public static final Topic<Level> TOPIC = Topic.state(Level.class);\n}\n";
 
     @Test
-    void aFlowMayStartOnAStateOnlyToFollowItAsAStream() {
+    void aFlowMayStartOnAStateToFollowItAsAStreamOrUnderRestart() {
         Compiled follows = compile(ViewFlowsTest.ENTRY, ViewFlowsTest.NOTE, ViewFlowsTest.LAMP, ViewFlowsTest.RECIPES,
                 ViewFlowsTest.BOARD, OUTCOMES, LEVEL,
                 flows("return Flow.on(Level.class)"
@@ -204,6 +204,11 @@ final class WaitFlowsTest {
                 ViewFlowsTest.BOARD, OUTCOMES, LEVEL,
                 flows("return Flow.on(Level.class).then(Level.class, Flow.tell(Lamp.class, Asking::light))"
                         + ".retrigger(Retrigger.IGNORE);"))
-                .errorAt("starts on Level, a state. A flow starts on an edge", "");
+                .errorAt("starts on Level, a state, and says IGNORE. A state is folded to its latest", "");
+        Compiled latest = compile(ViewFlowsTest.ENTRY, ViewFlowsTest.NOTE, ViewFlowsTest.LAMP, ViewFlowsTest.RECIPES,
+                ViewFlowsTest.BOARD, OUTCOMES, LEVEL,
+                flows("return Flow.on(Level.class).then(Level.class, Flow.tell(Lamp.class, Asking::light))"
+                        + ".retrigger(Retrigger.RESTART);"));
+        assertTrue(latest.ok(), latest.toString());
     }
 }

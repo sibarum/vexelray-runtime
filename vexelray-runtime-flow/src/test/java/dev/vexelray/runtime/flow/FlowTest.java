@@ -477,6 +477,39 @@ class FlowTest {
         assertTrue(r.ended.getFirst() instanceof sibarum.atchung.Stopped, "the run stops where it told: " + r.ended);
     }
 
+    /**
+     * flows-first P5: a told link of its own is a progress report, and the run goes on past it with what came before;
+     * a told alternative is a branch that reports and ends its run.
+     */
+    @Test
+    void aToldLinkOfItsOwnPassesOnWhatItTookAndAToldAlternativeEndsItsRun() {
+        Rig r = new Rig();
+        Topic<Flow.Asked> working = Flow.asked("save", "working");
+        Topic<Flow.Asked> refused = Flow.asked("save", "refused");
+        List<Object> told = new ArrayList<>();
+        r.tick.inbox("view").subscribe(working, a -> told.add("working " + a.request()), 64);
+        r.tick.inbox("view").subscribe(refused, a -> told.add("refused " + a.request()), 64);
+        r.flow = Flow.on("save", Pressed.TOPIC)
+                .then(Pressed.class, Flow.tell(working))
+                .then(Pressed.class, Flow.decide(p -> p.text().isEmpty() ? p : new Saved(p.text())))
+                .then(Saved.class, Flow.decide(s -> s))
+                .or(Pressed.class, Flow.tell(refused))
+                .retrigger(Retrigger.MANY)
+                .build(r.tick.inbox("flow"), r.bus);
+        r.bus.subscribe(r.flow.ended(), e -> r.ended.add(e.outcome()));
+
+        r.press("hi");
+        r.press("");
+        r.settle();
+
+        assertEquals(List.of("working " + new Pressed("hi"), "working " + new Pressed(""),
+                "refused " + new Pressed("")), told);
+        assertEquals(2, r.ended.size(), r.ended.toString());
+        assertTrue(r.ended.contains(new Saved("hi")), "the run went on past its report: " + r.ended);
+        assertTrue(r.ended.stream().anyMatch(o -> o instanceof sibarum.atchung.Stopped),
+                "the told alternative ended its run: " + r.ended);
+    }
+
     @Test
     void aTriggerTheFlowsFilterRefusesStartsNoRunAndMeetsNoRetriggerPolicy() {
         Rig r = new Rig();
