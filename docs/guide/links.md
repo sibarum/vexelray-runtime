@@ -127,6 +127,10 @@ public final class Client { ... }
   never waited for. It is refused and reported once per fill as an `Overflow` (`FULL` or `TOO_LARGE`, with a count)
   on the sender's bus, and the application decides what that peer deserves. The knowledge engine ends that client's
   feed.
+- `PeerSender.close(peer)` closes one peer's link and leaves the others up, for a peer that may not stay, such as one
+  whose login failed. What the daemon sent it before is written first, so send it the reason, then close. A peer that
+  does not read is cut off after 2 s. Nothing more is heard from it, except what is already in a mailbox. Its connect
+  end sees a dropped link and tries again, so refuse it again if it must stay out.
 - A peer that reconnects is a new peer.
 
 ## What a link carries
@@ -150,7 +154,7 @@ sent after.
 | Link | Keyed by | States |
 |---|---|---|
 | A spawned child | The child's name | `connected`, `disconnected`, `lost` |
-| A peer of an accept end | `<end>-<id>` (`Peer.name()`) | `connected` once its hello is accepted, then `lost`, or `closed` when the end closes |
+| A peer of an accept end | `<end>-<id>` (`Peer.name()`) | `connected` once its hello is accepted, then `lost`, or `closed` when a daemon or the end closes it |
 | A connect end | Its name | `connecting` per attempt, `connected`, `disconnected` (it retries), `refused` with why (final), `closed` |
 
 When a child ends, `ChildExited(id, runtime, status, parent)` follows its `lost`. Its `status` is 0 for an orderly

@@ -7,7 +7,7 @@ import dev.vexelray.runtime.api.Stability;
  * Its topics are derived from the carried topic by {@link Peers#from} and {@link Peers#to}; neither crosses a link.
  *
  * @param peer    who sent it, or whom it is for; {@code null} going down is every peer that hears it
- * @param message the carried message
+ * @param message the carried message; {@code null} going down closes the peer's link ({@link PeerSender#close})
  */
 @Stability(Stability.Level.EXPERIMENTAL)
 public record Peered<T>(Peer peer, T message) {

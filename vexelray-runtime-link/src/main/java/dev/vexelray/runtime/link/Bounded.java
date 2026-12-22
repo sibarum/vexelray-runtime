@@ -53,6 +53,11 @@ final class Bounded implements Transport {
     }
 
     @Override
+    public void disconnect(PeerId peer) {
+        raw.disconnect(peer);
+    }
+
+    @Override
     public void close() {
         raw.close();
     }

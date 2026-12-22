@@ -13,7 +13,8 @@ import sibarum.intrabuf.annotation.IntrabufMessage;
  * <ul>
  *   <li>A spawned child's link is keyed by the child's name: {@code connected}, {@code disconnected}, {@code lost}.</li>
  *   <li>A peer of an accept end is keyed by {@link Peer#name}, {@code <end>-<id>}: {@code connected} once its hello is
- *       accepted, then {@code lost} when it goes, or {@code closed} when the end closes. A lost peer is not waited
+ *       accepted, then {@code lost} when it goes, or {@code closed} when a daemon closes it
+ *       ({@link PeerSender#close}) or the end closes. A lost peer is not waited
  *       for: it reconnects as a new peer, or it does not.</li>
  *   <li>A connect end is keyed by its name: {@code connecting} for each attempt, then {@code connected},
  *       {@code disconnected} when the link drops (it tries again, with backoff), {@code refused} with why when the two

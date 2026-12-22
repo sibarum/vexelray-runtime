@@ -2011,6 +2011,18 @@ As ruled, with the choices the ruling left to the build:
     accept end's `Peers.from` topic, builds each `PeerSender` over one daemon sender per end, and adds each end's
     address setting to `settingKeys()`.
 
+**Since built (2026-12-22): closing one peer's link**, the engine's M6 G4. Its failed login could end a session but
+not the link, which stayed up until the client went.
+- **`PeerSender.close(peer)`**, on the same topic as its sends (a `Peered` with no message), so it keeps its place
+  among the daemon's sends. The peer's queue is written first, for at most `Acceptor.CLOSE_BOUND` (2 s), and then the
+  link is dropped. Its `LinkState` is `closed`, never `lost`.
+- **elektro-Q gained `disconnect(peer)`**, on `Conduit` and on the in-VM, UDS and TCP transports. The netcode transports
+  refuse it. In-VM, the other side hears the drop after the frames sent before it, as a socket's does.
+- **The connect end is not told it was closed.** It sees `disconnected` and tries again, as a new peer. Keeping a
+  program out is the application's.
+- Tested in `AcceptTest`: over each transport, a last reply that arrives, the other client's link kept, and the closed
+  client back as a new peer; over UDS and TCP, a peer that does not read cut off at the bound.
+
 **Tests:**
 - `AcceptTest` (6, new), hand-written wirings:
   - one server and two clients over in-VM, UDS and TCP, each client answered alone, `sendAll` reaching both, and one

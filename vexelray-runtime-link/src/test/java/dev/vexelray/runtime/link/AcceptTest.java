@@ -32,6 +32,9 @@ final class AcceptTest {
 
     private static final Duration WAIT = Duration.ofSeconds(10);
 
+    /** An ask answered with more than a socket holds, and then a close. */
+    private static final int BIG = 1_000_000;
+
     /** A client asks: carried up. */
     @IntrabufMessage(name = "test.accept.Ask")
     record Ask(String client, int n) {
@@ -84,6 +87,19 @@ final class AcceptTest {
                     news.sendAll(new News(ask.client() + " says hello to all"));
                     return;
                 }
+                if (ask.n() == 0) {
+                    reply.send(asked.peer(), new Reply(ask.client(), 0, asked.peer().name()));
+                    news.close(asked.peer());
+                    reply.send(asked.peer(), new Reply(ask.client(), -1, "sent after the close"));
+                    return;
+                }
+                if (ask.n() == BIG) {
+                    for (int i = 0; i < 8; i++) {
+                        reply.send(asked.peer(), new Reply("x".repeat(4 << 20), i, asked.peer().name()));
+                    }
+                    reply.close(asked.peer());
+                    return;
+                }
                 {
                     reply.send(asked.peer(), new Reply(ask.client(), ask.n() * 10, asked.peer().name()));
                 }
@@ -116,6 +132,8 @@ final class AcceptTest {
         final boolean mismatched;
         final boolean required;
         final AtomicReference<Connector> connector = new AtomicReference<>();
+        /** Run on the thread that reads the link, for each reply: one that blocks is a peer that stops reading. */
+        volatile Runnable onReply = () -> { };
 
         ClientWiring(String name, String address, boolean mismatched, boolean required) {
             this.name = name;
@@ -131,6 +149,7 @@ final class AcceptTest {
 
         @Override
         public void run(Host host) {
+            host.bus().subscribe(Reply.TOPIC, r -> onReply.run());
             Link.Connect end = Link.connect(host, "server")
                     .to("clients")
                     .at(address)
@@ -195,6 +214,69 @@ final class AcceptTest {
                 assertEquals(1, wiring.acceptor.get().peers().size(), "beta's peer is gone");
                 a.publish(Ask.TOPIC, new Ask("alpha", 4));
                 assertEquals(40, a.await(Reply.TOPIC, 4, WAIT).get(3).n(), "alpha goes on");
+            }
+            assertEquals(0, server.stop());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Link.Transport.class)
+    void aPeerIsClosedAfterItsLastReplyAndTheOthersStay(Link.Transport transport) {
+        ServerWiring wiring = new ServerWiring(transport, Outbox.CAPACITY);
+        try (Runtimes.Running server = Runtimes.of(wiring).launch()) {
+            String at = wiring.acceptor.get().address();
+            try (Runtimes.Running a = Runtimes.of(new ClientWiring("alpha", at, false, true))
+                    .hearing(Reply.TOPIC).launch();
+                 Runtimes.Running b = Runtimes.of(new ClientWiring("beta", at, false, true))
+                         .hearing(Reply.TOPIC).launch()) {
+                b.publish(Ask.TOPIC, new Ask("beta", 1));
+                String beta = b.await(Reply.TOPIC, 1, WAIT).get(0).peer();
+
+                a.publish(Ask.TOPIC, new Ask("alpha", 0));
+                Reply last = a.await(Reply.TOPIC, 1, WAIT).get(0);
+                assertEquals(0, last.n(), "what was sent before the close arrives");
+                server.await(LinkState.TOPIC, s -> s.runtime().equals(last.peer())
+                        && s.state().equals(LinkState.CLOSED), WAIT);
+                a.await(LinkState.TOPIC, s -> s.state().equals(LinkState.DISCONNECTED), WAIT);
+
+                b.publish(Ask.TOPIC, new Ask("beta", 2));
+                assertEquals(beta, b.await(Reply.TOPIC, 2, WAIT).get(1).peer(), "beta's link is the same one");
+                assertEquals(List.of(LinkState.CONNECTING, LinkState.CONNECTED), b.states("server"));
+
+                a.publish(Ask.TOPIC, new Ask("alpha", 3));
+                Reply again = a.await(Reply.TOPIC, 2, WAIT).get(1);
+                assertEquals(30, again.n(), "alpha connects again, and never hears what was sent after the close");
+                assertFalse(again.peer().equals(last.peer()), "as a new peer");
+                assertEquals(List.of(LinkState.CONNECTED, LinkState.CLOSED), server.states(last.peer()),
+                        "closed, once, and not lost");
+            }
+            assertEquals(0, server.stop());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Link.Transport.class, names = {"UDS", "TCP"})
+    void aPeerThatDoesNotReadIsClosedWithinTheBound(Link.Transport transport) {
+        ServerWiring wiring = new ServerWiring(transport, Outbox.CAPACITY);
+        java.util.concurrent.CountDownLatch read = new java.util.concurrent.CountDownLatch(1);
+        try (Runtimes.Running server = Runtimes.of(wiring).launch()) {
+            ClientWiring client = new ClientWiring("alpha", wiring.acceptor.get().address(), false, true);
+            client.onReply = () -> {
+                try {
+                    read.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            };
+            try (Runtimes.Running a = Runtimes.of(client).launch()) {
+                long asked = System.nanoTime();
+                a.publish(Ask.TOPIC, new Ask("alpha", BIG));
+                server.await(LinkState.TOPIC, s -> s.state().equals(LinkState.CLOSED), WAIT);
+                Duration took = Duration.ofNanos(System.nanoTime() - asked);
+                assertTrue(took.compareTo(Acceptor.CLOSE_BOUND) >= 0, "it was given the bound to read: " + took);
+                read.countDown();
+            } finally {
+                read.countDown();
             }
             assertEquals(0, server.stop());
         }
