@@ -66,9 +66,12 @@ final class RunCausesTest {
         assertTrue(!runs.get(0).equals(runs.get(1)), "each run a cause of its own" + why);
 
         for (String run : runs) {
+            // What it ended with, which only this row says.
+            assertTrue(has(rows, run, r -> r.kind.equals("flow " + FLOW) && r.detail.startsWith("ended ")),
+                    "how it ended is said in " + run + why);
             // Each step of the run: the decision and the asks on the coordinator, the job on the job lane, the
             // count where Echoes is owned, and the Echoes the commit published, all in the run.
-            assertTrue(has(rows, run, r -> r.kind.equals("chain " + FLOW + " steps") && r.detail.startsWith("decide#1")),
+            assertTrue(has(rows, run, r -> r.kind.equals("chain " + FLOW + " steps") && r.detail.startsWith("decide#1.shout ")),
                     "the decision ran in " + run + why);
             assertTrue(has(rows, run, r -> r.kind.equals("receive")
                     && r.detail.startsWith("flow." + FLOW + ".shouter to " + PKG + "Shouter")), "the job took its"

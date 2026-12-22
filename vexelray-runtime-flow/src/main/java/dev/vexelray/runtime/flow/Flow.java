@@ -25,6 +25,8 @@ import sibarum.atchung.Step;
 import sibarum.atchung.TimedOut;
 import sibarum.atchung.Topic;
 import sibarum.probe.Cause;
+import sibarum.probe.Lane;
+import sibarum.probe.Probe;
 
 /**
  * An interaction written in one place: a trigger, then steps in order, each run where what it touches lives
@@ -122,7 +124,15 @@ public final class Flow {
      * It runs on the flow's own coordinator. A {@code null} ends the run, with a {@link sibarum.atchung.Stopped}.
      */
     public static <E> Place<E> decide(Function<? super E, ?> decide) {
-        return new Decide<>(Objects.requireNonNull(decide, "decide"));
+        return new Decide<>(null, Objects.requireNonNull(decide, "decide"));
+    }
+
+    /**
+     * As {@link #decide(Function)}, its step named {@code step} on the probe's rows, where a decision has no topic of its
+     * own to be known by. That is how a generated wiring declares one: by its method.
+     */
+    public static <E> Place<E> decide(String step, Function<? super E, ?> decide) {
+        return new Decide<>(Objects.requireNonNull(step, "step"), Objects.requireNonNull(decide, "decide"));
     }
 
     /**
@@ -221,7 +231,7 @@ public final class Flow {
     record Tell<E>(Topic<Asked> topic) implements Place<E> {
     }
 
-    record Decide<E>(Function<? super E, ?> fn) implements Place<E> {
+    record Decide<E>(String step, Function<? super E, ?> fn) implements Place<E> {
     }
 
     record Mutate<E>(Ledger<?> ledger, Step<?, ?> step) implements Place<E> {
@@ -470,6 +480,13 @@ public final class Flow {
             end = new Cancelled(name, Cancelled.Why.RESTARTED);
         } else if (outcome instanceof TimedOut t && t.chain().equals(name)) {
             end = new Cancelled(name, Cancelled.Why.BOUND);
+        }
+        if (Probe.ON) {
+            // What the run ended with, which no other row says; by the run's id, since a cancelled run finishes in the
+            // cause of what cut it (flows-first P4).
+            Probe.mark(Lane.BUS, "flow " + name, "ended " + (end instanceof Cancelled c
+                    ? Cancelled.class.getCanonicalName() + "." + c.why() : end.getClass().getTypeName().replace('$', '.')),
+                    run);
         }
         out.send(ended, new Ended(name, end));
         if (onCancel && end instanceof Cancelled) {
@@ -854,7 +871,7 @@ public final class Flow {
             for (Spec spec : all) {
                 n++;
                 placed.add(spec.waits != null ? null : switch (spec.place) {
-                    case Decide<?> d -> lb.step("decide#" + n, decider(d));
+                    case Decide<?> d -> lb.step("decide#" + n + (d.step == null ? "" : "." + d.step), decider(d));
                     case Work<?> w -> lb.step("work#" + n, asker(work(prefix + ".work#" + n, w, bus, jobs, answered)));
                     case Mutate<?> m -> m.step;
                     case Ask<?> a -> lb.step("ask#" + n, asker(a.topic));

@@ -392,7 +392,7 @@ final class FlowWriter {
 
     private String place(Flow f, Flow.Step s) {
         if (s.place() == Flow.Place.PURE) {
-            return FLOW + ".decide(" + s.call() + ")";
+            return FLOW + ".decide(" + literal(s.name()) + ", " + s.call() + ")";
         }
         if (told(s)) {
             return FLOW + ".tell(" + topics.get(key(f, s)) + ")";

@@ -54,7 +54,7 @@ final class FlowReachTest {
     void aFlowInAnotherPackageWhoseStepsArePublicIsWritten() {
         Compiled c = compile(STEPS);
         assertTrue(c.ok(), c.toString());
-        assertTrue(c.generated("app/AppWiring.java").contains("Flow.decide(lib.Steps::ask)"), c.toString());
+        assertTrue(c.generated("app/AppWiring.java").contains("Flow.decide(\"ask\", lib.Steps::ask)"), c.toString());
     }
 
     @Test

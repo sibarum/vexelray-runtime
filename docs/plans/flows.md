@@ -427,6 +427,10 @@ CSV and reads it back.
 - **The links are rows**: `begins <run id> <cause>` in the trigger's cause, and `heard <run id> <cause>` in each
   outside message a wait takes. So the Inspector can still answer "which click started this?". A queued trigger
   keeps the cause it was heard in, and its run begins under that cause, not under the run whose end started it.
+- **Two more facts are rows since 2026-12-22**, found missing when the Inspector was built on these (P4): a decision
+  sends nothing, so its row names it (`decide#1.ask`), and a run says what it ended with, by type, just before it
+  sends it (`flow <flow>`, `ended <type> <run id>`; a cut run's is `Flow.Cancelled.RESTARTED` or `BOUND`, in the cause
+  of what cut it).
 - **Bindings lost the cause**, as §3 of the flows-first plan suspected. A flush runs at the end of a batch, outside
   every delivery, so a derived or owned value was published in the flush's cause, usually none. Now each value
   remembers the cause of the write that changed it. A delivery, an owner's `set`, or for a derivation the input

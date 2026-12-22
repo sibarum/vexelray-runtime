@@ -81,7 +81,7 @@ final class FlowsTest {
                 + " \"app.Tally#app.Saving.save.count\", FLOW_1, asked -> { tallyCount.update(s -> app.Saving.count(s,"
                 + " (app.Saved) asked.request()));"), wiring);
         assertTrue(wiring.contains("dev.vexelray.runtime.flow.Flow.on(\"app.Saving.save\", app.Press.TOPIC)"), wiring);
-        assertTrue(wiring.contains(".then(app.Press.class, dev.vexelray.runtime.flow.Flow.decide(app.Saving::ask))"),
+        assertTrue(wiring.contains(".then(app.Press.class, dev.vexelray.runtime.flow.Flow.decide(\"ask\", app.Saving::ask))"),
                 wiring);
         assertTrue(wiring.contains(".within(java.time.Duration.ofMillis(2000L))"), wiring);
         assertTrue(wiring.contains(".retrigger(dev.vexelray.runtime.api.Retrigger.RESTART)"), wiring);
