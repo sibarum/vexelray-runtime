@@ -63,14 +63,19 @@ final class FlowReader {
     private final javax.lang.model.util.Types types;
     /** The profile's addressed payload types, by canonical name, each to its accessor (flows plan F3). */
     private final java.util.Map<String, String> addressed;
+    /** The package the wiring is written in, the entry's; {@code null} for a library, which gets no wiring. */
+    private final PackageElement wiring;
+    /** What has been refused as out of the wiring's reach: said once, however many flows name it. */
+    private final Set<Element> unreachable = new java.util.HashSet<>();
 
     FlowReader(Reader reader, Elements elements, javax.lang.model.util.Types types, Trees trees,
-               java.util.Map<String, String> addressed) {
+               java.util.Map<String, String> addressed, PackageElement wiring) {
         this.reader = reader;
         this.elements = elements;
         this.types = types;
         this.trees = trees;
         this.addressed = addressed;
+        this.wiring = wiring;
     }
 
     /** Every flow {@code type} declares that reads cleanly; what does not is refused through the reader. */
@@ -176,6 +181,7 @@ final class FlowReader {
                 throw new Unread("Flow.on(...) takes the trigger's class, and the one address it starts on, if any");
             }
             TypeElement trigger = classLiteral(on.get(0));
+            reached(trigger);
             Type triggerType = reader.flowPayload(trigger.asType());
             Flow.Builder flow = Flow.on(name, Type.of(type.getQualifiedName().toString()), triggerType)
                     .at(Reader.where(method, name));
@@ -267,6 +273,7 @@ final class FlowReader {
                     case "before" -> {
                         Flow.Step w = lastWait(links, "before(...)");
                         TypeElement message = classLiteral(only(call));
+                        reached(message);
                         links.get(links.size() - 1).set(0,
                                 w.closedBy(reader.flowPayload(message.asType())));
                     }
@@ -308,6 +315,7 @@ final class FlowReader {
          * {@code tell(T.class, X::m)}, {@code read(T.class, X::m)} or {@code play(T.class, X::m)}.
          */
         private Flow.Step step(TypeElement takes, ExpressionTree expression) {
+            reached(takes);
             return step(Type.of(takes.getQualifiedName().toString()), expression);
         }
 
@@ -350,6 +358,7 @@ final class FlowReader {
                         throw new Unread("step(...) takes the ledger's state's class and a static method");
                     }
                     TypeElement state = classLiteral(args.get(0));
+                    reached(state);
                     ExecutableElement m = reference(args.get(1), 3, kind);
                     if (!sameType(m.getReturnType(), state) || !sameType(m.getParameters().get(0).asType(), state)) {
                         throw new Unread("step(" + state.getSimpleName() + ".class, ...) runs " + m.getSimpleName()
@@ -445,6 +454,7 @@ final class FlowReader {
                     throw new Unread("Flow.heardAtTrigger(...) takes the message's class only");
                 }
                 TypeElement message = classLiteral(at.getArguments().get(0));
+                reached(message);
                 return new Flow.Branch(reader.flowPayload(message.asType()),
                         Flow.Address.ofTrigger(accessor(message)), null, "");
             }
@@ -458,6 +468,7 @@ final class FlowReader {
                         + " record it arrives as if any, Type::new");
             }
             TypeElement message = classLiteral(args.get(0));
+            reached(message);
             Type m = reader.flowPayload(message.asType());
             Flow.Address address = null;
             TypeElement as = null;
@@ -482,11 +493,17 @@ final class FlowReader {
                 throw new Unread(kind + "(...) takes a record's constructor, Type::new, and met " + t);
             }
             TypeElement owner = resolveType(ref.getQualifierExpression());
-            boolean found = ElementFilter.constructorsIn(owner.getEnclosedElements()).stream()
-                    .anyMatch(c -> c.getParameters().size() == arity);
-            if (!found) {
+            List<ExecutableElement> found = ElementFilter.constructorsIn(owner.getEnclosedElements()).stream()
+                    .filter(c -> c.getParameters().size() == arity).toList();
+            if (found.isEmpty()) {
                 throw new Unread(ref + " has no constructor of " + arity + " parameter" + (arity == 1 ? "" : "s")
                         + ", and " + kind + "(...) hands it " + arity);
+            }
+            if (found.size() == 1) {   // of several, javac picks by what they take
+                reached(found.get(0));
+                signature(found.get(0));
+            } else {
+                reached(owner);
             }
             return owner;
         }
@@ -533,7 +550,68 @@ final class FlowReader {
                 throw new Unread(ref + " gives " + m.getReturnType() + ": a played step gives the motion the timeline"
                         + " plays, a " + MOTION + " (flows plan F4)");
             }
+            reached(m);
+            if (kind.equals("decide") || kind.equals("step")) {
+                signature(m);
+            }
             return m;
+        }
+
+        /**
+         * Refuse {@code named}, a step or a type the generated wiring writes, unless the wiring can reach it from its
+         * own package: said at the first of it and the types around it that is not visible there, with the fix, since
+         * javac would say it in generated code.
+         */
+        private void reached(Element named) {
+            for (Element e = named; wiring != null && e != null && e.getKind() != ElementKind.PACKAGE;
+                    e = e.getEnclosingElement()) {
+                Set<Modifier> is = e.getModifiers();
+                boolean hidden = is.contains(Modifier.PRIVATE);
+                if (is.contains(Modifier.PUBLIC) || !hidden && elements.getPackageOf(e).equals(wiring)) {
+                    continue;
+                }
+                if (unreachable.add(e)) {
+                    String access = hidden ? "private" : is.contains(Modifier.PROTECTED) ? "protected"
+                            : "package-private";
+                    String wrote = written(named);
+                    String what = written(e);
+                    // At the thing itself when its source is here, else at the flow that names it.
+                    reader.flowError(trees.getPath(e) == null ? method : e, "Flow '" + name + "' uses " + wrote
+                            + ", and " + (e == named ? "it" : what) + " is " + access + ": the generated wiring names"
+                            + " it from " + (wiring.isUnnamed() ? "the unnamed package"
+                                    : "package " + wiring.getQualifiedName()) + ". Make " + what + " public");
+                }
+                return;
+            }
+        }
+
+        /**
+         * The types {@code m} takes and gives, for a step the wiring hands over as a method reference: the JVM links the
+         * reference by its whole signature, so one it cannot reach compiles and fails when the wiring runs, with an
+         * {@code IllegalAccessError}.
+         */
+        private void signature(ExecutableElement m) {
+            List<TypeMirror> all = new ArrayList<>();
+            all.add(m.getReturnType());
+            m.getParameters().forEach(p -> all.add(p.asType()));
+            for (TypeMirror t : all) {
+                TypeMirror u = types.erasure(t);
+                while (u instanceof javax.lang.model.type.ArrayType a) {
+                    u = a.getComponentType();
+                }
+                if (u instanceof DeclaredType d) {
+                    reached(d.asElement());
+                }
+            }
+        }
+
+        /** {@code e} as an author writes it: {@code Interactions.moved}, {@code Keeper.Unsaved}. */
+        private String written(Element e) {
+            if (e.getKind() == ElementKind.CONSTRUCTOR) {
+                return written(e.getEnclosingElement()) + "'s constructor";
+            }
+            Element in = e.getEnclosingElement();
+            return in instanceof TypeElement ? written(in) + "." + e.getSimpleName() : e.getSimpleName().toString();
         }
 
         private String call(ExecutableElement m) {

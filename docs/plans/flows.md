@@ -144,6 +144,7 @@ Checks, each a compile error at the step it is about:
 | A place exists | A step on `S` with no owner of `S` in the runtime |
 | Outcomes covered | A step whose outcome type has no `.then`/`.or`, unless it ends the flow (today's chain check) |
 | Steps are functions | A capturing step, or one known to be unsafe (`BodyCheck`, unchanged) |
+| The wiring can reach it | A step, or a type a flow names, not visible from the package the wiring is written in, said where it is declared with the fix (built 2026-12-21, below) |
 | The GUI is told | A view step that returns anything other than done, or is followed by a wait on the view |
 | Bounded | A `none` without a bound; a flow whose waits have no bound and no `within` |
 | Portable when it crosses | A step whose place is behind a link, with a payload that is not an intrabuf record |
@@ -151,6 +152,15 @@ Checks, each a compile error at the step it is about:
 Generated, per flow: the trigger's mailbox with its address filter; a request and reply topic per step (named after
 the flow and the step, so the inspector and traces read in the author's words); the senders; and the coordinator's
 links. The editor's 31 senders become zero written by hand.
+
+**The wiring can reach it** (built 2026-12-21, from vexelray-framework's P5). The generated wiring is in the entry's
+package, so a `@Flows` class elsewhere needs public steps and public records. Only javac said so, in the generated
+file. Now the processor does: *"Flow 'lib.Steps.save' uses Steps.ask, and it is package-private: the generated wiring
+names it from package app. Make Steps.ask public"*. Each thing out of reach is said once, all in one compile. A step
+the wiring hands over as a method reference (`decide`, `step`, a record's constructor) is held to its whole
+signature, because the JVM links the reference by it: a public step taking a package-private interface compiled, and
+then failed when the wiring ran, with an `IllegalAccessError`. A library's flows are not held to this, since a library
+has no wiring. `FlowReachTest` holds it.
 
 ---
 

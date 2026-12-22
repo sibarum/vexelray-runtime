@@ -201,7 +201,8 @@ final class Reader {
         // Before the channels: a flow names its trigger and its steps' payloads, whose topics are read with the rest.
         Set<TypeElement> flowClasses = new java.util.TreeSet<>(BY_NAME);
         flowClasses.addAll(flows);
-        FlowReader flowReader = new FlowReader(this, elements, types, trees, environment.addressed());
+        FlowReader flowReader = new FlowReader(this, elements, types, trees, environment.addressed(),
+                entry == null ? null : elements.getPackageOf(entry));
         for (TypeElement f : flowClasses) {
             flowReader.read(f).forEach(model::flow);
         }
