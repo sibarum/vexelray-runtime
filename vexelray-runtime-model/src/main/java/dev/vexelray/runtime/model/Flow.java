@@ -28,10 +28,31 @@ import java.util.Objects;
  * @param where     the flow's declaration
  * @param address   the one address its trigger must name for a run to start (flows plan F3), or {@code null} for
  *                  every trigger
+ * @param also      what else starts a run (flows plan §7.11), in the order declared: {@code trigger} and {@code address}
+ *                  are the first of its {@link #starts()}, and whatever asks what starts a flow asks those
  */
 public record Flow(String name, Type declaring, Type trigger, List<Type> ends, Retrigger retrigger, int queue,
                    List<Link> links, Duration bound, Step onCancel, boolean daemon, Where where,
-                   Address address) {
+                   Address address, List<Start> also) {
+
+    /**
+     * One thing that starts a run: a trigger, perhaps at one address or a family of them.
+     *
+     * @param trigger the payload whose edge starts a run
+     * @param address the address it must name, or {@code null} for every one
+     */
+    public record Start(Type trigger, Address address) {
+        public Start {
+            Objects.requireNonNull(trigger, "trigger");
+        }
+    }
+
+    /** A flow one trigger starts. */
+    public Flow(String name, Type declaring, Type trigger, List<Type> ends, Retrigger retrigger, int queue,
+                List<Link> links, Duration bound, Step onCancel, boolean daemon, Where where, Address address) {
+        this(name, declaring, trigger, ends, retrigger, queue, links, bound, onCancel, daemon, where, address,
+                List.of());
+    }
 
     /** A flow every trigger starts. */
     public Flow(String name, Type declaring, Type trigger, List<Type> ends, Retrigger retrigger, int queue,
@@ -167,6 +188,20 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
         ends = List.copyOf(ends);
         links = List.copyOf(links);
         Objects.requireNonNull(where, "where");
+        also = List.copyOf(also);
+    }
+
+    /** Everything that starts a run, in the order declared: one, unless the flow names more. */
+    public List<Start> starts() {
+        List<Start> all = new java.util.ArrayList<>();
+        all.add(new Start(trigger, address));
+        all.addAll(also);
+        return List.copyOf(all);
+    }
+
+    /** Whether a {@code payload} starts a run, at some address or any. */
+    public boolean startsOn(Type payload) {
+        return starts().stream().anyMatch(s -> s.trigger().equals(payload));
     }
 
     /** The topic a step's request is published on: the flow's name and the step's, so a trace reads in them. */
@@ -419,6 +454,11 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             return new Step(name, place, takes, on, profile, gives, waits, bound, true, where, call, writes, waiting);
         }
 
+        /** This step, giving {@code gives}: what a front end reads of a step whose place alone does not say. */
+        public Step giving(List<Type> gives) {
+            return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where, call, writes, waiting);
+        }
+
         /** This step, running {@code call}. */
         public Step calling(String call) {
             return new Step(name, place, takes, on, profile, gives, waits, bound, endless, where, call, writes, waiting);
@@ -454,6 +494,7 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
         private boolean daemon;
         private Where where;
         private Address address;
+        private final java.util.ArrayList<Start> also = new java.util.ArrayList<>();
 
         private Builder(String name, Type declaring, Type trigger) {
             this.name = name;
@@ -502,13 +543,20 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
             return this;
         }
 
-        /** Apply the retrigger policy to each of the trigger's addresses apart (flows-first P1). */
+        /** Start runs on {@code trigger} too, at {@code address}, or on every one when it is {@code null}. */
+        public Builder orOn(Type trigger, Address address) {
+            also.add(new Start(trigger, address));
+            return this;
+        }
+
+        /** Apply the retrigger policy to each of the triggers' addresses apart (flows-first P1). */
         public Builder keyedByAddress() {
-            if (address == null) {
+            if (address == null || also.stream().anyMatch(s -> s.address() == null)) {
                 throw new IllegalStateException(name + ": a flow is keyed by the address its trigger starts on, and"
                         + " names none");
             }
             this.address = address.keyedByIt();
+            also.replaceAll(s -> new Start(s.trigger(), s.address().keyedByIt()));
             return this;
         }
 
@@ -524,7 +572,7 @@ public record Flow(String name, Type declaring, Type trigger, List<Type> ends, R
 
         public Flow build() {
             return new Flow(name, declaring, trigger, ends, retrigger, queue, links, bound, onCancel, daemon, where,
-                    address);
+                    address, also);
         }
     }
 }

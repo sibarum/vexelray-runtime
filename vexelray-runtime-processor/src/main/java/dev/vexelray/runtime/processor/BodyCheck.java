@@ -602,7 +602,91 @@ public final class BodyCheck implements TaskListener {
                 new Body(Subject.delivery("@Subscribe " + where(method)), unit, true, delivered)
                         .scan(getCurrentPath(), null);
             }
+            if (trees.getElement(getCurrentPath()) instanceof ExecutableElement method && tree.getBody() != null
+                    && has(method, Reader.GIVES)) {
+                new Given(method, unit).scan(getCurrentPath(), null);
+            }
             return super.visitMethod(tree, unused);
+        }
+    }
+
+    /**
+     * Holds a flow's step to its {@code @Gives} (flows plan §7.11): an {@code out.result(...)} in it, or for a step that
+     * takes no {@code Out}, a {@code return}, of a type that is certainly none of those listed. A type some listed one
+     * is a subtype of may be that one, so it passes.
+     */
+    private final class Given extends TreePathScanner<Void, Void> {
+        private final ExecutableElement method;
+        private final CompilationUnitTree unit;
+        private final List<TypeMirror> listed;
+        private final boolean ledger;
+
+        Given(ExecutableElement method, CompilationUnitTree unit) {
+            this.method = method;
+            this.unit = unit;
+            this.listed = listed(find(method, Reader.GIVES));
+            this.ledger = method.getParameters().stream().anyMatch(p -> isClass(p.asType(), OUT));
+        }
+
+        @Override
+        public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {
+            if (ledger && call.getArguments().size() == 1
+                    && trees.getElement(getCurrentPath()) instanceof ExecutableElement m
+                    && m.getSimpleName().contentEquals("result")
+                    && m.getEnclosingElement() instanceof TypeElement owner
+                    && owner.getQualifiedName().contentEquals(OUT)) {
+                given(new TreePath(getCurrentPath(), call.getArguments().get(0)));
+            }
+            return super.visitMethodInvocation(call, unused);
+        }
+
+        @Override
+        public Void visitReturn(com.sun.source.tree.ReturnTree r, Void unused) {
+            if (!ledger && r.getExpression() != null) {
+                given(new TreePath(getCurrentPath(), r.getExpression()));
+            }
+            return super.visitReturn(r, unused);
+        }
+
+        /** A lambda's returns are its own. */
+        @Override
+        public Void visitLambdaExpression(LambdaExpressionTree lambda, Void unused) {
+            return ledger ? super.visitLambdaExpression(lambda, unused) : null;
+        }
+
+        /** And so are a local class's. */
+        @Override
+        public Void visitClass(com.sun.source.tree.ClassTree type, Void unused) {
+            return null;
+        }
+
+        private void given(TreePath at) {
+            if (at.getLeaf() instanceof com.sun.source.tree.ParenthesizedTree p) {
+                given(new TreePath(at, p.getExpression()));
+                return;
+            }
+            if (at.getLeaf() instanceof com.sun.source.tree.ConditionalExpressionTree c) {
+                given(new TreePath(at, c.getTrueExpression()));
+                given(new TreePath(at, c.getFalseExpression()));
+                return;
+            }
+            TypeMirror type = trees.getTypeMirror(at);
+            TypeElement is = element(type);
+            if (is == null || dev.vexelray.runtime.model.Flow.FAILURES.contains(is.getQualifiedName().toString())) {
+                return;     // null, or a type this cannot name; atchung's failures are outcomes of any step
+            }
+            for (TypeMirror t : listed) {
+                if (isClass(t, "java.lang.Object") || types.isAssignable(types.erasure(t), types.erasure(type))
+                        || types.isAssignable(types.erasure(type), types.erasure(t))) {
+                    return;
+                }
+            }
+            if (said.add(at.getLeaf())) {
+                String name = Reader.simple(is);
+                trees.printMessage(Diagnostic.Kind.ERROR, "step '" + method.getSimpleName() + "' gives " + name
+                        + ", and its @Gives does not list it, so a flow's next link is checked without it: add " + name
+                        + ".class to @Gives on " + method.getSimpleName(), at.getLeaf(), unit);
+            }
         }
     }
 
@@ -1087,10 +1171,12 @@ public final class BodyCheck implements TaskListener {
     /** The payload types {@code @Publishes} on {@code e} lists; empty when it has none. */
     private static List<TypeMirror> publishes(Element e) {
         AnnotationMirror a = find(e, PUBLISHES);
+        return a == null ? new ArrayList<>() : listed(a);
+    }
+
+    /** The types {@code a} lists as its value, a class literal each. */
+    static List<TypeMirror> listed(AnnotationMirror a) {
         List<TypeMirror> out = new ArrayList<>();
-        if (a == null) {
-            return out;
-        }
         for (var entry : a.getElementValues().entrySet()) {
             if (!entry.getKey().getSimpleName().contentEquals("value")) {
                 continue;

@@ -526,18 +526,20 @@ public final class Flow {
     /** A flow being written: its links in order, its retrigger policy and its bounds. */
     public static final class Builder<E> {
         private final String name;
+        /** What starts a run: each topic, with the messages on it that do. */
+        private final Map<Topic<?>, Predicate<Object>> triggers = new java.util.LinkedHashMap<>();
         private final Topic<E> trigger;
         private final List<Spec> links = new ArrayList<>();
         private Retrigger retrigger;
         private int queueAtMost = DEFAULT_QUEUE;
         private Duration runWithin;
         private Place<? super Cancelled> onCancel;
-        private Predicate<? super E> only = e -> true;
         private Function<? super E, ?> key;
 
         private Builder(String name, Topic<E> trigger) {
             this.name = name;
             this.trigger = trigger;
+            triggers.put(trigger, t -> true);
         }
 
         /** Then, when the outcome before is an {@code on}, run {@code place}'s step with it: a new link. */
@@ -669,9 +671,36 @@ public final class Flow {
          * Start runs only on the triggers {@code only} passes (flows plan F3): what an address trigger is, a press of
          * one widget among every press. A trigger it refuses is not a trigger at all, so it meets no retrigger policy.
          */
+        @SuppressWarnings("unchecked")   // the trigger's topic carries only E
         public Builder<E> where(Predicate<? super E> only) {
-            this.only = Objects.requireNonNull(only, "only");
+            if (triggers.size() > 1) {
+                throw new IllegalStateException("flow '" + name + "': where(...) is said of the first trigger, before"
+                        + " orOn(...), which takes its own");
+            }
+            triggers.put(trigger, (Predicate<Object>) Objects.requireNonNull(only, "only"));
             return this;
+        }
+
+        /** Start runs on every message on {@code also} too: {@link #orOn(Topic, Predicate)} with none refused. */
+        public <F> Builder<Object> orOn(Topic<F> also) {
+            return orOn(also, t -> true);
+        }
+
+        /**
+         * Start runs on the messages on {@code also} that {@code only} passes too (flows plan §7.11). They are triggers
+         * of this one flow: its first link takes each by its type, and the retrigger policy compares its runs whichever
+         * started them. A message that two of its triggers pass starts one run. Said before {@link #keyed}, which then
+         * keys them all.
+         */
+        @SuppressWarnings("unchecked")   // each topic carries only its own type, and a trigger may now be any of them
+        public <F> Builder<Object> orOn(Topic<F> also, Predicate<? super F> only) {
+            Objects.requireNonNull(only, "only");
+            if (key != null) {
+                throw new IllegalStateException("flow '" + name + "': orOn(...) is said before keyed(...), whose key is"
+                        + " read from every trigger");
+            }
+            triggers.merge(Objects.requireNonNull(also, "also"), (Predicate<Object>) only, Predicate::or);
+            return (Builder<Object>) this;
         }
 
         /**
@@ -771,21 +800,18 @@ public final class Flow {
             Flow flow = new Flow(name, ended);   // its ledger is set below, once built
             Retrigger policy = retrigger;
             int atMost = queueAtMost;
-            @SuppressWarnings("unchecked")
-            Predicate<Object> passes = (Predicate<Object>) only;   // the trigger topic carries only E
             Function<Object, Object> keys = keys(name, key);
             boolean takesCancel = onCancel != null;
 
             // A trigger on a stream a run of its key is in the during of is that run's item, not a new trigger: a
             // drag's moves after its first are the drag's, and no retrigger policy sees them (flows-first P3).
-            boolean streamsTrigger = false;
-            for (Spec s : links) {
-                streamsTrigger |= s.stream != null && trigger.equals(s.stream.topic());
-            }
-            boolean ownStream = streamsTrigger;
-            Step<Book, Object> admit = lb.step("admit", (b, t, out) -> !passes.test(t)
-                    || ownStream && b.streaming(keys.apply(t))
-                    ? b : flow.admit(b, t, keys.apply(t), keys, out, policy, atMost, cancel));
+            Map<Topic<?>, Step<Book, Object>> admits = new java.util.LinkedHashMap<>();
+            triggers.forEach((topic, passes) -> {
+                boolean ownStream = links.stream().anyMatch(s -> s.stream != null && topic.equals(s.stream.topic()));
+                admits.put(topic, lb.step(admits.isEmpty() ? "admit" : "admit#" + (admits.size() + 1),
+                        (b, t, out) -> !passes.test(t) || ownStream && b.streaming(keys.apply(t))
+                                ? b : flow.admit(b, t, keys.apply(t), keys, out, policy, atMost, cancel)));
+            });
             Step<Book, Object> begin = lb.step("begin", (b, t, out) -> {
                 out.result(t);
                 return b.began(out.run(), keys.apply(t));
@@ -814,7 +840,7 @@ public final class Flow {
                 out.resume(held, a.reply);   // refused and traced if its bound ran out first
                 return b.release(run);
             });
-            lb.on(trigger, admit);
+            admits.forEach(lb::on);
             lb.on(answered, resumed);
 
             // Each place's step, declared on the coordinator before its ledger is built, as a ledger requires. A wait

@@ -125,6 +125,8 @@ final class FlowReader {
         private final ExecutableElement method;
         private final String name;
         private CompilationUnitTree unit;
+        /** The names its steps and waits have taken so far, since each step's topic is named after it. */
+        private final Set<String> names = new java.util.HashSet<>();
 
         One(TypeElement type, ExecutableElement method) {
             this.type = type;
@@ -190,10 +192,26 @@ final class FlowReader {
             }
 
             List<List<Flow.Step>> links = new ArrayList<>();
+            boolean addressedAll = on.size() == 2;
+            boolean keyed = false;
             for (MethodInvocationTree call : calls.subList(1, calls.size())) {
                 String c = called(call);
                 List<? extends ExpressionTree> args = call.getArguments();
                 switch (c) {
+                    case "orOn" -> {   // flows plan §7.11: another trigger of the same flow
+                        if (!links.isEmpty() || keyed) {
+                            throw new Unread("orOn(...) names what else starts the flow, right after Flow.on(...)");
+                        }
+                        if (args.isEmpty() || args.size() > 2) {
+                            throw new Unread("orOn(...) takes a trigger's class, and the one address it starts on, if"
+                                    + " any");
+                        }
+                        TypeElement also = classLiteral(args.get(0));
+                        reached(also);
+                        addressedAll &= args.size() == 2;
+                        flow.orOn(reader.flowPayload(also.asType()), args.size() == 1 ? null
+                                : new Flow.Address(constant(args.get(1)), accessor(also)));
+                    }
                     case "then", "or" -> {
                         if (args.size() != 2) {
                             throw new Unread(c + "(...) takes the type it is for and a step");
@@ -202,9 +220,6 @@ final class FlowReader {
                             throw new Unread("or(...) adds to a link a then(...) began");
                         }
                         Flow.Step s = step(classLiteral(args.get(0)), args.get(1));
-                        if (s.place() == Flow.Place.LEDGER) {
-                            s = again(links, s);
-                        }
                         if (c.equals("then")) {
                             links.add(new ArrayList<>());
                         }
@@ -239,7 +254,7 @@ final class FlowReader {
                         for (ExpressionTree h : heard) {
                             branches.add(branch(h));
                         }
-                        String stepName = c + "#" + (links.size() + 1);
+                        String stepName = unique(c + "#" + (links.size() + 1));
                         links.add(new ArrayList<>(List.of(Flow.Step.waiting(kind, stepName,
                                 new Flow.Waiting(branches, join, null), joined).at(Reader.where(method, name)))));
                     }
@@ -250,7 +265,7 @@ final class FlowReader {
                         }
                         Flow.Branch stream = branch(args.get(0));
                         Flow.Step each = step(stream.arrives(), args.get(1));
-                        String stepName = "during#" + (links.size() + 1);
+                        String stepName = unique("during#" + (links.size() + 1));
                         links.add(new ArrayList<>(List.of(Flow.Step.waiting(Flow.Wait.DURING, stepName,
                                 new Flow.Waiting(List.of(stream), "", null, each), null)
                                 .at(Reader.where(method, name)))));
@@ -285,10 +300,12 @@ final class FlowReader {
                         last.set(last.size() - 1, last.get(last.size() - 1).forever());
                     }
                     case "keyedByAddress" -> {
-                        if (!args.isEmpty() || on.size() != 2) {
+                        if (!args.isEmpty() || !addressedAll) {
                             throw new Unread("keyedByAddress() takes nothing, and keys a flow that starts on an"
-                                    + " address, Flow.on(Trigger.class, \"<tree>.<stem>.*\")");
+                                    + " address, Flow.on(Trigger.class, \"<tree>.<stem>.*\")" + (calls.size() > 1 && called(calls.get(1)).equals("orOn")
+                                            ? ", and so does each orOn(...)" : ""));
                         }
+                        keyed = true;
                         flow.keyedByAddress();
                     }
                     case "runWithin" -> flow.runWithin(duration(only(call)));
@@ -332,7 +349,7 @@ final class FlowReader {
             switch (kind) {
                 case "decide" -> {
                     ExecutableElement m = reference(args.size() == 1 ? args.get(0) : null, 1, kind);
-                    return Flow.Step.decide(stepName(m), in, gives(m.getReturnType()).toArray(Type[]::new))
+                    return Flow.Step.decide(stepName(m), in, returned(m))
                             .calling(call(m)).at(at);
                 }
                 case "mutate", "check" -> {
@@ -350,7 +367,7 @@ final class FlowReader {
                         }
                         return Flow.Step.mutate(stepName(m), s, in, s).calling(call(m)).at(at);
                     }
-                    return Flow.Step.check(stepName(m), s, in, gives(m.getReturnType()).toArray(Type[]::new))
+                    return Flow.Step.check(stepName(m), s, in, returned(m))
                             .calling(call(m)).at(at);
                 }
                 case "step" -> {   // flows plan F6: a ledger's step, (state, in, out) -> state
@@ -371,8 +388,10 @@ final class FlowReader {
                         throw new Unread("step(...) runs " + m.getSimpleName() + ", whose third parameter is " + out
                                 + ": a ledger's step takes atchung's " + OUT);
                     }
-                    return Flow.Step.ledger(stepName(m), Type.of(state.getQualifiedName().toString()), in)
+                    Flow.Step s = Flow.Step.ledger(stepName(m), Type.of(state.getQualifiedName().toString()), in)
                             .calling(call(m)).at(at);
+                    List<Type> said = said(m);
+                    return said == null ? s : s.giving(said);
                 }
                 case "tell" -> {
                     if (args.size() != 2) {
@@ -390,7 +409,7 @@ final class FlowReader {
                     TypeElement on = classLiteral(args.get(0));
                     ExecutableElement m = reference(args.get(1), 2, kind);
                     return Flow.Step.read(stepName(m), Type.of(on.getQualifiedName().toString()), in,
-                            gives(m.getReturnType()).toArray(Type[]::new)).calling(call(m)).at(at);
+                            returned(m)).calling(call(m)).at(at);
                 }
                 case "play" -> {
                     if (args.size() != 2) {
@@ -410,29 +429,11 @@ final class FlowReader {
                         }
                     }
                     String simple = job.getSimpleName().toString();
-                    String stepName = Character.toLowerCase(simple.charAt(0)) + simple.substring(1);
+                    String stepName = unique(Character.toLowerCase(simple.charAt(0)) + simple.substring(1));
                     return Flow.Step.work(stepName, Type.of(job.getQualifiedName().toString()), in,
                             gives.toArray(Type[]::new)).at(at);
                 }
             }
-        }
-
-        /**
-         * A ledger's step the flow already runs, run again (F6): a chain's step taken by two outcomes is one step of the
-         * ledger in two links, as a close's {@code stop} takes a cancel and a failed save. Each is declared apart,
-         * typed by what it takes there, so the second is named {@code stop#2}.
-         */
-        private Flow.Step again(List<List<Flow.Step>> links, Flow.Step s) {
-            int seen = 0;
-            for (List<Flow.Step> link : links) {
-                for (Flow.Step t : link) {
-                    if (t.place() == Flow.Place.LEDGER && t.call().equals(s.call())) {
-                        seen++;
-                    }
-                }
-            }
-            return seen == 0 ? s : Flow.Step.ledger(s.name() + "#" + (seen + 1), s.on(), s.takes()).calling(s.call())
-                    .at(s.where());
         }
 
         /** The wait the last link is, refused when it is a step's. */
@@ -619,7 +620,51 @@ final class FlowReader {
         }
 
         private String stepName(ExecutableElement m) {
-            return m.getSimpleName().toString();
+            return unique(m.getSimpleName().toString());
+        }
+
+        /**
+         * {@code name}, or {@code name#2} and so on where the flow has used it: a method run by two of a flow's links is
+         * two steps, each with a topic of its own, and so are two methods of one name in two classes.
+         */
+        private String unique(String name) {
+            String free = name;
+            for (int n = 2; !names.add(free); n++) {
+                free = name + "#" + n;
+            }
+            return free;
+        }
+
+        /**
+         * What {@code @Gives} on {@code m} says it gives, each permitted type of a sealed one; {@code null} when it says
+         * nothing. Refused on a step whose return type already says it, since the two could disagree.
+         */
+        private List<Type> said(ExecutableElement m) {
+            javax.lang.model.element.AnnotationMirror gives = Reader.find(m, Reader.GIVES);
+            if (gives == null) {
+                return null;
+            }
+            boolean ledger = m.getParameters().size() == 3;
+            if (!ledger && !(m.getReturnType() instanceof DeclaredType d
+                    && ((TypeElement) d.asElement()).getQualifiedName().contentEquals("java.lang.Object"))) {
+                throw new Unread("@Gives on " + m.getSimpleName() + " says what its return type, " + m.getReturnType()
+                        + ", already does: it is for a ledger's step, or one that returns Object");
+            }
+            List<Type> out = new ArrayList<>();
+            for (TypeMirror t : BodyCheck.listed(gives)) {
+                gives(t).forEach(g -> {
+                    if (!out.contains(g)) {
+                        out.add(g);
+                    }
+                });
+            }
+            return out;
+        }
+
+        /** What the step {@code m} gives by returning it: what {@code @Gives} says, else its return type. */
+        private Type[] returned(ExecutableElement m) {
+            List<Type> said = said(m);
+            return (said == null ? gives(m.getReturnType()) : said).toArray(Type[]::new);
         }
 
         /** What a step that returns {@code m} may give: each permitted type of a sealed one, {@code Object} as any. */

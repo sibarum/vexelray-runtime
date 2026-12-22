@@ -969,7 +969,7 @@ public final class Generator {
             return false;
         }
         for (Flow f : model.flows()) {
-            if (!f.trigger().equals(j.request())) {
+            if (!f.startsOn(j.request())) {
                 continue;
             }
             for (Flow.Link l : f.links()) {

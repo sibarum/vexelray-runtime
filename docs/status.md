@@ -56,7 +56,8 @@ generated wirings matched before and after, and the framework's binaries build n
   F5, the text editor's 17 view-to-job requests as flows, is built the same day (§7.8); the editor's
   decisions, F6, the same day (§7.10): a ledger's state is an owner place, and the editor's close-tabs and run
   chains and its five own round trips to its jobs are flows on its ledger. A run hearing a stream until an end,
-  `during`/`until` (flows-first P3), is built the same day (§7.9). A flow whose every place is a view is coordinated
+  `during`/`until` (flows-first P3), is built the same day (§7.9). A method run twice in one flow, `@Gives`, and
+  several triggers for one flow, `orOn`, are built (2026-12-21, §7.11). A flow whose every place is a view is coordinated
   on the view's own queue, so a drag's moves are told in the frame that dispatched them, as measured under automation.
 
 ## Open questions

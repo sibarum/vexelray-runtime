@@ -67,6 +67,7 @@ final class Reader {
     static final String VIEW = API + "View";
     static final String HEARS = API + "Hears";
     static final String PUBLISHES = API + "Publishes";
+    static final String GIVES = API + "Gives";
     static final String JOB = API + "Job";
     static final String SOURCE = API + "Source";
     static final String DESTINATION = API + "Destination";

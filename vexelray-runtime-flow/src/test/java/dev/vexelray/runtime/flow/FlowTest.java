@@ -103,7 +103,7 @@ class FlowTest {
 
         Flow flow;
 
-        Flow build(Flow.Builder<Pressed> b) {
+        Flow build(Flow.Builder<?> b) {
             flow = b.build(tick.inbox("flow"), bus, jobs);
             bus.subscribe(flow.ended(), e -> ended.add(e.outcome()));
             return flow;
@@ -789,5 +789,94 @@ class FlowTest {
                 .build(r.tick.inbox("flow"), r.bus));
         assertThrows(IllegalStateException.class, () -> Flow.on("drag", Tap.TOPIC)
                 .then(Tap.class, Flow.tell(moved)).until(Branch.of(Drop.TOPIC)));
+    }
+
+    // ------------------------------------------------------------------------- several triggers (flows plan §7.11)
+
+    /** The same save asked by a key, which carries a chord. */
+    record Chord(String keys, String text) {
+        static final Topic<Chord> TOPIC = Topic.of("test.chord", Chord.class);
+    }
+
+    private static Flow.Builder<Object> pressedOrChord(Rig r) {
+        return Flow.on("save", Pressed.TOPIC).where(p -> !p.text().equals("not this"))
+                .orOn(Chord.TOPIC, c -> c.keys().equals("ctrl+s"))
+                .then(Pressed.class, Flow.decide(FlowTest::validate))
+                .or(Chord.class, Flow.decide(c -> new Valid(c.text())))
+                .then(Valid.class, Flow.work(r::write));
+    }
+
+    @Test
+    void eachTriggerStartsARunThroughItsOwnFirstStepAndTheRestIsShared() {
+        Rig r = new Rig();
+        r.build(pressedOrChord(r).retrigger(Retrigger.MANY));
+        r.press("a");
+        r.bus.publish(Chord.TOPIC, new Chord("ctrl+s", "b"));
+        r.bus.publish(Chord.TOPIC, new Chord("ctrl+w", "no"));
+        r.press("not this");
+        r.work();
+        assertEquals(List.of("a", "b"), r.wrote);
+        assertEquals(List.of(new Written("a"), new Written("b")), r.ended);
+        assertEquals(0, r.flow.open());
+    }
+
+    @Test
+    void thePolicyComparesRunsWhicheverTriggerStartedThem() {
+        Rig r = new Rig();
+        r.build(pressedOrChord(r).retrigger(Retrigger.RESTART));
+        r.press("a");
+        r.bus.publish(Chord.TOPIC, new Chord("ctrl+s", "b"));
+        r.settle();
+        assertEquals(List.of(new Cancelled("save", Cancelled.Why.RESTARTED)), r.ended);
+        assertEquals(1, r.flow.open());
+
+        Rig i = new Rig();
+        i.build(pressedOrChord(i).retrigger(Retrigger.IGNORE));
+        i.press("a");
+        i.bus.publish(Chord.TOPIC, new Chord("ctrl+s", "b"));
+        i.settle();
+        assertEquals(1, i.flow.dropped());
+        i.work();
+        assertEquals(List.of("a"), i.wrote);
+    }
+
+    @Test
+    void aQueuedTriggerOfAnotherTypeRunsNextAndAKeyIsReadFromEither() {
+        Rig r = new Rig();
+        r.build(pressedOrChord(r)
+                .keyed(t -> t instanceof Pressed p ? p.text() : ((Chord) t).text())
+                .queue(4));
+        r.press("a");
+        r.bus.publish(Chord.TOPIC, new Chord("ctrl+s", "a"));
+        r.bus.publish(Chord.TOPIC, new Chord("ctrl+s", "b"));
+        r.settle();
+        assertEquals(1, r.flow.open("a"), "the chord on a waits behind the press on a");
+        assertEquals(1, r.flow.open("b"));
+        r.work();
+        r.work();
+        assertEquals(List.of("a", "b", "a"), r.wrote);
+    }
+
+    /** Two triggers on one topic, each its own filter: a message both pass starts one run. */
+    @Test
+    void twoTriggersOnOneTopicStartOneRunForOneMessage() {
+        Rig r = new Rig();
+        r.build(Flow.on("save", Pressed.TOPIC).where(p -> p.text().startsWith("a"))
+                .orOn(Pressed.TOPIC, p -> p.text().endsWith("z"))
+                .then(Pressed.class, Flow.decide(FlowTest::validate))
+                .retrigger(Retrigger.MANY));
+        r.press("az");
+        r.press("a");
+        r.press("z");
+        r.press("m");
+        assertEquals(List.of(new Valid("az"), new Valid("a"), new Valid("z")), r.ended);
+    }
+
+    @Test
+    void aTriggerIsNamedBeforeTheKeyAndAFilterBeforeTheNextTrigger() {
+        assertThrows(IllegalStateException.class,
+                () -> Flow.on("save", Pressed.TOPIC).keyed(Pressed::text).orOn(Chord.TOPIC));
+        assertThrows(IllegalStateException.class,
+                () -> Flow.on("save", Pressed.TOPIC).orOn(Chord.TOPIC).where(t -> true));
     }
 }

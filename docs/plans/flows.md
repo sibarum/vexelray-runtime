@@ -636,7 +636,7 @@ Flow.on(Close.class)
   So the next link may take any type, and a link that takes nothing it gives is not caught. This also means a flow
   with a ledger step cannot say `ends(...)`: the step's `Object` is not among what it ends with. The recall flow wanted
   `ends(WindowOpened.class)` and was refused, and it does without. Giving a ledger step a declared outcome type,
-  as `decide` has from its return type, would close this. That is a candidate, not built.
+  as `decide` has from its return type, would close this. *Since built (2026-12-21): `@Gives`, §7.11.*
 - **One step taken by two outcomes is declared twice.** In close tabs, `stop` takes both a `Cancelled` and a `Failed`.
   atchung types a step by what it takes, so each use is its own step on the ledger, named `stop` and `stop#2`.
 - **Quitting stays the editor's chain.** The framework asks before a window closes, and it asks only the parts that
@@ -707,6 +707,40 @@ Flow.on(Close.class)
     - a file clicked opens in a tab;
     - a new name in the path bar makes the file, opens it and lists it.
 - **Not here.** The candidates above.
+
+### 7.11 What writing the template's editor asked for (2026-12-21)
+
+Three rough edges vexelray-framework's P5 left (its TODO, *What writing the template's editor as flows left rough*).
+Each adds, and no flow written before changes.
+
+- **A method may run in two links of one flow.** A step's name is its method's, and its topic is named after it, so
+  the second use was refused. It is now named `count#2`, the third `count#3`, as a ledger's step already was (§7.10);
+  so are two methods of one name in two classes, and a job worked twice. The model still refuses two steps of one
+  name, for a front end that names its own.
+- **A step says what it gives: `@Gives`.** A ledger's step gives through its `Out`, which its signature does not show,
+  so its next link could take anything, and a flow with one could not say `ends(...)`. `@Gives({Confirmed.class,
+  Declined.class})` on the method says it, once for every flow that runs it, beside the code it is about, as
+  `@Publishes` does for what a step sends. It lists what the run goes on with, so a step that holds its run lists what
+  a later step resumes it with; `@Gives({})` is a step that ends the run. A step that returns `Object` may say it too;
+  one whose return type already does may not. The body is held to it: an `out.result(...)` or a `return` of a type
+  certainly not listed is an error. Helpers the step calls, and the step that resumes a held run, are not read. It is
+  opt-in: without it a ledger's step gives anything, as before.
+- **Several triggers start one flow: `orOn`.** `Flow.on(Chosen.class, "main.documents").orOn(Intent.class)`: the first
+  link takes each trigger by its type, `.then(Chosen.class, ...)`, `.or(Intent.class, ...)`, and the rest is written
+  once. It needed no new kind of link: a trigger is one more type the first link matches.
+  - It is **one flow**, so the retrigger policy compares its runs whichever trigger started them. Triggers whose runs
+    should not meet stay two flows.
+  - `keyedByAddress()` and `heardAtTrigger(...)` read the address of whichever trigger started the run, so every
+    trigger must have one.
+  - Refused: a trigger the first link does not take, and two triggers one message would both match.
+  - Whatever asks what starts a flow asks `Flow.starts()`, not `trigger()`, which is the first. The GUI profile's close
+    gate does: one that missed a second trigger would let a window close without asking.
+- **What it did to the template.** `tabMenu`, `commands` and `quitting`, which wrote the close's last seven steps three
+  times, are one flow, `closing`. Its ledger steps say what they give, so the whole of it is checked.
+- **Tested.** `FlowTest` (five cases, on the hand clock), `FlowWritingTest` (the processor, each compiled whole), the
+  framework's `GuiProfileTest`, and the generated project's own tests over the merged flow.
+- **Not here.** An `Intent` still starts two flows, `closing` and `viewCommands`: the second runs on the view's own
+  queue, in the frame of the key, which a flow with a ledger step cannot.
 
 ## 8. Open questions
 

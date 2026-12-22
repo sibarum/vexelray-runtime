@@ -247,10 +247,18 @@ final class FlowWriter {
             if (f.address() != null) {
                 src.append("\n").append(i).append("        .where(t -> ").append(matches("t", f.address()))
                         .append(')');
-                if (f.address().keyed()) {
-                    src.append("\n").append(i).append("        .keyed(t -> t.").append(f.address().accessor())
-                            .append("())");
+            }
+            for (Flow.Start s : f.also()) {
+                src.append("\n").append(i).append("        .orOn(").append(model.channel(s.trigger()).expression());
+                if (s.address() != null) {
+                    src.append(", t -> ").append(matches("t", s.address()));
                 }
+                src.append(')');
+            }
+            if (f.address() != null && f.address().keyed()) {
+                src.append("\n").append(i).append("        .keyed(t -> ")
+                        .append(f.also().isEmpty() ? "t." + f.address().accessor() + "()" : startedAt(f, "t"))
+                        .append(')');
             }
             for (Flow.Link l : f.links()) {
                 boolean first = true;
@@ -351,12 +359,27 @@ final class FlowWriter {
         if (b.address() != null && b.address().trigger()) {
             // At the address the run's trigger carried (flows-first P3): atchung hands the filter what the run started
             // with, which for a flow's steps is its trigger.
-            String filter = "(first, m) -> java.util.Objects.equals(m." + b.address().accessor() + "(), (("
-                    + f.trigger() + ") first)." + f.address().accessor() + "())";
+            String filter = "(first, m) -> java.util.Objects.equals(m." + b.address().accessor() + "(), "
+                    + startedAt(f, "first") + ")";
             return BRANCH + ".ofRun(" + topic + ", " + filter + (b.as() == null ? "" : ", " + b.asCall()) + ")";
         }
         String filter = b.address() == null ? "(in, m) -> true" : "(in, m) -> " + matches("m", b.address());
         return BRANCH + ".of(" + topic + ", " + filter + (b.as() == null ? "" : ", " + b.asCall()) + ")";
+    }
+
+    /** The address of {@code v}, an {@code Object} holding one of {@code f}'s triggers, whichever started the run. */
+    private static String startedAt(Flow f, String v) {
+        Map<Type, String> accessors = new LinkedHashMap<>();
+        for (Flow.Start s : f.starts()) {
+            accessors.putIfAbsent(s.trigger(), s.address().accessor());
+        }
+        StringBuilder read = new StringBuilder();
+        int n = 0;
+        for (Map.Entry<Type, String> a : accessors.entrySet()) {
+            String cast = "((" + a.getKey() + ") " + v + ")." + a.getValue() + "()";
+            read.append(++n < accessors.size() ? v + " instanceof " + a.getKey() + " ? " + cast + " : " : cast);
+        }
+        return read.toString();
     }
 
     /** Whether {@code v}'s address is {@code a}: equal to it, or, for a family, under its stem. */

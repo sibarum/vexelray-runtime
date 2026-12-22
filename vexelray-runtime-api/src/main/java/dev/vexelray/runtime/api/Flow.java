@@ -59,6 +59,29 @@ public final class Flow {
         return READ;
     }
 
+    /**
+     * Another trigger that starts the same flow, named right after {@link #on}. The first link takes each trigger with a
+     * step of its own, and the rest is written once:
+     *
+     * <pre>{@code
+     * Flow.on(Tabs.Chosen.class, "main.documents").orOn(Intent.class)
+     *     .then(Tabs.Chosen.class, Flow.read(View.class, EditorFlows::chosen))
+     *     .or(Intent.class, Flow.read(View.class, EditorFlows::asks))
+     *     .then(Close.class, ...)
+     * }</pre>
+     *
+     * <p>They are one flow: the {@link #retrigger} policy compares its runs whichever trigger started each, so under
+     * {@code RESTART} either cuts the other's. Triggers whose runs should not meet are two flows.
+     */
+    public Flow orOn(Class<?> trigger) {
+        return this;
+    }
+
+    /** As {@link #orOn(Class)}, for one address or a family of them, as {@link #on(Class, String)} names them. */
+    public Flow orOn(Class<?> trigger, String address) {
+        return this;
+    }
+
     /** A new link: when the outcome before is an {@code on}, run {@code step} with it. */
     public <X> Flow then(Class<X> on, Step<? super X> step) {
         return this;
@@ -261,7 +284,8 @@ public final class Flow {
      * {@code Ledger.Builder<S>}: the wiring declares the flows' steps on it before handing it over, and the component
      * declares its own and builds it.
      *
-     * <p>The processor cannot read what the step gives, so the next link may take anything.
+     * <p>The step's signature does not show what it gives. Say it on the step, with {@link Gives}, and the next link is
+     * checked against it; without that, the next link may take anything.
      */
     public static <S, X, O> Step<X> step(Class<S> state, LedgerStep<S, X, O> step) {
         return Step.read();

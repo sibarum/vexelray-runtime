@@ -65,7 +65,10 @@ final class Flows {
         } else if (f.retrigger() == Flow.Retrigger.QUEUE && f.queue() < 1) {
             error(f.where(), who + " queues at most " + f.queue() + " triggers: a queue holds at least one");
         }
-        trigger(f, who);
+        for (Flow.Start s : f.starts()) {
+            trigger(f, who, s);
+        }
+        overlaps(f, who);
         if (f.links().isEmpty()) {
             error(f.where(), who + " has no step. A flow is at least one step on its trigger");
             return;
@@ -73,25 +76,8 @@ final class Flows {
         if (f.bound() != null && (f.bound().isZero() || f.bound().isNegative())) {
             error(f.where(), who + " bounds its run by " + f.bound() + ": a bound is more than zero");
         }
-        if (f.address() != null && model.environment().addressed().isEmpty()) {
-            error(f.where(), who + " starts on the address '" + f.address().value() + "', and this profile names no"
-                    + " address on any payload: an address trigger is for a profile whose messages carry one (the"
-                    + " GUI's)");
-        } else if (f.address() != null && f.address().value().isBlank()) {
-            error(f.where(), who + " starts on a blank address: name the one address its runs start on");
-        } else if (f.address() != null && f.address().family() && f.address().stem().indexOf('.') < 1) {
-            error(f.where(), who + " starts on the family '" + f.address().value() + "', which names no tree: a"
-                    + " family is \"<tree>.<stem>.*\", every address under \"<tree>.<stem>.\"");
-        }
-        if (f.address() != null && f.address().keyed()) {
-            if (!f.address().family()) {
-                error(f.where(), who + " is keyed by its address, and starts on one address, '" + f.address().value()
-                        + "', so it has one key. Key a flow that starts on a family of addresses, \"<tree>.<stem>.*\"");
-            }
-            if (f.retrigger() == Flow.Retrigger.MANY) {
-                error(f.where(), who + " is keyed by its address and MANY: a key says which runs the policy compares,"
-                        + " and MANY compares none. Say IGNORE, RESTART or queue(n) for each address");
-            }
+        for (Flow.Start s : f.starts()) {
+            address(f, who, s.address());
         }
 
         Set<String> stepNames = new HashSet<>();
@@ -117,24 +103,77 @@ final class Flows {
         outcomes(f, who);
     }
 
-    private void trigger(Flow f, String who) {
-        List<Channel> channels = model.channelsOf(f.trigger());
+    /** What a flow starts on: an address the profile can read, one or a family, and what keying by it asks. */
+    private void address(Flow f, String who, Flow.Address a) {
+        if (a == null) {
+            return;
+        }
+        if (model.environment().addressed().isEmpty()) {
+            error(f.where(), who + " starts on the address '" + a.value() + "', and this profile names no"
+                    + " address on any payload: an address trigger is for a profile whose messages carry one (the"
+                    + " GUI's)");
+        } else if (a.value().isBlank()) {
+            error(f.where(), who + " starts on a blank address: name the one address its runs start on");
+        } else if (a.family() && a.stem().indexOf('.') < 1) {
+            error(f.where(), who + " starts on the family '" + a.value() + "', which names no tree: a"
+                    + " family is \"<tree>.<stem>.*\", every address under \"<tree>.<stem>.\"");
+        }
+        if (a.keyed()) {
+            if (!a.family()) {
+                error(f.where(), who + " is keyed by its address, and starts on one address, '" + a.value()
+                        + "', so it has one key. Key a flow that starts on a family of addresses, \"<tree>.<stem>.*\"");
+            }
+            if (f.retrigger() == Flow.Retrigger.MANY) {
+                error(f.where(), who + " is keyed by its address and MANY: a key says which runs the policy compares,"
+                        + " and MANY compares none. Say IGNORE, RESTART or queue(n) for each address");
+            }
+        }
+    }
+
+    /** Two of a flow's triggers that one message would match: it starts one run, so one of them says nothing. */
+    private void overlaps(Flow f, String who) {
+        List<Flow.Start> starts = f.starts();
+        for (int i = 1; i < starts.size(); i++) {
+            for (int j = 0; j < i; j++) {
+                Flow.Start a = starts.get(j);
+                Flow.Start b = starts.get(i);
+                if (a.trigger().equals(b.trigger()) && (within(a.address(), b.address())
+                        || within(b.address(), a.address()))) {
+                    error(f.where(), who + " starts on " + said(b) + " and on " + said(a) + ", and one message may be"
+                            + " both: name each thing that starts it once");
+                }
+            }
+        }
+    }
+
+    /** Whether every address {@code a} matches is one {@code b} does. */
+    private static boolean within(Flow.Address a, Flow.Address b) {
+        return b == null || a != null && (a.value().equals(b.value()) || b.family() && a.value().startsWith(b.stem()));
+    }
+
+    private static String said(Flow.Start s) {
+        return s.address() == null ? "every " + s.trigger().simple()
+                : s.trigger().simple() + " at '" + s.address().value() + "'";
+    }
+
+    private void trigger(Flow f, String who, Flow.Start start) {
+        List<Channel> channels = model.channelsOf(start.trigger());
         if (channels.isEmpty()) {
-            error(f.where(), who + " starts on " + f.trigger().simple() + ", which declares no Topic. A trigger is"
-                    + " published on its own static final Topic<" + f.trigger().simple() + "> (T4.1)");
+            error(f.where(), who + " starts on " + start.trigger().simple() + ", which declares no Topic. A trigger is"
+                    + " published on its own static final Topic<" + start.trigger().simple() + "> (T4.1)");
         } else if (channels.size() > 1) {
-            error(f.where(), who + " starts on " + f.trigger().simple() + ", which declares " + channels.size()
+            error(f.where(), who + " starts on " + start.trigger().simple() + ", which declares " + channels.size()
                     + " Topics: a payload declares one (T4.1)");
-        } else if (channels.get(0).state() && f.retrigger() != Flow.Retrigger.RESTART && !followsItsOwnStream(f)) {
+        } else if (channels.get(0).state() && f.retrigger() != Flow.Retrigger.RESTART && !followsItsOwnStream(f, start)) {
             // A state trigger under RESTART (flows-first P5): a state means its latest value, and the GUI publishes a
             // widget's (a field's text, a tab's selection) as one, folded per address per frame. RESTART agrees: the
             // latest change gets the run and cuts the one before. IGNORE would drop the latest, and QUEUE and MANY
             // would take folded values for things that happened, each promised a run though some never arrive.
-            error(f.where(), who + " starts on " + f.trigger().simple() + ", a state, and says "
+            error(f.where(), who + " starts on " + start.trigger().simple() + ", a state, and says "
                     + (f.retrigger() == null ? "no retrigger policy" : f.retrigger()) + ". A state is folded to its"
                     + " latest before it is heard, so only its latest is sure to arrive: a flow starts on one under"
                     + " RESTART, where the latest change cuts the run of the one before (search as you type), or to"
-                    + " follow it as a stream, .during(Flow.heardAtTrigger(" + f.trigger().simple() + ".class), ...)"
+                    + " follow it as a stream, .during(Flow.heardAtTrigger(" + start.trigger().simple() + ".class), ...)"
                     + " (a drag). A change of an owned state is heard with @Changed, which may publish an edge");
         }
     }
@@ -145,13 +184,13 @@ final class Flows {
      * flow may start on a state, since no change of it is heard as a thing that happened: every one, the first
      * included, is an item of the stream, folded to the last in a frame as the state is, and nothing decides on one.
      */
-    private static boolean followsItsOwnStream(Flow f) {
+    private static boolean followsItsOwnStream(Flow f, Flow.Start start) {
         if (f.links().isEmpty()) {
             return false;
         }
         Flow.Step first = f.links().get(0).alternatives().get(0);
         return first.waits() == Flow.Wait.DURING && first.waiting() != null
-                && first.waiting().branches().get(0).message().equals(f.trigger());
+                && first.waiting().branches().get(0).message().equals(start.trigger());
     }
 
     // --- places (§2) ------------------------------------------------------------------------------------------------
@@ -293,10 +332,15 @@ final class Flows {
         if (s.waiting() != null) {
             branches(step, s);
             for (Flow.Branch b : s.waiting().branches()) {
-                if (b.address() != null && b.address().trigger() && f.address() == null) {
-                    error(s.where(), step + " hears " + b.message().simple() + " at its trigger's address, and "
-                            + who + " starts on every " + f.trigger().simple() + ", at none: start it on an address,"
-                            + " Flow.on(" + f.trigger().simple() + ".class, \"<tree>.<widget>\")");
+                if (b.address() != null && b.address().trigger()) {
+                    for (Flow.Start start : f.starts()) {
+                        if (start.address() == null) {
+                            String t = start.trigger().simple();
+                            error(s.where(), step + " hears " + b.message().simple() + " at its trigger's address, and "
+                                    + who + " starts on every " + t + ", at none: start it on an address,"
+                                    + (f.also().isEmpty() ? " Flow.on(" : " (") + t + ".class, \"<tree>.<widget>\")");
+                        }
+                    }
                 }
             }
         }
@@ -399,9 +443,18 @@ final class Flows {
     private void outcomes(Flow f, String who) {
         List<Flow.Link> links = f.links();
         for (Flow.Step s : links.get(0).alternatives()) {
-            if (!s.takes().equals(f.trigger()) && !s.takes().equals(Flow.ANY)) {
+            if (!f.startsOn(s.takes()) && !s.takes().equals(Flow.ANY)) {
                 error(s.where(), who + "'s first step '" + s.name() + "' takes " + s.takes().simple()
-                        + ", and the flow starts on " + f.trigger().simple() + ": the first link takes the trigger");
+                        + ", and the flow starts on " + String.join(" or ", f.starts().stream()
+                                .map(t -> t.trigger().simple()).distinct().toList()) + ": the first link takes the"
+                        + " trigger");
+            }
+        }
+        for (Flow.Start start : f.also().isEmpty() ? List.<Flow.Start>of() : f.starts()) {
+            if (!taken(links.get(0), start.trigger())) {
+                error(f.where(), who + " starts on " + said(start) + ", and its first link does not take one, so such"
+                        + " a run would end as it begins: add .or(" + start.trigger().simple() + ".class, ...) to the"
+                        + " first link");
             }
         }
         shadowed(who, links.get(0));
