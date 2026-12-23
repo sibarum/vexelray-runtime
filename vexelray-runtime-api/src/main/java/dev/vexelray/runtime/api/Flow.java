@@ -331,6 +331,8 @@ public final class Flow {
      * giving the {@code sibarum.kronometer.anim.Motion} to play. It is built and played on the timeline (the GUI's is
      * ticked on its main thread, so it may touch the view). {@code on} is a {@link View}, or a value one takes, as for
      * {@link #tell}. The run waits for the motion to settle, and the next link takes what came before, unchanged.
+     * A run that is cut, by a newer trigger or its bound, or whose step runs out of time, stops its motion where it is, so
+     * a motion that must end somewhere says so in its flow's {@code onCancel}, or in the motion that follows it.
      */
     public static <T, X> Step<X> play(Class<T> on, BiFunction<T, ? super X, ?> motion) {
         return Step.read();

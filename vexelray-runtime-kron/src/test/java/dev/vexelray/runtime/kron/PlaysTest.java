@@ -6,12 +6,15 @@ import static sibarum.kronometer.Dur.ms;
 
 import dev.vexelray.runtime.api.Retrigger;
 import dev.vexelray.runtime.flow.Flow;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import sibarum.atchung.Atchung;
 import sibarum.atchung.HandClock;
 import sibarum.atchung.Tick;
+import sibarum.atchung.TimedOut;
 import sibarum.atchung.Topic;
 import sibarum.kronometer.Kron;
 import sibarum.kronometer.Moment;
@@ -34,7 +37,8 @@ final class PlaysTest {
 
     /** The coordinator's lane: a tick on a hand clock, run to quiet between steps of the timeline. */
     final Atchung bus = Atchung.create();
-    final Tick tick = bus.tick(null).alarm(new HandClock(bus)).whenOverdue(Tick.Overdue.FAIL);
+    final HandClock clock = new HandClock(bus);
+    final Tick tick = bus.tick(null).alarm(clock).whenOverdue(Tick.Overdue.FAIL);
     final List<String> faded = new ArrayList<>();
     /** Each frame of each motion: what it fades, and the cause its frame was drawn in. */
     final List<String> frames = new ArrayList<>();
@@ -50,6 +54,10 @@ final class PlaysTest {
     }
 
     Flow fading(KronBridge timeline, Retrigger retrigger) {
+        return fading(timeline, b -> b.retrigger(retrigger));
+    }
+
+    Flow fading(KronBridge timeline, UnaryOperator<Flow.Builder<Pressed>> more) {
         Topic<Flow.Asked> fade = Flow.asked("fading", "fade");
         // What the generated wiring writes for play(T.class, Type::fade): the motion built from the ask, on the timeline.
         Plays.play(timeline, "fading", fade, asked -> () -> Tween.run(ms(40), ms(10), Ease.LINEAR,
@@ -57,10 +65,9 @@ final class PlaysTest {
                     faded.add(Time.now() + " " + ((Pressed) asked.request()).text() + "=" + alpha);
                     frames.add(((Pressed) asked.request()).text() + " " + Cause.format(Cause.current()));
                 }), 16);
-        Flow flow = Flow.on("fading", Pressed.TOPIC)
-                .then(Pressed.class, Flow.ask(fade))
+        Flow flow = more.apply(Flow.on("fading", Pressed.TOPIC)
+                .then(Pressed.class, Flow.ask(fade)))
                 .then(Pressed.class, Flow.decide(p -> "faded " + p.text()))
-                .retrigger(retrigger)
                 .build(tick.inbox("flow"), bus);
         bus.subscribe(flow.ended(), e -> ended.add(e.outcome()));
         return flow;
@@ -105,6 +112,99 @@ final class PlaysTest {
         }
         assertTrue(faded.containsAll(List.of("@40ms a=0.75", "@40ms b=0.25", "@50ms a=1.0", "@70ms b=1.0")),
                 faded.toString());
+    }
+
+    @Test
+    void aRestartStopsTheMotionOfTheRunItCuts() {
+        try (Kron kron = Kron.virtual(); KronBridge timeline = new KronBridge(kron, bus)) {
+            timeline.drainOn(kron.fixed("frames", ms(10)));
+            Flow flow = fading(timeline, Retrigger.RESTART);
+
+            bus.publish(Pressed.TOPIC, new Pressed("a"));
+            settle();
+            until(kron, 25);
+            bus.publish(Pressed.TOPIC, new Pressed("b"));    // cuts a: both are heard at the 30ms drain
+            settle();
+            until(kron, 100);
+            assertEquals(List.of(new Flow.Cancelled("fading", Flow.Cancelled.Why.RESTARTED), "faded b"), ended);
+            assertEquals(0, flow.open());
+        }
+        int b = withoutMoments().indexOf("b=0.25");
+        assertEquals(List.of("b=0.25", "b=0.5", "b=0.75", "b=1.0"), withoutMoments().subList(b, faded.size()),
+                "a moved nothing once b played: " + faded);
+    }
+
+    @Test
+    void aRunCutBeforeTheTimelineHeardItsAskPlaysNothing() {
+        try (Kron kron = Kron.virtual(); KronBridge timeline = new KronBridge(kron, bus)) {
+            timeline.drainOn(kron.fixed("frames", ms(10)));
+            fading(timeline, Retrigger.RESTART);
+
+            bus.publish(Pressed.TOPIC, new Pressed("a"));
+            settle();
+            bus.publish(Pressed.TOPIC, new Pressed("b"));
+            settle();                                       // a asked and cut, b asked, all before the first drain
+            until(kron, 100);
+        }
+        assertEquals(List.of("b=0.25", "b=0.5", "b=0.75", "b=1.0"), withoutMoments());
+    }
+
+    @Test
+    void aCutHeardADrainBeforeItsAskStillStopsIt() {
+        // What the timeline hears when both are published while it drains between the two mailboxes.
+        Topic<Flow.Asked> fade = Flow.asked("fading", "fade");
+        try (Kron kron = Kron.virtual(); KronBridge timeline = new KronBridge(kron, bus)) {
+            timeline.drainOn(kron.fixed("frames", ms(10)));
+            fading(timeline, Retrigger.RESTART);
+
+            bus.publish(Flow.cut(fade), new Flow.Cut(7));
+            until(kron, 15);
+            bus.publish(fade, new Flow.Asked(7, new Pressed("a")));
+            until(kron, 100);
+        }
+        assertEquals(List.of(), faded);
+    }
+
+    @Test
+    void aRunWhoseBoundRunsOutStopsItsMotion() {
+        try (Kron kron = Kron.virtual(); KronBridge timeline = new KronBridge(kron, bus)) {
+            timeline.drainOn(kron.fixed("frames", ms(10)));
+            fading(timeline, b -> b.runWithin(Duration.ofSeconds(1)).retrigger(Retrigger.IGNORE));
+
+            bus.publish(Pressed.TOPIC, new Pressed("a"));
+            settle();
+            until(kron, 25);
+            clock.advance(Duration.ofSeconds(2));
+            settle();
+            until(kron, 100);
+        }
+        assertEquals(List.of(new Flow.Cancelled("fading", Flow.Cancelled.Why.BOUND)), ended);
+        assertTrue(withoutMoments().size() <= 2, "it stopped at the next drain: " + faded);
+    }
+
+    @Test
+    void aStepWhoseOwnBoundRunsOutStopsItsMotionWhileItsRunGoesOn() {
+        try (Kron kron = Kron.virtual(); KronBridge timeline = new KronBridge(kron, bus)) {
+            timeline.drainOn(kron.fixed("frames", ms(10)));
+            Topic<Flow.Asked> next = Flow.asked("fading", "next");
+            Flow flow = fading(timeline, b -> b.within(Duration.ofSeconds(1))
+                    .then(TimedOut.class, Flow.ask(next)).within(Duration.ofSeconds(60))
+                    .retrigger(Retrigger.IGNORE));
+
+            bus.publish(Pressed.TOPIC, new Pressed("a"));
+            settle();
+            until(kron, 25);
+            clock.advance(Duration.ofSeconds(2));
+            settle();
+            assertEquals(1, flow.open(), "the run went on to its next step");
+            until(kron, 100);
+        }
+        assertTrue(withoutMoments().size() <= 2, "it stopped at the next drain: " + faded);
+    }
+
+    /** What was faded and how far, without when. */
+    List<String> withoutMoments() {
+        return faded.stream().map(f -> f.substring(f.indexOf(' ') + 1)).toList();
     }
 
     @Test

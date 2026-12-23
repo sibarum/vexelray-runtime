@@ -125,7 +125,7 @@ row's address apart (`keyedByAddress()`). *Corrected 2026-12-20 by flows-first P
 was "keyed by the trigger's key", for per-row actions; but a key only matters to a policy that compares runs, and
 `MANY` compares none, so a keyed `MANY` is refused.
 
-A cancelled run's `play` steps are retargeted from where they are, never snapped (kronometer's `retarget`), and a
+A cancelled run's motion stops where it is, never snapped, and a restarted run's own begins from there (§7.12). A
 cancelled `work` step's reply is dropped by run id. Steps already committed stay committed, and a flow may add one `.onCancel(...)` link (FQ5).
 
 ---
@@ -745,6 +745,28 @@ Each adds, and no flow written before changes.
   framework's `GuiProfileTest`, and the generated project's own tests over the merged flow.
 - **Not here.** An `Intent` still starts two flows, `closing` and `viewCommands`: the second runs on the view's own
   queue, in the frame of the key, which a flow with a ledger step cannot.
+
+### 7.12 A cut run stops its motion (2026-12-23)
+
+Found by Distinction Graphs (its FN-1): a run cut by `RESTART` left its motion playing, moving what the new run's motion
+moved. §4 had promised otherwise since the plan was written.
+
+- **The coordinator says when a run stops waiting.** `Flow.cut(asked)` is a topic beside each asked step's, and a
+  `Cut(run)` on it means that an answer would be dropped. It is sent when the run is cut, by a newer trigger or its
+  bound, and when the step's own `within` ran out.
+- **`Plays` cancels the motion's shred on it,** at the timeline's next drain. What it moved stays where it was. A run cut
+  before the timeline heard its ask plays nothing.
+- **The coordinator lets go of what a cut run held.** Only an answer did before, so a job that never answered, and now a
+  motion that is stopped, would have left its entry in the book for good.
+- **Any asked step may hear it,** an owner's or a job's too. Nothing but `Plays` does yet.
+- **When a step's own bound runs out,** the coordinator learns of it at the run's next step on the coordinator, or its
+  end. A mutation that takes the `TimedOut` runs first.
+- **Nothing in a generated wiring changes.**
+- **Tested** by `PlaysTest` (five more: a restart, a cut before the ask was heard, a cut heard first, the run's bound, the
+  step's bound) and `FlowTest` (two more: a cut run holds nothing and names the run it cut; one answered in time is not
+  cut).
+- **Not here.** An `onCancel` step that is itself played and runs out of time: no step follows it to notice, so its motion
+  plays to its end.
 
 ## 8. Open questions
 

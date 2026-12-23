@@ -64,6 +64,7 @@ generated wirings matched before and after, and the framework's binaries build n
   `during`/`until` (flows-first P3), is built the same day (§7.9). A method run twice in one flow, `@Gives`, and
   several triggers for one flow, `orOn`, are built (2026-12-21, §7.11). A flow whose every place is a view is coordinated
   on the view's own queue, so a drag's moves are told in the frame that dispatched them, as measured under automation.
+  A run that is cut, or whose played step runs out of time, stops its motion (2026-12-23, §7.12).
 
 ## Open questions
 

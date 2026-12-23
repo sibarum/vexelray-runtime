@@ -276,6 +276,50 @@ class FlowTest {
     }
 
     @Test
+    void aCutRunLetsGoOfWhatItHeldAndSaysSoToWhoeverItAsked() {
+        Rig r = new Rig();
+        Topic<Flow.Asked> asked = Flow.asked("ask", "step");
+        List<String> heard = new ArrayList<>();
+        r.bus.subscribe(asked, a -> heard.add("asked " + a.run()));
+        r.bus.subscribe(Flow.cut(asked), c -> heard.add("cut " + c.run()));
+        r.build(Flow.on("ask", Pressed.TOPIC)
+                .then(Pressed.class, Flow.ask(asked)).within(SLOW)
+                .retrigger(Retrigger.RESTART));
+
+        r.press("a");
+        r.press("b");
+
+        assertEquals(3, heard.size(), heard.toString());
+        assertEquals(heard.get(0).replace("asked", "cut"), heard.get(1), "a's ask is cut, by the run it named");
+        assertEquals(1, r.flow.held(), "only b is held: no answer to a need come to release it");
+
+        r.later(SLOW.plusSeconds(1));   // b's step runs out of time, and no link takes that
+        assertEquals(heard.get(2).replace("asked", "cut"), heard.get(3), heard.toString());
+        assertEquals(0, r.flow.held());
+        assertEquals(0, r.flow.open());
+    }
+
+    @Test
+    void aRunAnsweredInTimeIsNotCut() {
+        Rig r = new Rig();
+        Topic<Flow.Asked> asked = Flow.asked("ask", "step");
+        List<Object> cut = new ArrayList<>();
+        r.bus.subscribe(asked, a -> Flow.answer(r.bus, "ask", a, "done"));
+        r.bus.subscribe(Flow.cut(asked), cut::add);
+        r.build(Flow.on("ask", Pressed.TOPIC)
+                .then(Pressed.class, Flow.ask(asked)).within(SLOW)
+                .then(String.class, Flow.decide(s -> s + "!"))
+                .retrigger(Retrigger.RESTART));
+
+        r.press("a");
+        r.settle();   // the answer, published inside the tick, is the next tick's
+
+        assertEquals(List.of("done!"), r.ended);
+        assertEquals(List.of(), cut);
+        assertEquals(0, r.flow.held());
+    }
+
+    @Test
     void restartingTwiceInARowLeavesOnlyTheLast() {
         Rig r = new Rig();
         r.build(r.save().retrigger(Retrigger.RESTART));

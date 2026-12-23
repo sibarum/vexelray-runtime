@@ -179,6 +179,15 @@ public final class Flow {
         return Topic.of("flow." + flow + "." + step, Asked.class);
     }
 
+    /**
+     * Where the coordinator says that a run no longer waits for what it asked on {@code asked}: {@code <asked>.cut}. The
+     * run was cut, by a newer trigger or its bound, or the step's own {@link Builder#within} ran out. An answer would
+     * be dropped, so whoever is still at it may stop, as a played motion does. One that does not listen loses nothing.
+     */
+    public static Topic<Cut> cut(Topic<Asked> asked) {
+        return Topic.of(asked.name() + ".cut", Cut.class);
+    }
+
     /** The topic a flow's coordinator hears its answers on: {@code flow.<flow>.answered}. */
     public static Topic<Answered> answered(String flow) {
         return Topic.of("flow." + flow + ".answered", Answered.class);
@@ -278,6 +287,11 @@ public final class Flow {
         return ledger.state().value().open(key);
     }
 
+    /** How many runs are held for an answer now: for tests. */
+    int held() {
+        return ledger.state().value().held.size();
+    }
+
     /** How many triggers the retrigger policy has dropped so far. */
     public int dropped() {
         return ledger.state().value().dropped;
@@ -316,7 +330,14 @@ public final class Flow {
         }
     }
 
-    record Book(int open,Map<Object, Integer> openBy, List<Queued> queued, Map<Long, Chain.Resume> held,
+    /**
+     * A run held for an answer: the root run it belongs to, which is the one a cancel ends; what resumes it; and where
+     * whoever was asked hears that it no longer waits, or {@code null} for a job of the flow's own.
+     */
+    record Held(long root, Chain.Resume resume, Topic<Cut> cut) {
+    }
+
+    record Book(int open,Map<Object, Integer> openBy, List<Queued> queued, Map<Long, Held> held,
                 Map<Long, Object> keyOf, int dropped, Set<Long> streaming) {
         static final Book EMPTY = new Book(0, Map.of(), List.of(), Map.of(), Map.of(), 0, Set.of());
 
@@ -365,16 +386,42 @@ public final class Flow {
             return new Book(open, openBy, List.copyOf(q), held, keyOf, dropped, streaming);
         }
 
-        Book hold(long run, Chain.Resume resume) {
-            Map<Long, Chain.Resume> h = new HashMap<>(held);
-            h.put(run, resume);
+        Book hold(long run, Held hold) {
+            Map<Long, Held> h = new HashMap<>(held);
+            h.put(run, hold);
             return new Book(open, openBy, queued, Map.copyOf(h), keyOf, dropped, streaming);
         }
 
         Book release(long run) {
-            Map<Long, Chain.Resume> h = new HashMap<>(held);
+            Map<Long, Held> h = new HashMap<>(held);
             h.remove(run);
             return new Book(open, openBy, queued, Map.copyOf(h), keyOf, dropped, streaming);
+        }
+
+        /**
+         * Run {@code run} no longer waits for what it asked, if it still held for it: let the hold go, since no answer
+         * may ever come to do so, and tell whoever was asked.
+         */
+        Book giveUp(long run, Out out) {
+            Held h = held.get(run);
+            if (h == null) {
+                return this;
+            }
+            if (h.cut != null) {
+                out.send(h.cut, new Cut(run));
+            }
+            return release(run);
+        }
+
+        /** As {@link #giveUp}, for whatever the run {@code root} started still held. */
+        Book giveUpAllOf(long root, Out out) {
+            Book b = this;
+            for (Map.Entry<Long, Held> h : held.entrySet()) {
+                if (h.getValue().root == root) {   // at most one: a run is at one step at a time
+                    b = b.giveUp(h.getKey(), out);
+                }
+            }
+            return b;
         }
 
         /** Run {@code run} (a root run's id) has entered a during ({@code in}), or left it. */
@@ -415,6 +462,14 @@ public final class Flow {
         @Override
         public int hashCode() {
             return java.util.Objects.hashCode(request);
+        }
+    }
+
+    /** Run {@code run} no longer waits for what it asked ({@link Flow#cut}). Hashed without the run, as {@link Asked} is. */
+    public record Cut(long run) {
+        @Override
+        public int hashCode() {
+            return 0;
         }
     }
 
@@ -459,7 +514,8 @@ public final class Flow {
     private Book finish(Book book, Object outcome, Function<Object, Object> keys, Out out, boolean onCancel) {
         long run = out.run();
         Object key = book.keyOf.getOrDefault(run, ONE_KEY);
-        Book b = book.closed(run, key);
+        // A cut run may still hold for an answer that will now never be taken, or never come.
+        Book b = book.closed(run, key).giveUpAllOf(run, out);
         for (int i = 0; i < b.queued.size(); i++) {
             Queued next = b.queued.get(i);
             if (keys.apply(next.trigger()).equals(key)) {
@@ -850,11 +906,11 @@ public final class Flow {
                 // The run the answer carried back, as the bus numbers it (a replay maps it), and the one it names only
                 // when it came back outside any run.
                 long run = out.delivered() != 0 ? out.delivered() : a.run;
-                Chain.Resume held = b.held.get(run);
+                Held held = b.held.get(run);
                 if (held == null) {
-                    return b;   // its run was not held here: already timed out and released
+                    return b;   // its run was not held here: already cut, or timed out, and released
                 }
-                out.resume(held, a.reply);   // refused and traced if its bound ran out first
+                out.resume(held.resume, a.reply);   // refused and traced if its bound ran out first
                 return b.release(run);
             });
             admits.forEach(lb::on);
@@ -872,9 +928,10 @@ public final class Flow {
                 n++;
                 placed.add(spec.waits != null ? null : switch (spec.place) {
                     case Decide<?> d -> lb.step("decide#" + n + (d.step == null ? "" : "." + d.step), decider(d));
-                    case Work<?> w -> lb.step("work#" + n, asker(work(prefix + ".work#" + n, w, bus, jobs, answered)));
+                    case Work<?> w -> lb.step("work#" + n, asker(work(prefix + ".work#" + n, w, bus, jobs, answered),
+                            null));
                     case Mutate<?> m -> m.step;
-                    case Ask<?> a -> lb.step("ask#" + n, asker(a.topic));
+                    case Ask<?> a -> lb.step("ask#" + n, asker(a.topic, cut(a.topic)));
                     case Tell<?> t -> lb.step("tell#" + n, teller(t.topic, followed(links, n - 1)));
                 });
             }
@@ -955,7 +1012,7 @@ public final class Flow {
                 if (next != null) {
                     out.result(next);
                 }
-                return b;
+                return b.giveUp(out.run(), out);
             };
         }
 
@@ -970,7 +1027,7 @@ public final class Flow {
                 if (followed) {
                     out.result(request);
                 }
-                return b;
+                return b.giveUp(out.run(), out);
             };
         }
 
@@ -984,13 +1041,18 @@ public final class Flow {
             return at + 1 < links.size() && !links.get(at).alternative && !links.get(at + 1).alternative;
         }
 
-        /** The step that asks a job: hold the run, send the request with the run's id, keep the hold to resume. */
-        private static Step.Body<Book, Object> asker(Topic<Asked> asked) {
+        /**
+         * The step that asks a job: hold the run, send the request with the run's id, keep the hold to resume. A run
+         * that reaches a step of the coordinator's while it still holds has timed out of the step before, which gives
+         * that up ({@link Book#giveUp}), here and in the steps that decide and tell.
+         */
+        private static Step.Body<Book, Object> asker(Topic<Asked> asked, Topic<Cut> cut) {
             return (b, request, out) -> {
                 long run = out.run();
-                Chain.Resume held = out.hold();
+                Book now = b.giveUp(run, out);
+                Held held = new Held(out.root(), out.hold(), cut);
                 out.send(asked, new Asked(run, request));
-                return b.hold(run, held);
+                return now.hold(run, held);
             };
         }
 
