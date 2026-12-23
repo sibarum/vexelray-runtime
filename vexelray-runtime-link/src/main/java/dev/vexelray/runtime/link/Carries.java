@@ -97,18 +97,17 @@ final class Carries {
         }
         Map<String, Line> mine = new LinkedHashMap<>();
         for (Line l : ours) {
-            mine.put(l.topic(), l);
+            mine.put(l.direction() + " " + l.topic(), l);
         }
         Set<String> heard = new TreeSet<>();
         for (Line t : theirs) {
-            Line m = mine.get(t.topic());
+            Line m = mine.get(t.direction() + " " + t.topic());
             String topic = t.topic();
             if (m == null) {
-                return topic + ": " + runtime + " carries it, and " + end + " does not";
-            }
-            if (!m.direction().equals(t.direction())) {
-                return topic + ": " + runtime + " carries it " + t.direction() + ", and " + end + " carries it "
-                        + m.direction();
+                String other = t.direction().equals(UP) ? DOWN : UP;
+                return mine.containsKey(other + " " + topic)
+                        ? topic + ": " + runtime + " carries it " + t.direction() + ", and " + end + " carries it " + other
+                        : topic + ": " + runtime + " carries it, and " + end + " does not";
             }
             if (!m.schema().equals(t.schema()) || m.id() != t.id()) {
                 return topic + ": " + runtime + " carries it as " + t.schema() + " (" + t.id() + "), and " + end

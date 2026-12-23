@@ -173,7 +173,7 @@ public final class Acceptor {
             return;
         }
         state(peer, LinkState.CONNECTED, "");
-        link.writer = Thread.ofVirtual().name("vexel-peer-" + peer.name()).start(link::write);
+        link.queue.start();
         if (!conduit.peers().contains(handle)) {
             gone(handle, LinkState.LOST);      // it went while it was being welcomed
         }
@@ -186,10 +186,10 @@ public final class Acceptor {
             return;
         }
         byId.remove(link.peer.id());
-        if (link.closing) {
+        if (link.queue.isClosing()) {
             state = LinkState.CLOSED;
         }
-        int dropped = link.end();
+        int dropped = link.queue.end();
         if (dropped > 0) {
             LOG.warn("{}'s peer {} is {} with {} message(s) queued for it", host.info().name(), link.peer, state,
                     dropped);
@@ -199,20 +199,9 @@ public final class Acceptor {
 
     /** Close {@code link} once what is queued for it is written, or {@link #CLOSE_BOUND} has passed. */
     private void close(PeerLink link) {
-        if (!link.closing()) {
-            return;
-        }
-        Thread.ofVirtual().name("vexel-peer-close-" + link.peer.name()).start(() -> {
-            if (!link.awaitWritten(CLOSE_BOUND)) {
-                LOG.warn("{} closes its peer {} with messages it did not read in {} ms", host.info().name(), link.peer,
-                        CLOSE_BOUND.toMillis());
-            }
+        link.queue.close(() -> {
             conduit.disconnect(link.handle);
             gone(link.handle, LinkState.CLOSED);
-            Thread w = link.writer;
-            if (w != null) {
-                w.interrupt();      // an in-VM peer's full inbox holds a write its disconnect does not end
-            }
         });
     }
 
@@ -226,7 +215,7 @@ public final class Acceptor {
         var topic = Peers.from(spec.name, carried.topic());
         c.subscribe(carried.type(), (message, context) -> {
             PeerLink link = byHandle.get(context.source().handle());
-            if (link != null && !link.closing) {
+            if (link != null && !link.queue.isClosing()) {
                 host.bus().publish(topic, new Peered<>(link.peer, message));
             }
         });
@@ -237,7 +226,7 @@ public final class Acceptor {
             if (sent.peer() == null) {
                 for (PeerLink link : byId.values()) {
                     if (link.hears.contains(carried.topic().name())) {
-                        link.offer(carried, sent.message());
+                        link.queue.offer(carried, sent.message());
                     }
                 }
                 return;
@@ -248,7 +237,7 @@ public final class Acceptor {
                 return;
             }
             if (link != null && link.hears.contains(carried.topic().name())) {
-                link.offer(carried, sent.message());
+                link.queue.offer(carried, sent.message());
             }
         });
         synchronized (subscriptions) {
@@ -261,119 +250,19 @@ public final class Acceptor {
         ((Action<Object>) actions.get(carried.topic().name())).emit(message, to);
     }
 
-    /** One peer: its queue, and the writer that empties it. */
+    /** One peer: its connection, what it hears, and its queue. */
     private final class PeerLink {
         final Peer peer;
         final PeerId handle;
         final Set<String> hears;
-        final Outbox outbox = new Outbox(spec.outbox);
-        long refused;
-        boolean full;
-        boolean ended;
-        boolean written;
-        volatile boolean closing;
-        volatile Thread writer;
+        final PeerQueue queue;
 
         PeerLink(Peer peer, PeerId handle, Set<String> hears) {
             this.peer = peer;
             this.handle = handle;
             this.hears = Set.copyOf(hears);
-        }
-
-        /** Queue {@code message}; when the queue is full, refuse it and say so, once each time it fills. */
-        <T> void offer(Link.Carried<T> carried, Object message) {
-            Overflow report = null;
-            synchronized (this) {
-                if (ended || closing) {
-                    return;
-                }
-                @SuppressWarnings("unchecked") T typed = (T) message;
-                if (outbox.hold(carried, typed)) {
-                    notifyAll();
-                    return;
-                }
-                refused++;
-                if (!full) {
-                    full = true;
-                    report = new Overflow(peer, carried.topic().name(), Overflow.FULL, refused);
-                }
-            }
-            LOG.warn("{}'s peer {} is sent faster than it reads: its queue of {} is full, and what is sent to it is"
-                    + " refused", host.info().name(), peer, spec.outbox);
-            host.bus().publish(Overflow.TOPIC, report);
-        }
-
-        void write() {
-            while (true) {
-                List<Outbox.Held> batch = new ArrayList<>();
-                synchronized (this) {
-                    while (outbox.size() == 0 && !ended && !closing) {
-                        try {
-                            wait();
-                        } catch (InterruptedException e) {
-                            return;
-                        }
-                    }
-                    if (ended || outbox.size() == 0) {
-                        written = true;
-                        notifyAll();
-                        return;
-                    }
-                    outbox.drain((c, m) -> batch.add(new Outbox.Held(c, m)));
-                    full = false;
-                }
-                for (Outbox.Held held : batch) {
-                    try {
-                        emit(held.carried(), held.event(), handle);
-                    } catch (Bounded.TooLarge e) {
-                        long n;
-                        synchronized (this) {
-                            n = ++refused;
-                        }
-                        LOG.error("{} could not send {} to {}: {}", host.info().name(), held.carried().topic().name(),
-                                peer, e.getMessage());
-                        host.bus().publish(Overflow.TOPIC,
-                                new Overflow(peer, held.carried().topic().name(), Overflow.TOO_LARGE, n));
-                    } catch (RuntimeException e) {
-                        gone(handle, LinkState.LOST);     // its connection failed under the write
-                        return;
-                    }
-                }
-            }
-        }
-
-        /** Take nothing more for this peer, and let the writer finish; false if it was closing or gone already. */
-        synchronized boolean closing() {
-            if (closing || ended) {
-                return false;
-            }
-            closing = true;
-            notifyAll();
-            return true;
-        }
-
-        /** Wait until the writer has written everything, or the peer has gone; false if {@code within} passed first. */
-        synchronized boolean awaitWritten(Duration within) {
-            long until = System.nanoTime() + within.toNanos();
-            while (!written && !ended) {
-                long left = (until - System.nanoTime() + 999_999) / 1_000_000;
-                if (left <= 0) {
-                    return false;
-                }
-                try {
-                    wait(left);
-                } catch (InterruptedException e) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        /** Stop: drop what is queued and end the writer; how many were dropped. */
-        synchronized int end() {
-            ended = true;
-            notifyAll();
-            return outbox.discard();
+            this.queue = new PeerQueue(host, peer, spec.outbox, new AtomicLong(),
+                    (carried, message) -> emit(carried, message, handle), () -> gone(handle, LinkState.LOST));
         }
     }
 

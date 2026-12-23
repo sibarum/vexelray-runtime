@@ -572,6 +572,11 @@ public final class Link {
         return "connect." + name + ".address";
     }
 
+    /** The setting a connect end declared many connects to: {@code connect.<name>.addresses}, split on commas (Q24). */
+    public static String connectsKey(String name) {
+        return "connect." + name + ".addresses";
+    }
+
     /**
      * Declare an accept end of {@code host}, named {@code name}: it listens for peers it did not spawn, each a link of
      * its own ({@link Acceptor}). Call while the runtime is built.
@@ -647,32 +652,40 @@ public final class Link {
 
         /** Carry {@code topic} from the accept end to its peers. */
         public <T> E down(Topic<T> topic, MessageCodec<T> codec) {
-            down.add(carried(topic, codec));
+            down.add(carried(down, topic, codec));
             return self();
         }
 
         /** Carry {@code topic} from the peers to the accept end. */
         public <T> E up(Topic<T> topic, MessageCodec<T> codec) {
-            up.add(carried(topic, codec));
+            up.add(carried(up, topic, codec));
             return self();
         }
 
-        private <T> Carried<T> carried(Topic<T> topic, MessageCodec<T> codec) {
+        private <T> Carried<T> carried(List<Carried<?>> way, Topic<T> topic, MessageCodec<T> codec) {
             Objects.requireNonNull(topic, "topic");
             Objects.requireNonNull(codec, "codec");
-            for (Carried<?> c : down) {
-                refuseTwice(c, topic);
-            }
-            for (Carried<?> c : up) {
-                refuseTwice(c, topic);
+            for (Carried<?> c : way) {
+                if (c.topic().name().equals(topic.name())) {
+                    throw new IllegalArgumentException(name + " carries " + topic.name() + " already");
+                }
             }
             return new Carried<>(topic, MessageType.of(codec, topic.payloadType()));
         }
 
-        private void refuseTwice(Carried<?> c, Topic<?> topic) {
-            if (c.topic().name().equals(topic.name())) {
-                throw new IllegalArgumentException(name + " carries " + topic.name() + " already: a topic crosses"
-                        + " one way");
+        /**
+         * Refuse a topic carried both ways, but for an edge on an end whose messages name a peer: those are on topics of
+         * the end's own, where what came in cannot be sent out again (clean-slate plan Q24).
+         */
+        void checkWays(boolean peered) {
+            for (Carried<?> u : up) {
+                for (Carried<?> d : down) {
+                    if (u.topic().name().equals(d.topic().name())
+                            && !(peered && u.topic().kind() == Topic.Kind.EDGE)) {
+                        throw new IllegalArgumentException(name + " carries " + u.topic().name() + " already: a "
+                                + (peered ? "state has one owner, and" : "topic") + " crosses one way");
+                    }
+                }
             }
         }
 
@@ -683,7 +696,9 @@ public final class Link {
                 registry.register(c.type());
             }
             for (Carried<?> c : up) {
-                registry.register(c.type());
+                if (down.stream().noneMatch(d -> d.topic().name().equals(c.topic().name()))) {
+                    registry.register(c.type());        // once, for one that goes both ways
+                }
             }
             registry.register(HELLO);
             registry.register(ANSWER);
@@ -700,6 +715,7 @@ public final class Link {
 
         /** Declare it: it listens in the runtime's {@code started}, and closes in its close. */
         public Acceptor open() {
+            checkWays(true);
             Acceptor acceptor = new Acceptor(host, this);
             acceptor.register();
             return acceptor;
@@ -735,9 +751,22 @@ public final class Link {
 
         /** Declare it: it connects in the runtime's {@code started}, and closes in its close. */
         public Connector open() {
+            checkWays(false);
             Connector connector = new Connector(host, this);
             connector.register();
             return connector;
+        }
+
+        /**
+         * Declare it many (clean-slate plan Q24): a link to each address in the setting {@code connect.<name>.addresses},
+         * or to {@code addresses} without it, each spoken to alone as an accept end's peers are. {@link #at} and
+         * {@link #over} say nothing here.
+         */
+        public Connectors openMany(String... addresses) {
+            checkWays(true);
+            Connectors connectors = new Connectors(host, this, List.of(addresses));
+            connectors.register();
+            return connectors;
         }
     }
 }

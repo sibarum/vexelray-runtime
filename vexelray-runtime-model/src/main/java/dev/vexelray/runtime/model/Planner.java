@@ -143,7 +143,7 @@ final class Planner {
         Type down = parameter.peerSends();
         if (down != null) {
             List<String> ends = new ArrayList<>();
-            for (Model.End e : model.accepts()) {
+            for (Model.End e : model.peersTaking(down)) {
                 ends.add(e.name());
             }
             return new Plan.Arg.PeerSends(model.channel(down), ends);

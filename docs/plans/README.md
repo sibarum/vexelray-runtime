@@ -6,7 +6,7 @@ use** the runtime, start with the guides in [../guide](../guide); for where thin
 
 | Plan | Scope | State |
 |---|---|---|
-| [clean-slate.md](clean-slate.md) | The runtime itself: what was generic in the framework (§1), profiles, daemons, links, lifecycle hooks and front ends (§2), the repository (§3), milestones R0–R6 (§4), the open questions Q1–Q23 with each ruling (§5), non-goals (§6) | R0–R5 and R6a built; R6b waits on the knowledge engine's M8 |
+| [clean-slate.md](clean-slate.md) | The runtime itself: what was generic in the framework (§1), profiles, daemons, links, lifecycle hooks and front ends (§2), the repository (§3), milestones R0–R6 (§4), the open questions Q1–Q24 with each ruling (§5), non-goals (§6) | R0–R5 and R6a built; R6b waits on the knowledge engine's M8 |
 | [bindings.md](bindings.md) | Bound state: declared dependencies between states, wiring generated | B0–B3 built |
 | [flows.md](flows.md) | Flows: an interaction written in one place, each step placed by what it touches, the plumbing generated | Ruled 2026-12-18; F0–F6 built (F5: the editor's views' requests; F6: its decisions) |
 | [clusters.md](clusters.md) | Where a daemon runs, and how a network of runtimes comes online | Direction ruled; the spawned-link half built, the cluster half not |

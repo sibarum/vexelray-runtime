@@ -4,7 +4,7 @@ import dev.vexelray.runtime.api.Stability;
 import sibarum.atchung.Topic;
 
 /**
- * The local topics an accept end's traffic is on (clean-slate plan Q23). A message heard from a peer is published on
+ * The local topics the traffic of an accept end, or of a connect end declared many, is on (clean-slate plan Q23, Q24). A message heard from a peer is published on
  * {@link #from}, with its peer; one a daemon sends down is published on {@link #to}, with the peer it is for, and the
  * accept end sends it to that peer alone. Both are edges, and neither crosses a link.
  */

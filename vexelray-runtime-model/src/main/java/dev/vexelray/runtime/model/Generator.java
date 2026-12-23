@@ -616,11 +616,13 @@ public final class Generator {
                 }
                 src.append("                .required(").append(e.required()).append(")\n");
             }
-            src.append("                .over(").append(LINK).append(".Transport.").append(e.over()).append(")\n")
-                    .append("                .outbox(").append(e.outbox()).append(")\n");
+            if (!e.many()) {        // a many end has no default address for it to be of
+                src.append("                .over(").append(LINK).append(".Transport.").append(e.over()).append(")\n");
+            }
+            src.append("                .outbox(").append(e.outbox()).append(")\n");
             carried(src, "up", e.up(), e.codecs());
             carried(src, "down", e.down(), e.codecs());
-            src.append("                .open();\n");
+            src.append(e.many() ? "                .openMany();\n" : "                .open();\n");
         }
     }
 
@@ -636,7 +638,7 @@ public final class Generator {
                         : LINK + ".settingKeys(super.settingKeys(), " + all + ")")
                 .append(");\n");
         for (Model.End e : model.ends()) {
-            src.append("        keys.add(").append(LINK).append(e.accept() ? ".acceptKey(" : ".connectKey(")
+            src.append("        keys.add(").append(LINK).append(e.accept() ? ".acceptKey(" : e.many() ? ".connectsKey(" : ".connectKey(")
                     .append(literal(e.name())).append("));\n");
         }
         src.append("        return java.util.Set.copyOf(keys);\n    }\n");
@@ -717,8 +719,8 @@ public final class Generator {
             // The answers to its own questions and no other part's, by the address an Ask's answer carries.
             List<String> heard = m.payload().name().equals(ANSWER) ? List.of(name) : m.keys();
             if (p instanceof Part.Daemon && m.peer()) {
-                // Heard from each accept end's peers, each message with its peer (clean-slate plan Q23).
-                for (Model.End e : model.accepts()) {
+                // Heard from each end that brings it from peers, each message with its peer (clean-slate plan Q23, Q24).
+                for (Model.End e : model.peersBringing(m.payload())) {
                     after.add("host.daemons().mailbox(" + daemon + ", " + literal(name + "#" + m.method() + "@"
                             + e.name()) + ", " + PEERS + ".from(" + literal(e.name()) + ", " + topic + "),"
                             + " (message, superseded) -> " + field + "." + m.method() + "(message.message(),"

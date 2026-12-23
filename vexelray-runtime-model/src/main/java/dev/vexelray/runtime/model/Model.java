@@ -66,6 +66,8 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
      * @param to       for a connect end, the accept end it expects, or empty for any
      * @param over     the default address's transport, as {@code -link}'s {@code Link.Transport} names it
      * @param required for a connect end, whether its runtime needs it to start
+     * @param many     for a connect end, whether it is one link to each of several addresses, chosen at launch, each a
+     *                 peer as an accept end's is (Q24)
      * @param outbox   how many edges each link queues
      * @param up       what is carried to the accept end: for an accept end, what its daemons hear with a {@code Peer};
      *                 for a connect end, its {@code up}
@@ -75,8 +77,8 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
      *                 intrabuf record
      * @param where    the annotation
      */
-    public record End(boolean accept, String name, String to, String over, boolean required, int outbox, List<Type> up,
-                      List<Type> down, Map<Type, String> codecs, Where where) {
+    public record End(boolean accept, String name, String to, String over, boolean required, boolean many, int outbox,
+                      List<Type> up, List<Type> down, Map<Type, String> codecs, Where where) {
 
         public End {
             Objects.requireNonNull(name, "name");
@@ -93,6 +95,14 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
             return accept ? "@Accept " + name : "@Connect " + name;
         }
 
+        /**
+         * Whether its messages name a peer: an accept end's, and a connect end's declared many. A daemon hears them with
+         * the {@code Peer} and sends them with a {@code PeerSender}.
+         */
+        public boolean peered() {
+            return accept || many;
+        }
+
         /** Whether this end carries {@code payload} into its runtime: up into an accept end, down into a connect end. */
         public boolean bringsIn(Type payload) {
             return (accept ? up : down).contains(payload);
@@ -104,9 +114,14 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
         }
     }
 
-    /** The accept ends. */
-    public List<End> accepts() {
-        return ends.stream().filter(End::accept).toList();
+    /** The ends whose messages name a peer, and that bring {@code payload} in. */
+    public List<End> peersBringing(Type payload) {
+        return ends.stream().filter(e -> e.peered() && e.bringsIn(payload)).toList();
+    }
+
+    /** The ends whose messages name a peer, and that take {@code payload} out. */
+    public List<End> peersTaking(Type payload) {
+        return ends.stream().filter(e -> e.peered() && e.takesOut(payload)).toList();
     }
 
     /** Built from what it did not say. */

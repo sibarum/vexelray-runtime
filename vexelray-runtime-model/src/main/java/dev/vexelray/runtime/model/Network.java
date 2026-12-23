@@ -63,7 +63,7 @@ final class Network {
 
     /**
      * Each end, against this runtime alone: the peers are other programs, built apart, matched when they connect. A
-     * {@code Peer} handler or a {@code PeerSender} needs an accept end; what an end carries is an intrabuf record on
+     * {@code Peer} handler or a {@code PeerSender} needs an accept end, or a connect end declared many; what an end carries is an intrabuf record on
      * a channel; a connect end's lists name what this runtime sends and hears.
      */
     private void peerEnds() {
@@ -78,8 +78,15 @@ final class Network {
             }
             for (Type t : concat(e.up(), e.down())) {
                 if (e.up().contains(t) && e.down().contains(t)) {
-                    error(e.where(), e.kind() + " carries " + t.simple() + " both ways. A topic crosses one way, from"
-                            + " the runtime that sends it to the one that hears it");
+                    if (!e.peered()) {
+                        error(e.where(), e.kind() + " carries " + t.simple() + " both ways. A topic crosses one way,"
+                                + " from the runtime that sends it to the one that hears it, but for an edge on an"
+                                + " end whose messages name a peer: an accept end, or a connect end with many = true");
+                    } else if (model.channelsOf(t).stream().anyMatch(Channel::state)) {
+                        error(e.where(), e.kind() + " carries " + t.simple() + ", a state, both ways. A state has one"
+                                + " owner across a link as in a runtime: send it one way, and what the other end"
+                                + " would say of it as an edge");
+                    }
                 }
                 if (e.codecs().get(t) == null) {
                     error(e.where(), e.kind() + " carries " + t.simple() + ", which is not an intrabuf record. What"
@@ -92,15 +99,15 @@ final class Network {
             }
             if (!e.accept() && model.complete()) {
                 for (Type t : e.up()) {
-                    if (!sent(t)) {
+                    if (e.many() ? !peerSent(t) : !sent(t)) {
                         note(e.where(), e.kind() + " carries " + t.simple() + " up, and nothing in this runtime"
-                                + " sends it");
+                                + " sends it" + (e.many() ? " with a PeerSender" : ""));
                     }
                 }
                 for (Type t : e.down()) {
-                    if (!heard(t)) {
+                    if (e.many() ? !peerHeard(t) : !heard(t)) {
                         note(e.where(), e.kind() + " carries " + t.simple() + " down, and nothing in this runtime"
-                                + " hears it");
+                                + " hears it" + (e.many() ? " with a Peer" : ""));
                     }
                 }
             }
@@ -110,22 +117,35 @@ final class Network {
             }
         }
         // A library of parts has no entry to declare an end on: each runtime that lists its parts is held to this.
-        boolean accepts = !model.complete() || !model.accepts().isEmpty();
         for (Part p : model.parts()) {
             for (Mailbox m : p.mailboxes()) {
-                if (m.peer() && !accepts) {
+                if (m.peer() && model.complete() && model.peersBringing(m.payload()).isEmpty()) {
                     error(m.where(), p.name() + "." + m.method() + "() takes the Peer that sent its "
                             + m.payload().simple() + ", and this runtime has no accept end for a peer to come by:"
-                            + " declare one on its entry, @Accept(name = ...)");
+                            + " declare one on its entry, @Accept(name = ...), or list it in the down of a"
+                            + " @Connect(many = true)");
                 }
             }
             for (Param param : p.params()) {
-                if (param.peerSends() != null && !accepts) {
+                if (param.peerSends() != null && !param.peerSends().equals(Type.UNKNOWN) && model.complete()
+                        && model.peersTaking(param.peerSends()).isEmpty()) {
                     error(param.where(), p.name() + " takes " + param.name() + ", a PeerSender, and this runtime has"
-                            + " no accept end to send down: declare one on its entry, @Accept(name = ...)");
+                            + " no accept end to send down: declare one on its entry, @Accept(name = ...), or list"
+                            + " its payload in the up of a @Connect(many = true)");
                 }
             }
         }
+    }
+
+    /** Whether any daemon sends {@code payload} with a {@code PeerSender}. */
+    private boolean peerSent(Type payload) {
+        return model.parts().stream().flatMap(p -> p.params().stream()).anyMatch(p -> payload.equals(p.peerSends()));
+    }
+
+    /** Whether any daemon hears {@code payload} with the {@code Peer} it came from. */
+    private boolean peerHeard(Type payload) {
+        return model.parts().stream().flatMap(p -> p.mailboxes().stream())
+                .anyMatch(m -> m.peer() && payload.equals(m.payload()));
     }
 
     /** Whether any part sends {@code payload} with a {@code Sender}. */

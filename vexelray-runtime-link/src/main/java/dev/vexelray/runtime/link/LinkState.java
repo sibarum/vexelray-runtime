@@ -19,6 +19,8 @@ import sibarum.intrabuf.annotation.IntrabufMessage;
  *   <li>A connect end is keyed by its name: {@code connecting} for each attempt, then {@code connected},
  *       {@code disconnected} when the link drops (it tries again, with backoff), {@code refused} with why when the two
  *       programs do not match (final), and {@code closed} when its runtime closes.</li>
+ *   <li>A link of a connect end declared many is keyed {@code <name>-<i>}, as {@link Peer#name}. Its states are a connect
+ *       end's, but it is tried again after {@code refused}.</li>
  * </ul>
  *
  * @param runtime the link's name: the child's, the peer's, or the connect end's
@@ -41,7 +43,7 @@ public record LinkState(String runtime, String state, String why) {
     public static final String DISCONNECTED = "disconnected";
     /** For good: the child has ended, or the peer has gone. An in-JVM child is not restarted. */
     public static final String LOST = "lost";
-    /** For good: the two programs do not match, as {@link #why} says. */
+    /** The two programs do not match, as {@link #why} says: for good, but for a link of a connect end declared many. */
     public static final String REFUSED = "refused";
     /** For good: this runtime closed the link. */
     public static final String CLOSED = "closed";

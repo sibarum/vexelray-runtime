@@ -50,6 +50,17 @@ final class CarriesTest {
     }
 
     @Test
+    void aTopicBothWaysIsMatchedEachWay() {
+        List<Carries.Line> both = List.of(line("up", "Tell", 0, "STRICT", 1), line("down", "Tell", 0, "STRICT", 1));
+        Set<String> hears = new HashSet<>();
+        assertNull(Carries.judge("above", "peer", both, both, hears));
+        assertEquals(Set.of("Tell"), hears);
+        assertTrue(judge(both, List.of(line("up", "Tell", 0, "STRICT", 1))).contains("carries it down"),
+                "an end that only hears it refuses one that would hear it too");
+        assertNull(judge(List.of(line("up", "Tell", 0, "STRICT", 1)), both), "a peer may carry less");
+    }
+
+    @Test
     void anotherMinorIsReadAsItsCompatibilitySays() {
         // up: the peer writes, this end reads.
         assertTrue(judge(List.of(line("up", "Ask", 1, "STRICT", 9)), List.of(line("up", "Ask", 0, "STRICT", 1)))

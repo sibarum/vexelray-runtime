@@ -5,9 +5,6 @@ import dev.vexelray.runtime.core.Host;
 import dev.vexelray.runtime.core.Lifecycle;
 import sibarum.elektro.queue.Action;
 import sibarum.elektro.queue.Conduit;
-import sibarum.elektro.queue.DefaultConduit;
-import sibarum.elektro.queue.message.PeerId;
-import sibarum.elektro.queue.transport.PeerListener;
 import sibarum.probe.Log;
 
 import java.time.Duration;
@@ -92,6 +89,10 @@ public final class Connector {
     // ---- the runtime's started --------------------------------------------------------------------------------------
 
     private void start() {
+        if (host.setting(Link.connectsKey(spec.name), (String) null) != null) {
+            throw new IllegalStateException(host.info().name() + "'s connect end " + spec.name + " is one link: give its"
+                    + " address in " + Link.connectKey(spec.name) + ", or declare it many");
+        }
         String key = Link.connectKey(spec.name);
         address = Address.parse(host.setting(key, spec.address != null ? spec.address
                 : Address.byDefault(spec.transport, spec.end.isEmpty() ? spec.name : spec.end)), key);
@@ -127,7 +128,7 @@ public final class Connector {
         long wait = Child.BACKOFF.toMillis();
         while (!closing) {
             state(LinkState.CONNECTING, "");
-            Attempt attempt = new Attempt();
+            Attempt attempt = new Attempt(host, spec, address, spec.name, new Carrying());
             current = attempt;
             String refusal = attempt.run();
             if (refusal != null) {
@@ -139,7 +140,7 @@ public final class Connector {
             if (closing) {
                 break;
             }
-            if (attempt.welcomed) {
+            if (attempt.welcomed()) {
                 state(LinkState.DISCONNECTED, "");
                 wait = Child.BACKOFF.toMillis();
             }
@@ -152,61 +153,29 @@ public final class Connector {
         }
     }
 
-    /** One connection: connect, say hello, and carry while welcomed. */
-    private final class Attempt {
-        final CompletableFuture<Answer> answered = new CompletableFuture<>();
-        final CompletableFuture<Void> dropped = new CompletableFuture<>();
-        volatile boolean welcomed;
-
-        /** The refusal, if refused; null when it ended otherwise. */
-        String run() {
-            Conduit c = new DefaultConduit(host.info().name(), address.connecting(spec.beat, spec.silence),
-                    spec.registry());
-            c.subscribe(Link.ANSWER, (a, context) -> answered.complete(a));
+    /** What each connection carries: all of it on the carried topics themselves. */
+    private final class Carrying implements Attempt.Carrier {
+        @Override
+        public void inbound(Conduit c) {
             for (Link.Carried<?> d : spec.down) {
-                inbound(c, d);
+                Connector.this.inbound(c, d);
             }
-            c.addPeerListener(new PeerListener() {
-                @Override
-                public void onConnected(PeerId p) {
-                }
+        }
 
-                @Override
-                public void onDisconnected(PeerId p) {
-                    answered.completeExceptionally(new IllegalStateException("the link dropped"));
-                    dropped.complete(null);
-                }
-            });
-            try {
-                if (closing) {
-                    return null;
-                }
-                c.start().toCompletableFuture().get(Link.START_BOUND.toMillis(), TimeUnit.MILLISECONDS);
-                c.action(Link.HELLO).emit(new Hello(host.info().name(), spec.end,
-                        Carries.write(Carries.of(spec.up, spec.down))));
-                Answer a = answered.get(Link.START_BOUND.toMillis(), TimeUnit.MILLISECONDS);
-                if (!a.welcome()) {
-                    return a.refusal();
-                }
-                opened(c, a.peer());
-                welcomed = true;
-                state(LinkState.CONNECTED, "");
-                first.complete(null);
-                LOG.info("{}'s connect end {} is welcomed at {} as peer {}", host.info().name(), spec.name, address,
-                        a.peer());
-                dropped.get();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } catch (ExecutionException | TimeoutException | RuntimeException e) {
-                LOG.debug("{}'s connect end {} at {}: {}", host.info().name(), spec.name, address, e.toString());
-            } finally {
-                synchronized (outbox) {
-                    open = false;
-                }
-                peer = 0;
-                c.close();
+        @Override
+        public void opened(Conduit c, long number) {
+            Connector.this.opened(c, number);
+            state(LinkState.CONNECTED, "");
+            first.complete(null);
+            LOG.info("{}'s connect end {} is welcomed at {} as peer {}", host.info().name(), spec.name, address, number);
+        }
+
+        @Override
+        public void ended() {
+            synchronized (outbox) {
+                open = false;
             }
-            return null;
+            peer = 0;
         }
     }
 
@@ -282,8 +251,7 @@ public final class Connector {
         closing = true;
         Attempt a = current;
         if (a != null) {
-            a.dropped.complete(null);
-            a.answered.completeExceptionally(new IllegalStateException("closing"));
+            a.drop("closing");
         }
         Thread t = thread;
         if (t != null) {

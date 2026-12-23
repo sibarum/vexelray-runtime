@@ -9,8 +9,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * How a daemon sends a topic down its runtime's accept ends (clean-slate plan Q23): to one peer, down the end it came
- * by, or to every peer that hears it. Over {@link Sender}s of the daemon's own, one per end, so a send belongs to the
+ * How a daemon sends a topic down its runtime's accept ends, and up its connect ends declared many (clean-slate plan
+ * Q23, Q24): to one peer, by the end it is linked by, or to every peer that hears it. Over {@link Sender}s of the daemon's own, one per end, so a send belongs to the
  * daemon's round as any send does; the end then queues it for the peer. A peer whose queue is full is not waited for:
  * the message is refused and reported as {@link Overflow}, which the sender may hear.
  */

@@ -1493,6 +1493,12 @@ the migration is designed against a finished API and not alongside one. What tha
   and R6b's cluster cannot join peers. A listening runtime sees each connected peer as a link of its own: messages
   heard keyed by peer, replies sent to one peer, a `LinkState` per peer. Found by the knowledge engine's slice 5 (its
   G1), which also asks three smaller things of the same links (G2 to G4).
+- **Q24: Connecting to several peers of one kind. Closed** (the author, 2026-12-23): **A, as recommended in §5.6**, built
+  the same day (§5.6, *Built*). The question was: A connect end is one link to one address, fixed in the source, and what a runtime sends goes up every end that carries it. A
+  replica connects to each lower-numbered one, sends each its own messages, and each may send the other the same
+  kinds. Found by the knowledge engine's slice 7 (its G1), needed by its W5. Options: a connect end declared many, its
+  links heard and answered as an accept end's peers are; the engine's proposal, a count with an address each and a
+  sender that names the end; or no change, each message broadcast and filtered.
 
 ### 5.1 Q12, Q13 and Q14, drafted for ruling (2026-11-29)
 
@@ -2058,6 +2064,161 @@ both ends until something was sent, and then until TCP gave up.
 - **The spawner** (`-acceptance-spawn`) accepts as `peers` and connects to itself as `self`, over UDS. It sends an
   `Echo` up and hears the `Echoed` its `Echoer` sends that peer alone, on the JVM and natively, with no reachability
   config.
+
+### 5.6 Q24, drafted for ruling (2026-12-22); ruled A (the author, 2026-12-23)
+
+**The question:** how does a runtime connect to several others of one kind, a number its deployment chooses, and talk to
+each alone? The knowledge engine's replicas need it for slice 7's W5 (its G1). Replica 2 of three opens a link to 0 and
+one to 1 (its N-15: the higher number connects to the lower, one link a pair, used both ways), and accepts any from
+above it.
+
+#### What exists, which narrows the choices
+
+- **A `@Connect` is one link to one address.** Repeating it gives a fixed number, each written out. A replica's number
+  of links is its own number, so one program would need none, one or two of them.
+- **What goes up is broadcast.** A daemon sends on the topic itself, and every connect end that carries the topic takes
+  it. What comes down is published on the topic itself too, so nothing says which link it came by.
+- **The accept side already has all of this.** `Peer`, `PeerSender` and a handler's second parameter name one link of
+  many. Their messages are on topics of the end's own (`Peers.from`, `Peers.to`), not on the carried topic.
+- **A topic crosses one way** (`Network.peerEnds`, `Link.End`, `Carries`). Replicas are equals: any of them may lead, so
+  `Append` goes up a link when the higher number leads and down it when the lower does. **The engine's proposal does not
+  mention this, and could not carry its own messages without it.** A connect end needs the rule:
+  on one topic both ways, it would send out again what it had just heard. On `from` and `to` topics that cannot happen.
+- **A connect end writes on the sender's thread.** Its subscriber is inline and writes to the socket while it is open.
+  To a peer that has stopped reading, that holds the sending daemon: for `Link.SILENCE` (30 s) if the peer's machine has
+  gone, and for as long as it lasts if the peer is only stuck, since it still sends beats. One stuck follower would stop
+  its leader's heartbeats to the other. An accept end has a queue and a writer per peer, so it holds up no one.
+- **A connect end that is refused never tries again,** since two programs that do not match will not come to. Among
+  replicas upgraded one at a time that is not so: the other is restarted with the new build, and nothing would
+  connect to it.
+- **A setting's key must be known when the runtime is compiled.** An unknown key is a usage error, which is why Q22
+  refused settings keyed per instance.
+
+#### The options
+
+- **A. A connect end declared many, whose links are peers.**
+
+  ```java
+  @VexelRuntime(name = "shard-replica")
+  @Accept(name = "replicas", over = TCP)
+  @Connect(name = "peers", to = "replicas", many = true, required = false,
+           up = {AskVote.class, Append.class, ...}, down = {AskVote.class, Append.class, ...})
+  public final class ShardReplica { ... }
+
+  @Daemon
+  final class Replicator {
+      Replicator(PeerSender<Append> append) { ... }
+
+      @Subscribe void append(Append a, Peer from) { ... }      // by either end
+  }
+  ```
+
+  `connect.peers.addresses=tcp:10.0.0.1:7401,tcp:10.0.0.2:7401` gives one link per address. A daemon uses the types it
+  uses on an accept end, and does not see which side opened a link.
+- **B. The engine's proposal.** `@Connect(count = n)`, `connect.peers.count`, `connect.peers.<i>.address`, and a new
+  sender that names an end by its number.
+  - The keys depend on the count, which Q22 ruled out.
+  - A daemon then has two of everything: a handler with a `Peer` and one with a number, a `PeerSender` and the new
+    sender, for the same message, by which side opened the link.
+  - It still needs the one-way rule lifted.
+- **C. No change.** Two `@Connect`s, neither required, each message sent to both with the number it is for, and dropped
+  by the other. Every record batch crosses the network once per replica that does not want it, and the one-way
+  rule refuses it all the same, unless each message has a second type for the other direction.
+
+#### Recommendation: A. Ruled as recommended (the author, 2026-12-23)
+
+It adds one attribute and one setting, and no type.
+
+| | Decided how | Why, and what else it could be |
+|---|---|---|
+| **1. Declared** | `many = true`. Not a count | The source has no number worth writing: it is in the addresses. `@Spawn` has one because its instances need nothing else said |
+| **2. Launched** | `connect.<name>.addresses`, a list split on commas. No addresses, no links. `connect.<name>.address` is refused for a many end, and `addresses` for a single one | One setting, known when compiled. None is ordinary: replica 0 connects to no one, and neither does a server on its own |
+| **3. Named** | Link *i* is `Peer(<name>, i, "")`, keyed `<name>-<i>` in `LinkState`, *i* its place in the list from 0. **It keeps its name when it reconnects**, unlike an accept end's peer. `Peer.at(name, i)` makes it | A replica must be able to speak first, before it has heard anything to take a `Peer` from. Given the lower replicas in order, *i* is the replica's number |
+| **4. Both ways** | A many end, and an accept end, may carry an **edge** up and down. A single connect end still may not, nor may any end carry a state both ways | Nothing on `from` and `to` topics can be sent back by mistake. A state has one owner across a link, as now |
+| **5. Sending** | `PeerSender` sends down accept ends and up many ends. Each link has a queue of `outbox` and a writer of its own, and a full one is reported as `Overflow` | As an accept end's, so one stuck peer holds up no one. A single connect end is left as it is |
+| **6. While it is down** | What is sent to a link that is not connected is **dropped**, as for an accept end's peer that has gone. What was queued when it dropped is dropped too | Raft sends again whatever still matters, and up to 256 stale batches arriving at once would only slow a follower's return. *Else:* hold them, as a single connect end does |
+| **7. Refused** | Tried again at the longest backoff, and logged when the reason changes. A single end still stops | A cluster upgraded one machine at a time heals by itself |
+| **8. Required** | As Q22 has it: holds for each link. The engine says `required = false` | Replicas start in any order. Required, replica 2 would not start until 0 and 1 had |
+| **9. Closed by a daemon** | `PeerSender.close(peer)` drops the link, and it is tried again with the backoff it had, not from the start | For a peer that fails the replicas' key (N-14). Else a wrong key would be tried four times a second |
+
+**What a daemon must still do itself:**
+- **Learn which replica an accepted peer is.** An accept end's `Peer` has a number of its own. The engine's first
+  message between replicas proves the key and says its number, in both directions.
+- **Check the end.** A runtime with several accept ends carries the same topics on each, so a client could send an
+  `Append`. The engine's plan has its handlers check `Peer.end()` already (its §9).
+
+**What it costs:**
+- `Connect.many`; `Model.End.many`; the reader and its refusals;
+- `Network`: the one-way rule narrowed, a many end counted as somewhere a `Peer` comes from;
+- the generator: `Peer` handlers mailed from many ends that carry the topic down, `PeerSender`s over those that carry it
+  up, the `addresses` key;
+- `-link`: the accept end's peer queue and writer taken out of `Acceptor`, for both to use; a connector of many;
+  `Carries` matching a topic by name and direction; a type registered once when it goes both ways;
+- `Peer.at`.
+
+The hello and what is on the wire do not change. Neither does any end declared today.
+
+**Shown by:**
+- `CarriesTest`: an edge both ways matched, and refused when the other end carries it one way;
+- `PeersTest`, compiled and run: a daemon with one handler and one sender over both an accept end and a many end; a
+  state both ways refused; a single connect end's edge both ways still refused;
+- `ManyTest`, hand-written wirings, over each transport:
+  - three runtimes joined as replicas are, each telling each of the others something of its own, started in every order;
+  - no addresses;
+  - one killed and back under the same `Peer`, what was sent meanwhile not delivered;
+  - one that stops reading, the others still answered in time;
+  - one refused, then restarted with a build that matches, and connected.
+
+#### What it leaves open
+
+- **G2, several addresses for one link.** It is the other meaning of a list, tried in turn until one answers, and it
+  belongs to a single end. It can take `connect.<name>.address=a,b` without meeting `addresses`. Its shorter backoff and
+  a bound on the dial (§5.5, *liveness*) would serve many ends too: until then, a machine that is gone holds an
+  attempt for as long as the system waits.
+- **Changing the addresses while running.** The engine's set of replicas is fixed while it runs (its N-7). Roles that
+  come and go are the clusters plan's.
+- **Finding peers by name.** Still the clusters plan's, as Q23 left it.
+
+#### Built (2026-12-23)
+
+As ruled:
+- **`-link`.** `Link.connect(host, name)...openMany(addresses...)` gives a `Connectors`: a link per address, each a
+  `Peer.at(name, i)`. Each has one connection after another (`Attempt`, taken out of `Connector`) and, while it is
+  welcomed, a queue and a writer (`PeerQueue`, taken out of `Acceptor`). An accept end and a single connect end behave
+  as before. Nothing on the wire changed.
+- **The ends' lists.** An accept end and a many end may list an edge both ways; `Carries` matches a topic each way it
+  goes. An accept end that only hears a topic refuses a peer that would hear it too.
+- **The processor.** `@Connect(many)` and `Model.End.many`. A `Peer` handler is mailed from each end that brings its
+  payload in, and a `PeerSender` sends on each end that takes its payload out. So one with no accept end is accepted
+  when a many end lists it, and refused, naming the list, when none does.
+- **`connect.<name>.addresses`** is the many end's one setting. The other kind's setting is refused at the start, and
+  so is an address given twice, which would be two links to one.
+
+**What the ruling left to the build:**
+- **Nothing that came over a link is heard before its `connected`,** so a daemon that hears a message has heard the link
+  is up.
+- **`Overflow`'s count outlives a connection,** since the peer does.
+- **A required many end with no addresses starts.** Required holds for each link, and there are none.
+
+**Tests:**
+- `ManyTest` (17, new), hand-written wirings joined as replicas are:
+  - each telling each other something of its own, both ways over one link a pair, over in-VM, UDS and TCP, and
+    started in each order;
+  - no addresses;
+  - one gone and back under the same name, what was sent meanwhile not delivered;
+  - one that does not read, its queue reported full and the other answered in time;
+  - one refused, then restarted to match, and connected; one required and refused, its runtime's start failed;
+  - one a daemon closes, tried again later each time;
+  - the other kind's setting and an address given twice, refused; a single end's topic both ways, still refused.
+- `PeersTest` (5 more), compiled:
+  - the generated ends;
+  - three runs of one program, one handler and one sender between them, each hearing each other;
+  - a single end's topic both ways, a many end's state both ways, and a `Peer` handler no end brings anything to, each
+    refused.
+- `CarriesTest` (1 more): a topic both ways matched each way.
+
+**Not shown:** a native run. The spawner's accept and connect ends cover the same generated shape natively, but no
+native sample declares a many end yet.
 
 ---
 

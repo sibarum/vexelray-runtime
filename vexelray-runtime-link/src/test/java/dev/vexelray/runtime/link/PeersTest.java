@@ -242,4 +242,133 @@ final class PeersTest {
                 SERVER);
         server.errorAt("@Accept clients carries Reply, which is not an intrabuf record", "public final class Server");
     }
+
+    static final String TELL = """
+            package app.replica;
+            import sibarum.atchung.*;
+            import sibarum.intrabuf.annotation.IntrabufMessage;
+            @IntrabufMessage(name = "peers.Tell")
+            public record Tell(@dev.vexelray.runtime.api.IdempotencyKey String id, String from) {
+                public static final Topic<Tell> TOPIC = Topic.edge(Tell.class);
+            }
+            """;
+
+    /** One handler and one sender, whichever side opened the link; the one that connected speaks first. */
+    static final String REPLICATOR = """
+            package app.replica;
+            import dev.vexelray.runtime.api.*;
+            import dev.vexelray.runtime.link.LinkState;
+            import dev.vexelray.runtime.link.Peer;
+            import dev.vexelray.runtime.link.PeerSender;
+            @Daemon
+            public final class Replicator {
+                private final PeerSender<Tell> tells;
+                private final String me;
+                public Replicator(PeerSender<Tell> tells, @Setting(value = "replica.me", def = "?") String me) {
+                    this.tells = tells;
+                    this.me = me;
+                }
+                @Subscribe
+                public void link(LinkState link) {
+                    for (int i = 0; i < 2; i++) {
+                        Peer below = Peer.at("below", i);
+                        if (link.runtime().equals(below.name()) && link.state().equals(LinkState.CONNECTED)) {
+                            tells.send(below, new Tell(me + i, me));
+                        }
+                    }
+                }
+                @Subscribe
+                public void tell(Tell tell, Peer from) {
+                    dev.vexelray.runtime.link.Heard.say(me + " heard " + tell.from() + " by " + from.end());
+                    if (from.end().equals("above")) {
+                        tells.send(from, new Tell(me + tell.from(), me));
+                    }
+                }
+            }
+            """;
+
+    static final String REPLICA = """
+            package app.replica;
+            import dev.vexelray.runtime.api.*;
+            @VexelRuntime(name = "replica")
+            @Accept(name = "above")
+            @Connect(name = "below", to = "above", many = true, required = false, up = Tell.class, down = Tell.class)
+            public final class Replica {
+            }
+            """;
+
+    private Compiled replica(String... sources) {
+        return Compilation.of(sources).in(dir.resolve("replica")).run();
+    }
+
+    @Test
+    void aManyEndIsWrittenAsPeersBesideAnAcceptEnd() {
+        Compiled replica = replica(TELL, REPLICATOR, REPLICA);
+        assertTrue(replica.ok(), replica.toString());
+        String wiring = replica.generated("app/replica/ReplicaWiring.java");
+        assertTrue(wiring.contains("""
+                        dev.vexelray.runtime.link.Link.connect(host, "below")
+                                .to("above")
+                                .required(false)
+                                .outbox(256)
+                                .up(app.replica.Tell.TOPIC, app.replica.TellIntrabuf.CODEC)
+                                .down(app.replica.Tell.TOPIC, app.replica.TellIntrabuf.CODEC)
+                                .openMany();
+                """), wiring);
+        for (String end : List.of("above", "below")) {
+            assertTrue(wiring.contains("Peers.from(\"" + end + "\", app.replica.Tell.TOPIC)"), wiring);
+            assertTrue(wiring.contains("Peers.to(\"" + end + "\", app.replica.Tell.TOPIC)"), wiring);
+        }
+        assertTrue(wiring.contains("keys.add(dev.vexelray.runtime.link.Link.connectsKey(\"below\"));"), wiring);
+    }
+
+    @Test
+    void threeOfOneProgramEachHearEachOther() throws Exception {
+        Compiled replica = replica(TELL, REPLICATOR, REPLICA);
+        assertTrue(replica.ok(), replica.toString());
+        String at = "local:peers-many-" + System.nanoTime() + "-";
+        try (URLClassLoader loader = new URLClassLoader(new URL[]{replica.classes().toUri().toURL()},
+                PeersTest.class.getClassLoader());
+             Runtimes.Running two = Runtimes.of(wiring(loader, "app.replica.ReplicaWiring")).launch("--replica.me=2",
+                     "--accept.above.address=" + at + 2, "--connect.below.addresses=" + at + 0 + "," + at + 1);
+             Runtimes.Running zero = Runtimes.of(wiring(loader, "app.replica.ReplicaWiring")).launch("--replica.me=0",
+                     "--accept.above.address=" + at + 0);
+             Runtimes.Running one = Runtimes.of(wiring(loader, "app.replica.ReplicaWiring")).launch("--replica.me=1",
+                     "--accept.above.address=" + at + 1, "--connect.below.addresses=" + at + 0)) {
+            assertTrue(zero.started() && one.started() && two.started());
+            java.util.Set<String> heard = new java.util.TreeSet<>();
+            long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            while (heard.size() < 6 && System.nanoTime() < until) {
+                String line = Heard.LINES.poll(100, TimeUnit.MILLISECONDS);
+                if (line != null) {
+                    heard.add(line);
+                }
+            }
+            assertEquals(java.util.Set.of("0 heard 1 by above", "0 heard 2 by above", "1 heard 2 by above",
+                    "1 heard 0 by below", "2 heard 0 by below", "2 heard 1 by below"), heard);
+        }
+    }
+
+    @Test
+    void onlyAnEndOfPeersCarriesATopicBothWays() {
+        replica(TELL, REPLICATOR, REPLICA.replace("many = true, ", ""))
+                .errorAt("@Connect below carries Tell both ways", "public final class Replica");
+    }
+
+    @Test
+    void noEndCarriesAStateBothWays() {
+        Compiled replica = replica(TELL.replace("Topic.edge(Tell.class)", "Topic.state(Tell.class, Tell::from)"),
+                REPLICATOR, REPLICA.replace("@Accept(name = \"above\")\n", ""));
+        replica.errorAt("carries Tell, a state, both ways", "public final class Replica");
+    }
+
+    /** With no accept end, a {@code Peer} handler hears only what a many end lists. */
+    @Test
+    void aPeerHandlerMayHearAManyEndAlone() {
+        String alone = REPLICA.replace("@Accept(name = \"above\")\n", "");
+        assertTrue(replica(TELL, REPLICATOR, alone).ok());
+        Compiled unlisted = Compilation.of(TELL, REPLICATOR, alone.replace(", down = Tell.class", ""))
+                .in(dir.resolve("unlisted")).run();
+        unlisted.errorAt("list it in the down of a @Connect(many = true)", "public void tell(Tell tell, Peer from)");
+    }
 }

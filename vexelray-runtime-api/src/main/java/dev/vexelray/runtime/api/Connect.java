@@ -26,7 +26,38 @@ import java.lang.annotation.Target;
  * {@code started}: a {@link #required()} end not welcomed within its bound, or refused, fails the start. A dropped
  * link is tried again with backoff, and its {@code LinkState}, keyed by {@link #name()}, says each step. What is sent up
  * while it is not connected is held, up to {@link #outbox()} edges.
- */
+ *
+ * <h2>To several of one kind</h2>
+ *
+ * <p>With {@link #many()} it is a link to each address in the setting {@code connect.<name>.addresses}, split on
+ * commas (clean-slate plan Q24, ruled A): a number its deployment chooses, none among them. Each is a {@code Peer}, and a
+ * daemon uses it as it does an accept end's.
+ *
+ * <pre>{@code
+ * @VexelRuntime(name = "replica")
+ * @Accept(name = "above", over = Spawn.Over.TCP)
+ * @Connect(name = "below", to = "above", many = true, required = false, up = Append.class, down = Append.class)
+ * public final class Replica { ... }
+ *
+ * @Daemon
+ * final class Replicator {
+ *     Replicator(PeerSender<Append> append) { ... }
+ *
+ *     @Subscribe
+ *     void append(Append a, Peer from) { ... }        // by either end
+ * }
+ * }</pre>
+ *
+ * <ul>
+ *   <li>Link <i>i</i>, the <i>i</i>th address from 0, is {@code Peer.at(name, i)}, and its {@code LinkState} is keyed
+ *       {@code <name>-<i>}. It keeps that name when it reconnects, so a daemon may send to it first.</li>
+ *   <li>An edge may be both {@link #up()} and {@link #down()}, between runtimes that are equals. A state may not.</li>
+ *   <li>Each link has a queue of {@link #outbox()} edges and a writer of its own, so one that does not read holds up no
+ *       one; past that a message is refused and reported as an {@code Overflow}.</li>
+ *   <li><b>What is sent to a link that is not connected is dropped</b>, not held.</li>
+ *   <li>A link refused is tried again, since its accept end may be restarted with a build that matches.</li>
+ * </ul>
+  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.CLASS)
 @Repeatable(Connect.All.class)
@@ -39,13 +70,19 @@ public @interface Connect {
     /** The accept end's name, which refuses this end if it is another; empty for any. */
     String to() default "";
 
-    /** The transport of the default address, when the setting gives none. */
+    /** The transport of the default address, when the setting gives none; nothing to an end that is {@link #many()}. */
     Spawn.Over over() default Spawn.Over.LOCAL;
 
-    /** Whether the runtime needs the link to start. */
+    /**
+     * One link to each of several addresses, given at launch, rather than one link to one. The checks must know, so a
+     * setting cannot make a single end many.
+     */
+    boolean many() default false;
+
+    /** Whether the runtime needs the link to start; each of them, when it is {@link #many()}. */
     boolean required() default true;
 
-    /** How many edges are held while it is not connected. */
+    /** How many edges are held while it is not connected; how many each link queues, when it is {@link #many()}. */
     int outbox() default 256;
 
     /** What this runtime sends to the accept end. */

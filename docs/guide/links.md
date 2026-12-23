@@ -1,4 +1,5 @@
 # Linking runtimes
+| A link of a connect end with `many` | `<name>-<i>` (`Peer.name()`) | The same, but it is tried again after `refused` too |
 
 Daemons are fixed at compile time, so a program gets **more of something** or **another process** by running more
 runtimes and linking them. Two runtimes linked share topics: a message one sends arrives in the other's mailboxes as
@@ -112,6 +113,18 @@ public final class Client { ... }
   takes is carried down. `PeerSender.send(peer, m)` answers one peer; `sendAll(m)` sends to every peer that hears it.
 - **The connect end** lists what it carries, `up` and `down`, because the other end is another program. When the two
   connect, the accept end compares the lists and refuses a mismatch, naming the topic.
+
+**To several of one kind.** `@Connect(name = "below", to = "above", many = true, required = false, ...)` is a link to
+each address in `connect.below.addresses`, split on commas, or to none. Runtimes that are equals, such as replicas, join
+with one accept end and one of these:
+- Each link is a `Peer`, and a daemon hears and sends exactly as it does on an accept end, with one handler and one
+  `PeerSender` for both. Link *i* is `Peer.at("below", i)`, and keeps that name when it reconnects, so a daemon can speak
+  first, once it hears the link's `LinkState` is `connected`.
+- An edge may be in both `up` and `down`. A state may not.
+- Each link has its own queue, reported as `Overflow` when full. What is sent to a link that is not connected is dropped,
+  where a single connect end holds it.
+- A refused link is tried again, so equals can be upgraded one at a time.
+- An accepted peer has a number of the accept end's own. Which of the equals it is, it must say itself.
 
 **Where:**
 - An accept end listens at `accept.<name>.address`: `tcp:0.0.0.0:7400`, `uds:/run/x.sock` or `local:x`. Without that
