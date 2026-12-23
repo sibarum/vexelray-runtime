@@ -173,7 +173,7 @@ final class AcceptTest {
             assertTrue(server.started());
             String at = wiring.acceptor.get().address();
             assertNotNull(at);
-            assertEquals(List.of(new Listening("clients", at)), server.await(Listening.TOPIC, 1, WAIT),
+            assertEquals(List.of(new Listening("clients", at, "")), server.await(Listening.TOPIC, 1, WAIT),
                     "its parts hear where it listens");
             assertFalse(at.endsWith(":0"), "the port it bound, not the one it was given: " + at);
             try (Runtimes.Running a = Runtimes.of(new ClientWiring("alpha", at, false, true))

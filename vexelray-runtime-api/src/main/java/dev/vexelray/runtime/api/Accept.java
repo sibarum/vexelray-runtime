@@ -33,6 +33,9 @@ import java.lang.annotation.Target;
  * {@code uds:/run/x.sock}, {@code local:x}); without one, a default over {@link #over()}. It listens in the runtime's
  * {@code started} and closes in its close.
  *
+ * <p><b>A daemon may close it and open it again</b> (Q25, ruled A) by sending {@code Listen(name, open)}, as a server does
+ * that takes clients only while it leads. With {@link #open()} false it does not listen until one does.
+ *
  * <p><b>Each peer</b> says what it carries when it connects, and is refused, naming the topic, when the two programs
  * do not match. Each is a link of its own, heard as a {@code LinkState} keyed {@code <name>-<n>}, with a queue of
  * {@link #outbox()} edges; past that a message is refused and reported as an {@code Overflow}, never waited for.
@@ -48,6 +51,12 @@ public @interface Accept {
 
     /** The transport of the default address, when the setting gives none. */
     Spawn.Over over() default Spawn.Over.LOCAL;
+
+    /**
+     * Whether it listens from the start. False waits for a daemon to send {@code Listen(name, true)}, and is refused when
+     * none can. The address is still tried once at the start, so a wrong one stops the runtime then.
+     */
+    boolean open() default true;
 
     /** How many edges each peer's queue holds before refusing. */
     int outbox() default 256;

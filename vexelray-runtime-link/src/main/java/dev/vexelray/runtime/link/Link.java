@@ -748,9 +748,19 @@ public final class Link {
 
     /** An accept end being declared. Up is from its peers, down to them. */
     public static final class Accept extends End<Accept> {
+        boolean openAtStart = true;
 
         private Accept(Host host, String name) {
             super(host, name);
+        }
+
+        /**
+         * Whether it listens from the runtime's {@code started}, which it does unless set. False waits for a
+         * {@link Listen} that opens it (clean-slate plan Q25). Either may be closed and opened by one after.
+         */
+        public Accept openAtStart(boolean openAtStart) {
+            this.openAtStart = openAtStart;
+            return this;
         }
 
         /** Declare it: it listens in the runtime's {@code started}, and closes in its close. */

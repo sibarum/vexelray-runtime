@@ -63,11 +63,13 @@ final class Network {
 
     /**
      * Each end, against this runtime alone: the peers are other programs, built apart, matched when they connect. A
-     * {@code Peer} handler or a {@code PeerSender} needs an accept end, or a connect end declared many; what an end carries is an intrabuf record on
-     * a channel; a connect end's lists name what this runtime sends and hears.
+     * {@code Peer} handler or a {@code PeerSender} needs an accept end, or a connect end declared many; what an end
+     * carries is an intrabuf record on a channel; a connect end's lists name what this runtime sends and hears; an accept
+     * end that starts closed has a part that can open it.
      */
     private void peerEnds() {
         Set<String> names = new HashSet<>();
+        boolean tells = model.parts().stream().flatMap(p -> p.params().stream()).anyMatch(Network::listens);
         for (Model.End e : model.ends()) {
             if (!names.add(e.name())) {
                 error(e.where(), "two ends are named '" + e.name() + "'. An end's name keys its setting and its"
@@ -111,6 +113,10 @@ final class Network {
                     }
                 }
             }
+            if (!e.open() && model.complete() && !tells) {
+                error(e.where(), e.kind() + " has open = false, and nothing in this runtime can open it: a daemon that"
+                        + " takes a Sender<Listen> does, with new Listen(\"" + e.name() + "\", true)");
+            }
             if (e.accept() && e.up().isEmpty() && e.down().isEmpty()) {
                 note(e.where(), e.kind() + " carries nothing: no daemon hears a topic with a Peer, and none takes a"
                         + " PeerSender");
@@ -127,6 +133,11 @@ final class Network {
                 }
             }
             for (Param param : p.params()) {
+                if (model.complete() && listens(param) && model.ends().stream().noneMatch(Model.End::accept)) {
+                    error(param.where(), p.name() + " takes " + param.name() + ", a Sender<Listen>, which opens and"
+                            + " closes an accept end, and this runtime has none: declare one on its entry,"
+                            + " @Accept(name = ...)");
+                }
                 if (param.peerSends() != null && !param.peerSends().equals(Type.UNKNOWN) && model.complete()
                         && model.peersTaking(param.peerSends()).isEmpty()) {
                     error(param.where(), p.name() + " takes " + param.name() + ", a PeerSender, and this runtime has"
@@ -135,6 +146,11 @@ final class Network {
                 }
             }
         }
+    }
+
+    /** Whether {@code param} sends {@code -link}'s {@code Listen}, which opens and closes an accept end (Q25). */
+    private static boolean listens(Param param) {
+        return param.sends() != null && param.sends().name().equals("dev.vexelray.runtime.link.Listen");
     }
 
     /** Whether any daemon sends {@code payload} with a {@code PeerSender}. */

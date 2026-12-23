@@ -620,6 +620,9 @@ public final class Generator {
                 src.append("                .over(").append(LINK).append(".Transport.").append(e.over()).append(")\n");
             }
             src.append("                .outbox(").append(e.outbox()).append(")\n");
+            if (!e.open()) {
+                src.append("                .openAtStart(false)\n");
+            }
             carried(src, "up", e.up(), e.codecs());
             carried(src, "down", e.down(), e.codecs());
             src.append(e.many() ? "                .openMany();\n" : "                .open();\n");

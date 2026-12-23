@@ -1499,6 +1499,11 @@ the migration is designed against a finished API and not alongside one. What tha
   kinds. Found by the knowledge engine's slice 7 (its G1), needed by its W5. Options: a connect end declared many, its
   links heard and answered as an accept end's peers are; the engine's proposal, a count with an address each and a
   sender that names the end; or no change, each message broadcast and filtered.
+- **Q25: An accept end a daemon opens and closes. Closed** (the author, 2026-12-23): **A, as recommended in §5.7**, built
+  the same day (§5.7, *Built*). The question was: An accept end listens from its runtime's start to its close. The engine's
+  slice 7 (its G5) needs one open only while its replica
+  leads, by its W7. Options: a message that says whether it should listen; an end handed to the daemon, with `open()` and
+  `close()`; or no change, each peer refused after it connects.
 
 ### 5.1 Q12, Q13 and Q14, drafted for ruling (2026-11-29)
 
@@ -2238,6 +2243,131 @@ Tested in `AddressesTest` (7: the one that accepts found, then the next when it 
 delivered; one that answers no dial, one that connects and says nothing, and one that refuses, each passed; refused by
 all; the backoff; no address) and elektro-Q's `TcpConnectTimeoutTest`. `Connect(many)` differs in what a list means: a
 link to each, against one link to whichever welcomes it.
+
+### 5.7 Q25, drafted for ruling (2026-12-23); ruled A (the author, 2026-12-23)
+
+**The question:** how does a daemon open and close an accept end? The knowledge engine needs it for slice 7's W7 (its
+G5). Its N-13 has the port `clients` open only on the replica that leads, so that a proxy's plain TCP check, or a client
+trying its addresses in turn (§5.6, G2), finds the leader by which port accepts. The engine says what it needs and not
+how. Everything below about how is this draft's.
+
+#### What exists, which narrows the choices
+
+- **An accept end listens from `started` to the runtime's close.** One that cannot listen fails the start.
+- **A daemon acts by sending.** It is handed senders and never the end itself, so what it does can be tested by what it
+  sent. `PeerSender.close(peer)` is a send too, and takes its place after the sends before it.
+- **`Listening(end, address)` says where an end listens,** as a state keyed by the end. Nothing says it no longer does.
+- **An accept end's peers are closed at once** when the runtime closes: what is queued for them is dropped. One closed by
+  a daemon is written what it was sent first, within 2 s.
+- **elektro-Q's listener closes its port and its connections together.** It cannot stop accepting and keep them.
+
+**Found and fixed on the way, in elektro-Q** (they need no ruling):
+- **A check that leaves by a reset was logged as a fault, with a stack trace,** each time. HAProxy's plain check leaves
+  so. A connection reset before it said anything is now no fault. One that closes was already silent.
+- **A closed port could not always be listened at again at once.** The close returned while the listener might still be
+  taking in a last connection, which was then left open, and the port with it. 12 to 18% of immediate reopenings failed;
+  now none of 3,000 do. (`TcpProbeTest`.) The UDS transport's loop is written the same way and has not been measured.
+
+#### The options
+
+- **A. The end is told by a message.**
+
+  ```java
+  @VexelRuntime(name = "shard-replica")
+  @Accept(name = "clients", over = TCP, open = false)       // closed until a daemon opens it
+  @Accept(name = "readers", over = TCP)
+  public final class ShardReplica { ... }
+
+  @Daemon
+  final class Replicator {
+      Replicator(Sender<Listen> listen) { ... }
+
+      void leads()   { listen.send(new Listen("clients", true)); }
+      void follows() { listen.send(new Listen("clients", false)); }
+  }
+  ```
+
+  `Listen(end, open)` is a state of the runtime's own, keyed by the end: what it should be, latest wins. Sent twice, it
+  does nothing the second time. `Listening` answers with what it is.
+- **B. The daemon is handed the end.** A new constructor parameter, such as `@End("clients") AcceptEnd`, with `open()`
+  and `close()`. A failure to listen is a throw where the daemon can catch it. But binding and draining happen on the
+  daemon's thread, a daemon under test needs a stand-in, and the processor learns a new kind of parameter.
+- **C. No change.** The end always listens, and a follower refuses each peer at its hello or its login. A proxy's plain
+  check then sees every replica's port open, and sends clients to followers. The engine's N-13 rejected this.
+
+#### Recommendation: A. Ruled as recommended (the author, 2026-12-23)
+
+It adds one attribute and one message.
+
+| | Decided how | Why, and what else it could be |
+|---|---|---|
+| **1. Declared** | `open = false`: it does not listen until told. The default is as now. Any accept end may be told to close, whichever it began as | The setting in the source says what a fresh start does. A replica starts as a follower |
+| **2. Checked** | `open = false` where no part sends `Listen` is a compile error: it could never open. A `Listen` naming an end the runtime lacks is logged as an error, and does nothing | The name is a value, so the processor cannot see it. *Else:* B, where it is in an annotation |
+| **3. Closing** | It stops accepting **at once**. Each peer is then written what it was sent before, within 2 s, and is `closed`. What a peer sends after is not heard | A proxy moves on as soon as the port refuses, and a client can be told why first: send it that, then `Listen(…, false)`. *Else:* drop them all at once, as the runtime's close does |
+| **4. Opening again** | On the same address, once the last peers are gone, so within 2 s of closing. Peers are numbered on, never again from 1 | A `Peer` held from before then means no one, not someone else |
+| **5. It cannot listen** | When told to open while running: tried again, from 250 ms up to every 5 s, until it can or is told to close. Logged when the reason changes | A leader with its port taken should not stop: the port may come free, and another replica may take over. *Else:* fail the runtime, which its parent restarts |
+| **6. Told at the start** | An end with `open = false` binds its port once at the start and lets it go. If it cannot, the start fails | Else a follower with a wrong address, or a port another program has, says so only when it first leads. *Else:* only check the address is well formed |
+| **7. Reported** | `Listening(end, address, why)`: `address` is empty when it does not listen, `why` says what stopped it, empty when it was told to | A daemon, and a test, can wait for it. It adds a component to a record the engine reads by `address()` and never makes |
+
+**What a daemon must still do itself:**
+- **Tell its clients before it closes the end,** if they should know why. A client sees a dropped link and tries its
+  next address either way.
+- **Not lean on the port for safety.** A replica that has lost the lead but does not know it still has its port open.
+  The engine's lease is what stops it answering.
+
+**What it costs:**
+- `Accept.open`, `Model.End.open`, and the two checks;
+- `Listen`, and `Listening.why`;
+- `Acceptor`: its listener made and dropped any number of times, with one thread of its own that binds, drains and
+  retries, so no daemon waits on a socket;
+- elektro-Q: a listener that stops accepting and keeps its connections, for TCP, UDS and in-VM.
+
+The hello and what is on the wire do not change.
+
+**Shown by:**
+- `ListenTest`, over each transport:
+  - closed at the start, opened, closed and opened again, a client with two addresses following the one that is open;
+  - what was sent to a peer before the close is delivered, and a peer that does not read holds it up 2 s at most;
+  - told to open and close faster than it can: it ends as last told;
+  - a port taken when told to open, and listened at once it is free; taken at the start, the start fails;
+  - checks that connect and leave, by closing and by reset, log nothing and are no peer;
+- `PeersTest`, compiled: a daemon that opens its end; `open = false` with no one to open it refused.
+
+#### What it leaves open
+
+- **Pausing without closing:** keep the peers there are and take no more. Nobody has asked for it. `Listen` could say it
+  later.
+- **Which daemon may.** Any that takes a `Sender<Listen>`. Two that do get the note any keyed state with two writers does.
+
+#### Built (2026-12-23)
+
+As ruled:
+- **`Listen(end, open)`**, a keyed state marked `@Local`, and **`Listening`** with its `why`.
+- **`Acceptor`** makes a listener, with its own conduit, each time it opens. One thread of its own opens, drains and
+  retries, so telling it holds up no daemon. What a daemon says in its own `@Started` is heard.
+- **`@Accept(open)`**, `Model.End.open`, `.openAtStart(false)` in the wiring, and the refusal of an end nothing can open.
+- **elektro-Q:** `Transport.stopAccepting` and `Conduit.stopAccepting`, for TCP, UDS and in-VM.
+
+**What the ruling left to the build:**
+- **A `Sender<Listen>` in a runtime with no accept end** is a compile error too.
+- **`why` is what the system said,** the innermost cause, such as `java.net.BindException: Address already in use: bind`.
+- **A peer that says hello as the end closes** has its link dropped at once, so it goes on to its next address.
+
+**Found and fixed on the way:**
+- **UDS and in-VM had, by their code, the race measured over TCP** (above): a connection arriving as the listener closed was left open, its client
+  waiting on nobody. Both now take it in whole or drop it.
+- **An accept end over UDS deleted whatever socket file was at its path,** another program's live one too. elektro-Q
+  already clears one that nobody answers at, and now that is all that is cleared.
+- **An accept end over TCP that could not listen hid why:** saying where asked the listener for a port it did not have.
+
+**Tests:**
+- `ListenTest` (17, new): what the draft lists, over each transport where the transport matters, and an address taken at
+  the start with the program that has it still listening after.
+- `PeersTest` (3 more), compiled: a daemon that opens its end as it starts, and the two refusals.
+- elektro-Q: `StopAcceptingTest` for each transport, and `TcpProbeTest`.
+
+**Not shown:** a native run, and a real proxy. The checks in `ListenTest` and `TcpProbeTest` stand in for one: they connect
+and leave, half by a reset and half by closing.
 
 ---
 

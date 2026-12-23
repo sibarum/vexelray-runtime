@@ -770,8 +770,8 @@ final class Reader {
         }
         Where where = where(entry, simple(entry));
         for (AnnotationMirror a : accepts) {
-            model.end(new Model.End(true, string(a, "name"), "", over(a), true, false, outbox(a), up, down,
-                    codecs(concatenated(up, down)), where));
+            model.end(new Model.End(true, string(a, "name"), "", over(a), true, false,
+                    !Boolean.FALSE.equals(value(a, "open")), outbox(a), up, down, codecs(concatenated(up, down)), where));
         }
         for (AnnotationMirror a : connects) {
             List<Type> sends = new ArrayList<>();
@@ -783,8 +783,8 @@ final class Reader {
                 hears.add(payload(t.asType()));
             }
             model.end(new Model.End(false, string(a, "name"), string(a, "to"), over(a),
-                    !Boolean.FALSE.equals(value(a, "required")), Boolean.TRUE.equals(value(a, "many")), outbox(a), sends, hears,
-                    codecs(concatenated(sends, hears)), where));
+                    !Boolean.FALSE.equals(value(a, "required")), Boolean.TRUE.equals(value(a, "many")), true, outbox(a),
+                    sends, hears, codecs(concatenated(sends, hears)), where));
         }
     }
 

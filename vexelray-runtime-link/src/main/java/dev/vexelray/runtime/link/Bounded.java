@@ -58,6 +58,11 @@ final class Bounded implements Transport {
     }
 
     @Override
+    public void stopAccepting() {
+        raw.stopAccepting();
+    }
+
+    @Override
     public void close() {
         raw.close();
     }

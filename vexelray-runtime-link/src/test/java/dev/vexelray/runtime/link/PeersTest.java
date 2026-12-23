@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -371,5 +372,70 @@ final class PeersTest {
         Compiled unlisted = Compilation.of(TELL, REPLICATOR, alone.replace(", down = Tell.class", ""))
                 .in(dir.resolve("unlisted")).run();
         unlisted.errorAt("list it in the down of a @Connect(many = true)", "public void tell(Tell tell, Peer from)");
+    }
+
+    static final String GATE = """
+            package app.server;
+            import dev.vexelray.runtime.api.*;
+            import dev.vexelray.runtime.link.Listen;
+            import dev.vexelray.runtime.link.Listening;
+            import sibarum.atchung.Sender;
+            @Daemon
+            public final class Gate {
+                private final Sender<Listen> listen;
+                public Gate(Sender<Listen> listen) {
+                    this.listen = listen;
+                }
+                @Started
+                public void leads() {
+                    listen.send(new Listen("clients", true));
+                }
+                @Subscribe
+                public void listening(Listening l) {
+                    dev.vexelray.runtime.link.Heard.say(l.end() + (l.address().isEmpty() ? " closed" : " open"));
+                }
+            }
+            """;
+
+    private static String closed() {
+        return SERVER.replace("name = \"clients\"", "name = \"clients\", open = false");
+    }
+
+    @Test
+    void aDaemonOpensItsAcceptEnd() throws Exception {
+        Compiled server = server(ASK, REPLY, SESSIONS, GATE, closed());
+        assertTrue(server.ok(), server.toString());
+        String wiring = server.generated("app/server/ServerWiring.java");
+        assertTrue(wiring.contains(".openAtStart(false)\n"), wiring);
+        assertFalse(Compilation.of(ASK, REPLY, SESSIONS, SERVER).in(dir.resolve("open")).run()
+                .generated("app/server/ServerWiring.java").contains("openAtStart"),
+                "an end that listens from the start is written as it was");
+        try (URLClassLoader loader = new URLClassLoader(new URL[]{server.classes().toUri().toURL()},
+                PeersTest.class.getClassLoader());
+             Runtimes.Running running = Runtimes.of(wiring(loader, "app.server.ServerWiring"))
+                     .launch("--accept.clients.address=local:gate-" + System.nanoTime())) {
+            assertTrue(running.started());
+            long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            String line = "";
+            while (!"clients open".equals(line) && System.nanoTime() < until) {
+                line = Heard.LINES.poll(100, TimeUnit.MILLISECONDS);
+            }
+            assertEquals("clients open", line);
+        }
+    }
+
+    @Test
+    void anEndNobodyCanOpenIsRefused() {
+        server(ASK, REPLY, SESSIONS, closed())
+                .errorAt("@Accept clients has open = false, and nothing in this runtime can open it",
+                        "public final class Server");
+    }
+
+    @Test
+    void openingAnEndNeedsAnAcceptEnd() {
+        Compilation.of(GATE, "package app.server;\nimport dev.vexelray.runtime.api.*;\n"
+                        + "@VexelRuntime(name = \"server\")\npublic final class Server {\n}\n").in(dir.resolve("none")).run()
+                .errorAt("a Sender<Listen>, which opens and closes an accept end, and this runtime has none",
+                        "public Gate(Sender<Listen> listen)");
     }
 }

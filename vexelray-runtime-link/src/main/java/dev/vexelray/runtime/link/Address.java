@@ -5,9 +5,7 @@ import sibarum.elektro.queue.transport.local.LocalTransport;
 import sibarum.elektro.queue.transport.tcp.TcpTransport;
 import sibarum.elektro.queue.transport.uds.UdsTransport;
 
-import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 
@@ -67,14 +65,8 @@ final class Address {
     Transport listening(Duration beat, Duration silence) {
         return new Bounded(switch (transport) {
             case LOCAL -> LocalTransport.listening(where);
-            case UDS -> {
-                try {
-                    Files.deleteIfExists(Path.of(where));
-                } catch (IOException e) {
-                    throw new IllegalStateException("cannot clear " + where + " to listen at", e);
-                }
-                yield UdsTransport.listening(Path.of(where));
-            }
+            // It clears a file a crash left, and not one another program is listening at.
+            case UDS -> UdsTransport.listening(Path.of(where));
             case TCP -> tcp = TcpTransport.listening(new InetSocketAddress(host(where), port(where)))
                     .liveness(beat, silence);
         });
@@ -99,17 +91,6 @@ final class Address {
         };
     }
 
-    /** Remove what listening left behind: a socket file. */
-    void clear() {
-        if (transport == Link.Transport.UDS) {
-            try {
-                Files.deleteIfExists(Path.of(where));
-            } catch (IOException e) {
-                // left for the next listener, which clears it first
-            }
-        }
-    }
-
     private static String host(String hostPort) {
         return hostPort.substring(0, hostPort.lastIndexOf(':'));
     }
@@ -127,8 +108,9 @@ final class Address {
         }
     }
 
+    /** As it was given, so it can be said of one that could not be listened at. */
     @Override
     public String toString() {
-        return bound();
+        return transport.name().toLowerCase(java.util.Locale.ROOT) + ":" + where;
     }
 }

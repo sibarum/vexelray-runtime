@@ -68,6 +68,7 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
      * @param required for a connect end, whether its runtime needs it to start
      * @param many     for a connect end, whether it is one link to each of several addresses, chosen at launch, each a
      *                 peer as an accept end's is (Q24)
+     * @param open     for an accept end, whether it listens from the start; else a daemon opens it (Q25)
      * @param outbox   how many edges each link queues
      * @param up       what is carried to the accept end: for an accept end, what its daemons hear with a {@code Peer};
      *                 for a connect end, its {@code up}
@@ -77,8 +78,8 @@ public record Model(Environment environment, List<Part> parts, List<Channel> cha
      *                 intrabuf record
      * @param where    the annotation
      */
-    public record End(boolean accept, String name, String to, String over, boolean required, boolean many, int outbox,
-                      List<Type> up, List<Type> down, Map<Type, String> codecs, Where where) {
+    public record End(boolean accept, String name, String to, String over, boolean required, boolean many, boolean open,
+                      int outbox, List<Type> up, List<Type> down, Map<Type, String> codecs, Where where) {
 
         public End {
             Objects.requireNonNull(name, "name");

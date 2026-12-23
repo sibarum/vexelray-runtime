@@ -127,10 +127,24 @@ with one accept end and one of these:
 
 **Where:**
 - An accept end listens at `accept.<name>.address`: `tcp:0.0.0.0:7400`, `uds:/run/x.sock` or `local:x`. Without that
-  setting it uses a default for its `over`. It listens in `started` and closes in the runtime's close.
+  setting it uses a default for its `over`. It listens in `started` and closes in the runtime's close, unless a daemon
+  says otherwise (below).
 - A connect end connects to `connect.<name>.address`. Without that setting, it uses the same default the accept end
   named in `to` listens at. It may give several, split on commas, such as the servers of a cluster of which one leads:
   they are tried in turn until one welcomes it, and again from the one it was on when the link drops.
+
+**Opening and closing an accept end.** A daemon with a `Sender<Listen>` sends `new Listen("clients", false)` to close the
+end and `true` to open it, as a server does that takes clients only while it leads. A proxy's plain TCP check, or a client
+given several addresses, then finds the leader by which port accepts.
+- `@Accept(name = "clients", open = false)` is closed until told. It still tries its address once at the start, so a wrong
+  one stops the runtime then.
+- The latest `Listen` for an end wins, and saying the same again does nothing.
+- To close, its address stops accepting at once. Each peer is written what it was sent before, within 2 s, and is then
+  `closed`. So send the peers the reason first. What a peer sends after is not heard.
+- To open again, it waits for that to end. Peers are numbered on.
+- If it cannot listen, its port taken, it tries again until it can or is told to close.
+- `Listening(end, address, why)` is a state that says what it does: `address` is empty while it does not listen, and `why`
+  is what stops it.
 
 **Behaviour:**
 - A `required` connect end (the default) that is not welcomed within its bound, or is refused, fails the start.
