@@ -549,6 +549,19 @@ public final class Link {
      */
     public static final int MAX_FRAME = 64 * 1024 * 1024;
 
+    /**
+     * How long an accept or connect end over TCP sends its peer nothing before it sends a beat, a frame with nothing in
+     * it, which no daemon hears. Often enough that a proxy or router between, which may close a connection idle for a
+     * minute, keeps it.
+     */
+    public static final Duration BEAT = Duration.ofSeconds(10);
+
+    /**
+     * How long an accept or connect end over TCP goes without a byte from the other before it drops the link: the
+     * other's machine, or something between, has gone without closing it. Three beats, so a late one costs nothing.
+     */
+    public static final Duration SILENCE = Duration.ofSeconds(30);
+
     /** The setting an accept end listens at: {@code accept.<name>.address}, {@code tcp:0.0.0.0:7400} say. */
     public static String acceptKey(String name) {
         return "accept." + name + ".address";
@@ -582,6 +595,8 @@ public final class Link {
         Transport transport = Transport.LOCAL;
         String address;
         int outbox = Outbox.CAPACITY;
+        Duration beat = BEAT;
+        Duration silence = SILENCE;
         final List<Carried<?>> down = new ArrayList<>();
         final List<Carried<?>> up = new ArrayList<>();
 
@@ -620,6 +635,13 @@ public final class Link {
                 throw new IllegalArgumentException("an outbox holds 0 or more edges: " + capacity);
             }
             this.outbox = capacity;
+            return self();
+        }
+
+        /** Another {@link #BEAT} and {@link #SILENCE}, for tests: both ends of a link need the same. */
+        E alive(Duration beat, Duration silence) {
+            this.beat = beat;
+            this.silence = silence;
             return self();
         }
 

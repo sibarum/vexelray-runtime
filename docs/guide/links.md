@@ -132,6 +132,9 @@ public final class Client { ... }
   does not read is cut off after 2 s. Nothing more is heard from it, except what is already in a mailbox. Its connect
   end sees a dropped link and tries again, so refuse it again if it must stay out.
 - A peer that reconnects is a new peer.
+- Over TCP, each end sends a beat when it has sent nothing for 10 s, and drops a link nothing has arrived on for 30 s.
+  So a machine or a router that dies without closing the link is noticed at both ends, and a proxy between them does
+  not see an idle connection. No daemon hears a beat. Both ends must be built with it (`Link.BEAT`, `Link.SILENCE`).
 
 ## What a link carries
 

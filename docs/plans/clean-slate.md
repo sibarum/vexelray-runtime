@@ -2023,6 +2023,24 @@ not the link, which stayed up until the client went.
 - Tested in `AcceptTest`: over each transport, a last reply that arrives, the other client's link kept, and the closed
   client back as a new peer; over UDS and TCP, a peer that does not read cut off at the bound.
 
+**Since built (2026-12-22): liveness**, G4 of the engine's slice 7. A machine or router that died left a TCP link up at
+both ends until something was sent, and then until TCP gave up.
+- **Both ends of an accepted link over TCP send a beat** when they have sent nothing for `Link.BEAT` (10 s), and drop the
+  link when not one byte has arrived for `Link.SILENCE` (30 s). The accept end's peer is `lost`; the connect end is
+  `disconnected`, and tries again. Both are fixed, not settings: an end whose silence is shorter than the other's beat
+  would drop every idle link.
+- **It is elektro-Q's**, `TcpTransport.liveness(beat, silence)`, off unless asked for. A beat is an empty frame, which
+  the transport never hands on. It is there and not in `-link` because only the transport sees bytes arrive: a large
+  message on a slow line is not silence, and neither is a peer whose last message is still being handled.
+- **TCP only.** Over UDS and in-VM the other end is on this machine, and its going is seen at once. A spawned child's
+  link does not have it either, for the same reason.
+- **Both ends need it.** A program built before this sends no beats, so an accept end built since drops it after 30 s
+  of idling, and it connects again.
+- Tested in `TcpLivenessTest` (elektro-Q: a silent peer, two idle ends, a slow frame, a busy listener) and
+  `LivenessTest` (a relay between two runtimes that goes silent with its sockets open; an idle link kept).
+- **Found, not fixed:** a connect end's dial has no bound of its own. To a machine that is gone it waits as long as the
+  system does, 20 s or more, and G2's several addresses need it shorter.
+
 **Tests:**
 - `AcceptTest` (6, new), hand-written wirings:
   - one server and two clients over in-VM, UDS and TCP, each client answered alone, `sendAll` reaching both, and one

@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 
 /**
  * Where an accept end listens and a connect end connects (clean-slate plan Q23): {@code local:<endpoint>} in the JVM,
@@ -58,8 +59,12 @@ final class Address {
         return transport;
     }
 
-    /** A transport listening here, refusing a frame over {@link Link#MAX_FRAME} as it is sent. */
-    Transport listening() {
+    /**
+     * A transport listening here, refusing a frame over {@link Link#MAX_FRAME} as it is sent. Over TCP it writes an
+     * idle peer a beat and drops one silent for {@code silence} ({@link Link#SILENCE}); a peer over the others is on
+     * this machine, and its end is seen when it goes.
+     */
+    Transport listening(Duration beat, Duration silence) {
         return new Bounded(switch (transport) {
             case LOCAL -> LocalTransport.listening(where);
             case UDS -> {
@@ -70,16 +75,17 @@ final class Address {
                 }
                 yield UdsTransport.listening(Path.of(where));
             }
-            case TCP -> tcp = TcpTransport.listening(new InetSocketAddress(host(where), port(where)));
+            case TCP -> tcp = TcpTransport.listening(new InetSocketAddress(host(where), port(where)))
+                    .liveness(beat, silence);
         });
     }
 
-    /** A transport connecting here, refusing a frame over {@link Link#MAX_FRAME} as it is sent. */
-    Transport connecting() {
+    /** A transport connecting here, as {@link #listening} is. */
+    Transport connecting(Duration beat, Duration silence) {
         return new Bounded(switch (transport) {
             case LOCAL -> LocalTransport.connecting(where);
             case UDS -> UdsTransport.connecting(Path.of(where));
-            case TCP -> TcpTransport.connecting(host(where), port(where));
+            case TCP -> TcpTransport.connecting(host(where), port(where)).liveness(beat, silence);
         });
     }
 

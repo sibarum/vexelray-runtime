@@ -39,7 +39,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li><b>A peer a daemon closes</b> ({@link PeerSender#close}) is written what was sent to it before, within
  *       {@link #CLOSE_BOUND}, and is then {@link LinkState#CLOSED}.</li>
  *   <li><b>A peer that goes</b> is {@link LinkState#LOST}, with whatever was queued for it dropped. It may connect
- *       again, as a new peer.</li>
+ *       again, as a new peer. Over TCP, so is one that has said nothing for {@link Link#SILENCE}: its
+ *       machine is gone, or the way to it.</li>
  * </ul>
  */
 @Stability(Stability.Level.EXPERIMENTAL)
@@ -103,7 +104,7 @@ public final class Acceptor {
         String key = Link.acceptKey(spec.name);
         Address a = Address.parse(host.setting(key, spec.address != null ? spec.address
                 : Address.byDefault(spec.transport, spec.name)), key);
-        Conduit c = new DefaultConduit(host.info().name(), a.listening(), spec.registry());
+        Conduit c = new DefaultConduit(host.info().name(), a.listening(spec.beat, spec.silence), spec.registry());
         answer = c.action(Link.ANSWER);
         for (Link.Carried<?> d : spec.down) {
             actions.put(d.topic().name(), c.action(d.type()));

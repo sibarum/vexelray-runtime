@@ -34,7 +34,8 @@ import java.util.concurrent.TimeoutException;
  *   <li><b>What the runtime sends</b> on a topic carried up is held while the link is not welcomed, up to
  *       {@link Link.Connect#outbox} edges and states latest per key, and sent in order once it is.</li>
  *   <li><b>A dropped link</b> is {@link LinkState#DISCONNECTED} and tried again after a backoff that doubles from
- *       {@link Child#BACKOFF} to {@link Child#BACKOFF_MAX}.</li>
+ *       {@link Child#BACKOFF} to {@link Child#BACKOFF_MAX}. Over TCP, a link silent for
+ *       {@link Link#SILENCE} is dropped.</li>
  * </ul>
  */
 @Stability(Stability.Level.EXPERIMENTAL)
@@ -159,7 +160,8 @@ public final class Connector {
 
         /** The refusal, if refused; null when it ended otherwise. */
         String run() {
-            Conduit c = new DefaultConduit(host.info().name(), address.connecting(), spec.registry());
+            Conduit c = new DefaultConduit(host.info().name(), address.connecting(spec.beat, spec.silence),
+                    spec.registry());
             c.subscribe(Link.ANSWER, (a, context) -> answered.complete(a));
             for (Link.Carried<?> d : spec.down) {
                 inbound(c, d);

@@ -21,6 +21,7 @@ summary, and it should be updated whenever a milestone moves.
 | **`Background`** | A runtime on its own thread inside another program (the engine's G5) | 2026-12-17 |
 | **What an accept end reports, heard** | `Listening`, the address an end bound; `Overflow` and `Peer` intrabuf records, so a daemon hears a refusal (the engine's G8 and G9) | 2026-12-17 |
 | **Closing one peer's link** | `PeerSender.close(peer)`, over elektro-Q's new `disconnect` (the engine's M6 G4) | 2026-12-22 |
+| **Liveness** | A link over TCP whose other end vanishes is dropped after 30 s of silence, and an idle one is kept by beats, over elektro-Q's new `TcpTransport.liveness` (G4 of the engine's slice 7) | 2026-12-22 |
 | **A daemon hands a job its handle** | A daemon's payload on a `@Local` topic is held to T2.4, not §2.5, since it never crosses a link; `Vouch`, a library's trusted types on the processor path (the engine's G7, ruled 2026-12-17) | 2026-12-17 |
 | **Lanes stop before parts close** | `Host.stopLanes` quiesces every lane before the disposer closes anything | 2026-12-17 |
 
@@ -34,7 +35,7 @@ generated wirings matched before and after, and the framework's binaries build n
 
 | Item | Waits on | Notes |
 |---|---|---|
-| **R6b**: three replica runtimes and a gateway on loopback pass the engine's first replication test | The knowledge engine's **M8** (replication) | M8 comes after the engine's MVP (M0–M7). Its slice 5 (M7's first half) was finished on 2026-12-17 and M6 (auth) on 2026-12-21; slice 6 is under way. The gateway runtime moved to the engine's M9. |
+| **R6b**: three replica runtimes and a gateway on loopback pass the engine's first replication test | The knowledge engine's **M8** (replication) | Under way: the engine's MVP closed on 2026-12-22, and its slice 7, which is M8, was ruled the same day. It asks four things of the runtime: G4, liveness, is built; G1, connect ends counted and addressed, G2, a connect end with several addresses, and G5, an accept end a daemon opens and closes, are not. The gateway runtime moved to the engine's M9. |
 | **The diagnostics link** across a spawned child | The `vexelray-gui-automation` split | |
 | **Pontif as a front end** | Pontif's own work | The model and generator are ready for it ([profiles.md](guide/profiles.md#one-model-several-front-ends)) |
 
