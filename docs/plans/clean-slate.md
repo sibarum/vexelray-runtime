@@ -2044,8 +2044,8 @@ both ends until something was sent, and then until TCP gave up.
   of idling, and it connects again.
 - Tested in `TcpLivenessTest` (elektro-Q: a silent peer, two idle ends, a slow frame, a busy listener) and
   `LivenessTest` (a relay between two runtimes that goes silent with its sockets open; an idle link kept).
-- **Found, not fixed:** a connect end's dial has no bound of its own. To a machine that is gone it waits as long as the
-  system does, 20 s or more, and G2's several addresses need it shorter.
+- **Found, and fixed with G2** (§5.6): a connect end's dial had no bound of its own, and waited for a machine that is
+  gone as long as the system does, 20 s or more.
 
 **Tests:**
 - `AcceptTest` (6, new), hand-written wirings:
@@ -2171,7 +2171,7 @@ The hello and what is on the wire do not change. Neither does any end declared t
 
 #### What it leaves open
 
-- **G2, several addresses for one link.** It is the other meaning of a list, tried in turn until one answers, and it
+- **G2, several addresses for one link** (built since, below). It is the other meaning of a list, tried in turn until one answers, and it
   belongs to a single end. It can take `connect.<name>.address=a,b` without meeting `addresses`. Its shorter backoff and
   a bound on the dial (§5.5, *liveness*) would serve many ends too: until then, a machine that is gone holds an
   attempt for as long as the system waits.
@@ -2219,6 +2219,25 @@ As ruled:
 
 **Not shown:** a native run. The spawner's accept and connect ends cover the same generated shape natively, but no
 native sample declares a many end yet.
+
+#### Several addresses for one link (G2, built 2026-12-23)
+
+The engine's client is given every server of a cluster, and only the leader accepts. So a single connect end takes a
+list, `connect.<name>.address=a,b,c`, or `.at(a, b, c)`:
+- **Tried in turn,** from the first, with no wait before the next. After a round in which none welcomed it, it waits. It
+  is one link still: one `LinkState`, one outbox, and `Connector.address()` says where it is.
+- **A drop is tried again where it was,** since the network is the commoner cause. A server that has gone refuses the
+  dial, and the next is tried at once.
+- **A refusal passes to the next address,** and is `refused`, for good, once every address has refused it one after
+  another.
+- **`connect.<name>.backoff`** (`500ms`) is the longest wait between tries, 5 s without it. A many end takes it too.
+- **A dial over TCP has 2 s** (`Link.DIAL_BOUND`, by elektro-Q's new `TcpTransport.connectTimeout`), **and the hello 5 s**
+  (`Link.ANSWER_BOUND`). It was as long as the system waits, and 30 s. This holds for every connect end.
+
+Tested in `AddressesTest` (7: the one that accepts found, then the next when it stops, with what was sent between them
+delivered; one that answers no dial, one that connects and says nothing, and one that refuses, each passed; refused by
+all; the backoff; no address) and elektro-Q's `TcpConnectTimeoutTest`. `Connect(many)` differs in what a list means: a
+link to each, against one link to whichever welcomes it.
 
 ---
 

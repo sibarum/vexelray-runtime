@@ -75,7 +75,7 @@ final class Attempt {
             c.start().toCompletableFuture().get(Link.START_BOUND.toMillis(), TimeUnit.MILLISECONDS);
             c.action(Link.HELLO).emit(new Hello(host.info().name(), spec.end,
                     Carries.write(Carries.of(spec.up, spec.down))));
-            Answer a = answered.get(Link.START_BOUND.toMillis(), TimeUnit.MILLISECONDS);
+            Answer a = answered.get(Link.ANSWER_BOUND.toMillis(), TimeUnit.MILLISECONDS);
             if (!a.welcome()) {
                 return a.refusal();
             }

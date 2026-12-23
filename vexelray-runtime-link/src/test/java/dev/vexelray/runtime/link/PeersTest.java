@@ -320,6 +320,7 @@ final class PeersTest {
             assertTrue(wiring.contains("Peers.to(\"" + end + "\", app.replica.Tell.TOPIC)"), wiring);
         }
         assertTrue(wiring.contains("keys.add(dev.vexelray.runtime.link.Link.connectsKey(\"below\"));"), wiring);
+        assertTrue(wiring.contains("keys.add(dev.vexelray.runtime.link.Link.backoffKey(\"below\"));"), wiring);
     }
 
     @Test

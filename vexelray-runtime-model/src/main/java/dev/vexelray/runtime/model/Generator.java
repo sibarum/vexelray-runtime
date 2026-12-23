@@ -640,6 +640,10 @@ public final class Generator {
         for (Model.End e : model.ends()) {
             src.append("        keys.add(").append(LINK).append(e.accept() ? ".acceptKey(" : e.many() ? ".connectsKey(" : ".connectKey(")
                     .append(literal(e.name())).append("));\n");
+            if (!e.accept()) {
+                src.append("        keys.add(").append(LINK).append(".backoffKey(").append(literal(e.name()))
+                        .append("));\n");
+            }
         }
         src.append("        return java.util.Set.copyOf(keys);\n    }\n");
     }

@@ -52,6 +52,7 @@ public final class Connectors {
     private final List<Runnable> subscriptions = new ArrayList<>();
     private volatile List<One> links = List.of();
     private volatile boolean closing;
+    private long longest;
 
     Connectors(Host host, Link.Connect spec, List<String> defaults) {
         this.host = host;
@@ -87,6 +88,7 @@ public final class Connectors {
             throw new IllegalStateException(said + " is declared many: give its addresses in "
                     + Link.connectsKey(spec.name) + ", not " + Link.connectKey(spec.name));
         }
+        longest = Link.longestBackoff(host, spec.name);
         String key = Link.connectsKey(spec.name);
         List<String> given = host.setting(key, (String) null) == null ? defaults : host.settingList(key);
         List<One> all = new ArrayList<>();
@@ -162,7 +164,7 @@ public final class Connectors {
         }
 
         void loop() {
-            long wait = Child.BACKOFF.toMillis();
+            long wait = Math.min(Child.BACKOFF.toMillis(), longest);
             String refusedLast = "";
             while (!closing) {
                 state(LinkState.CONNECTING, "");
@@ -183,12 +185,12 @@ public final class Connectors {
                     refusedLast = refusal;
                     state(LinkState.REFUSED, refusal);
                     first.complete(refusal);
-                    wait = Child.BACKOFF_MAX.toMillis();
+                    wait = longest;
                 } else if (connection.attempt.welcomed()) {
                     refusedLast = "";
                     state(LinkState.DISCONNECTED, "");
                     if (!connection.closedByDaemon) {
-                        wait = Child.BACKOFF.toMillis();
+                        wait = Math.min(Child.BACKOFF.toMillis(), longest);
                     }
                 }
                 try {
@@ -196,7 +198,7 @@ public final class Connectors {
                 } catch (InterruptedException e) {
                     break;
                 }
-                wait = Math.min(wait * 2, Child.BACKOFF_MAX.toMillis());
+                wait = Math.min(wait * 2, longest);
             }
         }
 

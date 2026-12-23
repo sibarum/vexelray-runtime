@@ -85,7 +85,8 @@ final class Address {
         return new Bounded(switch (transport) {
             case LOCAL -> LocalTransport.connecting(where);
             case UDS -> UdsTransport.connecting(Path.of(where));
-            case TCP -> TcpTransport.connecting(host(where), port(where)).liveness(beat, silence);
+            case TCP -> TcpTransport.connecting(host(where), port(where)).liveness(beat, silence)
+                    .connectTimeout(Link.DIAL_BOUND);
         });
     }
 

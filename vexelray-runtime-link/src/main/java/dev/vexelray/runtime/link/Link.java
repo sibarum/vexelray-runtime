@@ -562,14 +562,54 @@ public final class Link {
      */
     public static final Duration SILENCE = Duration.ofSeconds(30);
 
+    /**
+     * How long a connect end over TCP waits for a machine to answer its dial, before it tries again or tries its next
+     * address. One that is gone answers nothing, and the system would wait for it 20 s or more.
+     */
+    public static final Duration DIAL_BOUND = Duration.ofSeconds(2);
+
+    /** How long a connect end waits, once connected, for the accept end to welcome or refuse it. */
+    public static final Duration ANSWER_BOUND = Duration.ofSeconds(5);
+
     /** The setting an accept end listens at: {@code accept.<name>.address}, {@code tcp:0.0.0.0:7400} say. */
     public static String acceptKey(String name) {
         return "accept." + name + ".address";
     }
 
-    /** The setting a connect end connects to: {@code connect.<name>.address}. */
+    /**
+     * The setting a connect end connects to: {@code connect.<name>.address}, or several split on commas, tried in turn
+     * until one welcomes it.
+     */
     public static String connectKey(String name) {
         return "connect." + name + ".address";
+    }
+
+    /**
+     * The setting for the longest a connect end waits before it tries again: {@code connect.<name>.backoff}, such as
+     * {@code 500ms}, and {@link Child#BACKOFF_MAX} without it. The first wait is {@link Child#BACKOFF}, or this if it is
+     * shorter, and each after it is double the last.
+     */
+    public static String backoffKey(String name) {
+        return "connect." + name + ".backoff";
+    }
+
+    /** The longest wait between attempts, in milliseconds, as {@link #backoffKey} sets it. */
+    static long longestBackoff(Host host, String name) {
+        String given = host.setting(backoffKey(name), (String) null);
+        if (given == null) {
+            return Child.BACKOFF_MAX.toMillis();
+        }
+        long millis;
+        try {
+            millis = dev.vexelray.runtime.core.Pacing.duration(given.strip()).toMillis();
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(backoffKey(name) + ": " + e.getMessage());
+        }
+        if (millis < 1) {
+            throw new IllegalArgumentException(backoffKey(name) + " is " + given + ": it is 1ms or more, so an end does not"
+                    + " try without a pause");
+        }
+        return millis;
     }
 
     /** The setting a connect end declared many connects to: {@code connect.<name>.addresses}, split on commas (Q24). */
@@ -726,6 +766,7 @@ public final class Link {
     public static final class Connect extends End<Connect> {
         boolean required = true;
         String end = "";
+        List<String> others = List.of();
 
         private Connect(Host host, String name) {
             super(host, name);
@@ -746,6 +787,19 @@ public final class Link {
          */
         public Connect to(String acceptEnd) {
             this.end = Objects.requireNonNull(acceptEnd, "acceptEnd");
+            return this;
+        }
+
+        /**
+         * Several addresses for one link, tried in turn from the first until one welcomes it; the end's setting wins, and
+         * may give several too.
+         */
+        public Connect at(String first, String... others) {
+            at(first);
+            for (String other : others) {
+                Address.parse(other, name + "'s address");
+            }
+            this.others = List.of(others);
             return this;
         }
 

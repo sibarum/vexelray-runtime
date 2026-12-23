@@ -1,5 +1,4 @@
 # Linking runtimes
-| A link of a connect end with `many` | `<name>-<i>` (`Peer.name()`) | The same, but it is tried again after `refused` too |
 
 Daemons are fixed at compile time, so a program gets **more of something** or **another process** by running more
 runtimes and linking them. Two runtimes linked share topics: a message one sends arrives in the other's mailboxes as
@@ -130,12 +129,16 @@ with one accept end and one of these:
 - An accept end listens at `accept.<name>.address`: `tcp:0.0.0.0:7400`, `uds:/run/x.sock` or `local:x`. Without that
   setting it uses a default for its `over`. It listens in `started` and closes in the runtime's close.
 - A connect end connects to `connect.<name>.address`. Without that setting, it uses the same default the accept end
-  named in `to` listens at.
+  named in `to` listens at. It may give several, split on commas, such as the servers of a cluster of which one leads:
+  they are tried in turn until one welcomes it, and again from the one it was on when the link drops.
 
 **Behaviour:**
 - A `required` connect end (the default) that is not welcomed within its bound, or is refused, fails the start.
-- A dropped connection is tried again with backoff. What is sent up while it is down is held, up to `outbox` edges
+- A dropped connection is tried again after a wait that doubles from 250 ms to `connect.<name>.backoff` (5 s
+  without it). With several addresses the wait is after each has been tried. What is sent up while it is down is held, up to `outbox` edges
   (256 by default).
+- Over TCP a dial has 2 s to be answered, and over any transport the accept end has 5 s to welcome or refuse.
+- A refusal is final, once every address of the end has refused it.
 - On an accept end, each peer is a link of its own with an `outbox` queue. A send to a peer whose queue is full is
   never waited for. It is refused and reported once per fill as an `Overflow` (`FULL` or `TOO_LARGE`, with a count)
   on the sender's bus, and the application decides what that peer deserves. The knowledge engine ends that client's
@@ -157,7 +160,8 @@ the first sends it and a part of the second hears it.** The processor works this
 
 - A topic marked `@Local` never crosses, even when both sides use it.
 - The runtime's own topics never cross, and a link does not relay from one link to another.
-- A state written on both sides is refused, and so is a topic that would cross both ways.
+- A state written on both sides is refused, and so is a topic that would cross both ways, but for an edge on an accept
+  end or a connect end with `many`.
 - Every carried payload is an intrabuf record, which is why daemons are held to the
   [portability rules](concepts.md#portable-daemons).
 
@@ -172,6 +176,7 @@ sent after.
 | A spawned child | The child's name | `connected`, `disconnected`, `lost` |
 | A peer of an accept end | `<end>-<id>` (`Peer.name()`) | `connected` once its hello is accepted, then `lost`, or `closed` when a daemon or the end closes it |
 | A connect end | Its name | `connecting` per attempt, `connected`, `disconnected` (it retries), `refused` with why (final), `closed` |
+| A link of a connect end with `many` | `<name>-<i>` (`Peer.name()`) | The same, but it is tried again after `refused` too |
 
 When a child ends, `ChildExited(id, runtime, status, parent)` follows its `lost`. Its `status` is 0 for an orderly
 close, 70 for a failed `started` hook, 1 for a failed closing hook, or the status it was stopped with. `parent` says

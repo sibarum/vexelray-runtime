@@ -18,21 +18,25 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * A connect end (clean-slate plan Q23, ruled A): a runtime connecting to another's accept end, which it did not start.
+ * A connect end (clean-slate plan Q23, ruled A): a runtime connecting to another's accept end, which it did not start, at
+ * one address or at whichever of several welcomes it.
  * Declared while the runtime is built ({@link Link#connect}), it connects in the runtime's {@code started} and closes in
  * its close. Its {@link LinkState} is keyed by its name.
  *
  * <ul>
  *   <li><b>Each attempt</b> is {@link LinkState#CONNECTING}: it connects, says {@link Hello} with what it carries, and
  *       waits for the answer. Welcomed, it is {@link LinkState#CONNECTED}. Refused, it is {@link LinkState#REFUSED}
- *       with why, and does not try again: the two programs do not match, and trying cannot change that.</li>
+ *       with why, and does not try again: the two programs do not match, and trying cannot change that. With several
+ *       addresses that is once all have refused it, one after another; until then it goes on to the next.</li>
+ *   <li><b>Several addresses</b> are tried in turn, with no wait before the next. Each has {@link Link#DIAL_BOUND} to
+ *       answer the dial and {@link Link#ANSWER_BOUND} to answer the hello.</li>
  *   <li><b>A required end</b> (the default) that is not welcomed within {@link Link#START_BOUND} fails its runtime's
  *       start, as does a refusal. One not required goes on trying.</li>
  *   <li><b>What the runtime sends</b> on a topic carried up is held while the link is not welcomed, up to
  *       {@link Link.Connect#outbox} edges and states latest per key, and sent in order once it is.</li>
  *   <li><b>A dropped link</b> is {@link LinkState#DISCONNECTED} and tried again after a backoff that doubles from
- *       {@link Child#BACKOFF} to {@link Child#BACKOFF_MAX}. Over TCP, a link silent for
- *       {@link Link#SILENCE} is dropped.</li>
+ *       {@link Child#BACKOFF} to {@link Child#BACKOFF_MAX}, or to its setting ({@link Link#backoffKey}).
+ *       Over TCP, a link silent for {@link Link#SILENCE} is dropped.</li>
  * </ul>
  */
 @Stability(Stability.Level.EXPERIMENTAL)
@@ -47,7 +51,10 @@ public final class Connector {
     private final Map<String, Action<?>> actions = new ConcurrentHashMap<>();
     private final List<Runnable> subscriptions = new ArrayList<>();
     private boolean open;
+    private List<Address> addresses = List.of();
+    /** The one it is connected to, or tried last. */
     private volatile Address address;
+    private long longest;
     private volatile Attempt current;
     private volatile boolean closing;
     private volatile long peer;
@@ -70,7 +77,7 @@ public final class Connector {
         return spec.name;
     }
 
-    /** Where it connects; null before it starts. */
+    /** Where it is connected, or tried last; null before it starts. */
     public String address() {
         Address a = address;
         return a == null ? null : a.toString();
@@ -94,8 +101,9 @@ public final class Connector {
                     + " address in " + Link.connectKey(spec.name) + ", or declare it many");
         }
         String key = Link.connectKey(spec.name);
-        address = Address.parse(host.setting(key, spec.address != null ? spec.address
-                : Address.byDefault(spec.transport, spec.end.isEmpty() ? spec.name : spec.end)), key);
+        addresses = addresses(key);
+        address = addresses.get(0);
+        longest = Link.longestBackoff(host, spec.name);
         for (Link.Carried<?> u : spec.up) {
             held(u);
         }
@@ -109,7 +117,7 @@ public final class Connector {
             refusal = first.get(Link.START_BOUND.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             stopTrying();
-            throw new IllegalStateException(said + " was not welcomed at " + address + " within "
+            throw new IllegalStateException(said + " was not welcomed at " + where() + " within "
                     + Link.START_BOUND.toSeconds() + " s");
         } catch (ExecutionException e) {
             stopTrying();
@@ -120,18 +128,49 @@ public final class Connector {
             throw new IllegalStateException(said + " was interrupted while connecting");
         }
         if (refusal != null) {
-            throw new IllegalStateException(said + " was refused at " + address + ": " + refusal);
+            throw new IllegalStateException(said + " was refused at " + where() + ": " + refusal);
         }
     }
 
+    /** The setting's addresses, else the declared ones, else the default. */
+    private List<Address> addresses(String key) {
+        List<String> given = new ArrayList<>();
+        if (host.setting(key, (String) null) != null) {
+            given.addAll(host.settingList(key));
+        } else if (spec.address != null) {
+            given.add(spec.address);
+            given.addAll(spec.others);
+        } else {
+            given.add(Address.byDefault(spec.transport, spec.end.isEmpty() ? spec.name : spec.end));
+        }
+        if (given.isEmpty()) {
+            throw new IllegalArgumentException(key + " is empty: a connect end needs an address, or several split on"
+                    + " commas");
+        }
+        return given.stream().map(text -> Address.parse(text, key)).toList();
+    }
+
+    /**
+     * One attempt after another. Each address is tried in turn with no wait between, and after a round in which none
+     * welcomed it, it waits. A link that drops is tried again where it was first, since a drop is most often the
+     * network's; a server that has gone refuses the dial, and the next is tried at once.
+     */
     private void loop() {
-        long wait = Child.BACKOFF.toMillis();
+        long wait = Math.min(Child.BACKOFF.toMillis(), longest);
+        int at = 0;
+        int tried = 0;
+        int refusals = 0;
         while (!closing) {
+            address = addresses.get(at);
             state(LinkState.CONNECTING, "");
             Attempt attempt = new Attempt(host, spec, address, spec.name, new Carrying());
             current = attempt;
+            if (closing) {
+                break;      // the close may have missed this one
+            }
             String refusal = attempt.run();
-            if (refusal != null) {
+            if (refusal != null && ++refusals == addresses.size()) {
+                // Every address in turn: none of them matches, and trying cannot change that.
                 LOG.error("{}'s connect end {} is refused at {}: {}", host.info().name(), spec.name, address, refusal);
                 state(LinkState.REFUSED, refusal);
                 first.complete(refusal);
@@ -140,17 +179,34 @@ public final class Connector {
             if (closing) {
                 break;
             }
+            if (refusal != null) {
+                LOG.warn("{}'s connect end {} is refused at {}, and tries its next address: {}", host.info().name(),
+                        spec.name, address, refusal);
+            } else {
+                refusals = 0;
+            }
             if (attempt.welcomed()) {
                 state(LinkState.DISCONNECTED, "");
-                wait = Child.BACKOFF.toMillis();
+                wait = Math.min(Child.BACKOFF.toMillis(), longest);
+                tried = 0;
+            } else {
+                at = (at + 1) % addresses.size();
+                if (++tried < addresses.size()) {
+                    continue;
+                }
+                tried = 0;
             }
             try {
                 Thread.sleep(wait);
             } catch (InterruptedException e) {
                 break;
             }
-            wait = Math.min(wait * 2, Child.BACKOFF_MAX.toMillis());
+            wait = Math.min(wait * 2, longest);
         }
+    }
+
+    private String where() {
+        return String.join(" or ", addresses.stream().map(Address::toString).toList());
     }
 
     /** What each connection carries: all of it on the carried topics themselves. */

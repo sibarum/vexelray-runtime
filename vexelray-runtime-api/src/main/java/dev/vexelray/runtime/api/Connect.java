@@ -22,7 +22,9 @@ import java.lang.annotation.Target;
  * mismatch, naming the topic.
  *
  * <p><b>Where it connects</b> is the setting {@code connect.<name>.address}; without one, a default over
- * {@link #over()}, the same an accept end named {@link #to()} listens at by default. It connects in the runtime's
+ * {@link #over()}, the same an accept end named {@link #to()} listens at by default. It may give several, split on
+ * commas: they are tried in turn until one welcomes it, such as the servers of a cluster of which one leads. The setting
+ * {@code connect.<name>.backoff} ({@code 500ms}, 5 s without it) is the longest it waits before it tries again. It connects in the runtime's
  * {@code started}: a {@link #required()} end not welcomed within its bound, or refused, fails the start. A dropped
  * link is tried again with backoff, and its {@code LinkState}, keyed by {@link #name()}, says each step. What is sent up
  * while it is not connected is held, up to {@link #outbox()} edges.
