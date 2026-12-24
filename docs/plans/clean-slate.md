@@ -1205,7 +1205,9 @@ chosen at launch (Q22, below), and Q9's shape, which slice R is the first real u
 - **Q20's pacing, measured.** The sequencer's frame is 100 µs. A lone commit's median is within 0.08 ms of the
   engine's polling test driver, and a 16-thread storm runs at 92–120% of its throughput. At 1 ms, a commit cost
   0.13–0.32 ms more and a storm lost up to a quarter. The engine's plan has the table. The opt-out to back to back was
-  not needed.
+  not needed. **Corrected 2026-12-24** (the engine's slice 7, W10): a frame below a millisecond was never kept, as
+  `Object.wait` rounds it up to one and Windows may add another. Such a frame is now waited for awake. A lone commit
+  went from 1.7 to 1.0 ms, and one at three replicas, which passes three such daemons, from 4.9 to 1.7 ms.
 - **Spawning, as R5 built it.** The server runtime spawns the shard-replica runtime with
   `@Spawn(in = CHILD_PROCESS, over = UDS, restarts = 3)`, overridden by `spawn.shard.in=same`. Its `ShardStatus`
   state crosses the link up, and its settings come down from the server's command line. The engine's acceptance

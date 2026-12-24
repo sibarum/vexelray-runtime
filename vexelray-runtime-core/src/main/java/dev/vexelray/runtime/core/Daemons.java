@@ -82,7 +82,8 @@ import java.util.regex.Pattern;
  * </ol>
  * So a lone message is heard at once, a storm a batch a frame, and two daemons answering each other forever answer once
  * a frame each instead of spinning both threads. A batch is at most {@link Pacing#batch} deliveries; what is left is the
- * next frame's, first. A daemon whose frame is {@link Pacing#BACK_TO_BACK} takes its next batch at once.
+ * next frame's, first. A daemon whose frame is {@link Pacing#BACK_TO_BACK} takes its next batch at once. One whose frame
+ * is shorter than a millisecond waits for it awake: a park that short takes 1 to 2 ms.
  *
  * <p>The watchdog asks {@link #stalled()}: a daemon whose batch has run longer than its {@link Pacing#stall}, or that
  * has found work waiting at every frame for longer than its {@link Pacing#busy}, is reported.
@@ -534,6 +535,8 @@ public final class Daemons implements AutoCloseable {
         private static final long IDLE = Long.MIN_VALUE;
         /** The next frame has not been set: the daemon parks on its mailbox, not on the timer. */
         private static final long NO_FRAME = Long.MIN_VALUE;
+        /** What a timed park takes at the least: {@code Object.wait} counts in milliseconds, and Windows may add one. */
+        private static final long SHORTEST_PARK = 1_000_000;
 
         private final String name;
         private final Pump pump;
@@ -643,6 +646,12 @@ public final class Daemons implements AutoCloseable {
             if (nextFrame != NO_FRAME) {
                 long left = nextFrame - System.nanoTime();
                 if (left > 0) {
+                    if (pacing.frame().toNanos() < SHORTEST_PARK) {
+                        while (nextFrame - System.nanoTime() > 0 && !finishing && !superseding) {
+                            Thread.onSpinWait();
+                        }
+                        return;
+                    }
                     synchronized (gate) {   // a task or the close wakes this park; a message does not
                         if (tasks.isEmpty() && !finishing && !superseding) {
                             TimeUnit.NANOSECONDS.timedWait(gate, left);

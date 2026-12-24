@@ -71,6 +71,35 @@ final class DaemonPacingTest {
         }
     }
 
+    /** A frame shorter than any park is still that short: a daemon that wakes itself goes round about once in it. */
+    @Test
+    void aFrameBelowAMillisecondIsKept() throws Exception {
+        try (Host host = host()) {
+            Daemons d = host.daemons();
+            Daemons.Daemon quick = d.daemon("quick", false, d.pacing().frame("100us"));
+            long[] at = new long[1_001];
+            CountDownLatch done = new CountDownLatch(1);
+            d.mailbox(quick, "Quick#ping", Ping.TOPIC, (p, s) -> {
+                at[p.n()] = System.nanoTime();
+                if (p.n() + 1 < at.length) {
+                    host.bus().publish(Ping.TOPIC, new Ping(p.n() + 1));
+                } else {
+                    done.countDown();
+                }
+            }, 64);
+            host.start();
+            host.bus().publish(Ping.TOPIC, new Ping(0));
+            await(done);
+            long[] gaps = new long[at.length - 1];
+            for (int i = 0; i < gaps.length; i++) {
+                gaps[i] = at[i + 1] - at[i];
+            }
+            java.util.Arrays.sort(gaps);
+            long median = gaps[gaps.length / 2] / 1_000;
+            assertTrue(median >= 90 && median < 500, "a frame of 100 us took " + median + " us");
+        }
+    }
+
     /** What arrives while a batch runs waits for the next frame, and is then taken whole, in one batch. */
     @Test
     void aStormIsTakenABatchAFrame() throws Exception {

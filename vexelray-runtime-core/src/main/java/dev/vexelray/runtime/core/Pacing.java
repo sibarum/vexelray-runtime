@@ -14,7 +14,8 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li><b>{@link #frame}</b>: after every batch the daemon parks until the next frame, so a message that arrives while
  *       it works waits for that frame. A daemon that had a quiet frame wakes on a message at once. {@link #BACK_TO_BACK}
- *       (zero) takes the next batch at once, as a daemon did before Q20.</li>
+ *       (zero) takes the next batch at once, as a daemon did before Q20. A frame shorter than a millisecond is waited for
+ *       awake, on a processor, as no park is that short; an idle daemon parks all the same.</li>
  *   <li><b>{@link #batch}</b>: the most deliveries one batch takes; what is left is the next frame's, first.
  *       {@link #MAILBOXES} is no limit beyond what the daemon's mailboxes hold, which is finite.</li>
  *   <li><b>{@link #stall}</b>: how long one batch may run before the watchdog reports the daemon.</li>
